@@ -205,47 +205,6 @@ jobs:
         working-directory: crates/opensta-to-ir
         run: cargo test
 
-  lint:
-    if: inputs.code == 'true'
-    name: Lint
-    runs-on: ubuntu-24.04
-    # Each step runs one check from scripts/check.sh, which is where the checks
-    # are defined; contributors run the same script before pushing. The fast
-    # checks go first, so a clippy failure can't hide their results.
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: false
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-      - name: Crate versions agree
-        run: scripts/check.sh versions
-      - name: Runner images are pinned
-        run: scripts/check.sh runner-images
-      - name: Ruff
-        run: scripts/check.sh ruff
-      - name: actionlint
-        run: scripts/check.sh actionlint
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      # Enforced, not advisory. It used to end in `|| echo "::warning::"`, so it
-      # could never fail and the tree drifted out of shape unnoticed.
-      - name: rustfmt
-        run: scripts/check.sh rustfmt
-      - name: Init submodules
-        uses: ./.github/actions/init-submodules
-        with:
-          submodules: vendor/eda-infra-rs vendor/sky130_fd_sc_hd
-      # clippy still compiles deps, and mt-kahypar's build.rs forces -O3 C++
-      # regardless of profile, so this step carries the same OOM/cache profile
-      # as a release build.
-      - name: Setup sccache
-        uses: ./.github/actions/setup-sccache
-      - name: Clippy
-        run: scripts/check.sh clippy
-
   benchmark:
     if: inputs.code == 'true'
     name: Benchmarks

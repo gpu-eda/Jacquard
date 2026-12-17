@@ -11,10 +11,9 @@ name: CI
 # files that run as jobs within THIS run means cross-workflow artifacts flow and
 # PR gating stays intact.
 #
-# Runner image: no workflow uses `ubuntu-latest`, and the Lint job in test.yml
-# fails if one does. The GitHub-hosted Ubuntu jobs name `ubuntu-24.04`,
-# including the ones that never compile mt-kahypar, so the image is one
-# deliberate choice. The CUDA build is the exception. It runs on `ubuntu-22.04`,
+# Runner image: no workflow uses `ubuntu-latest`, and the Lint job fails if one
+# does. The GitHub-hosted Ubuntu jobs name `ubuntu-24.04`, including the ones
+# that never compile mt-kahypar, so the image is one deliberate choice. The CUDA build is the exception. It runs on `ubuntu-22.04`,
 # and setup-cuda installs from NVIDIA's `ubuntu2204` apt repo.
 #
 # `ubuntu-latest` resolves to 26.04, where the mt-kahypar 0.2.0 crate does not
@@ -99,11 +98,59 @@ jobs:
               - '!theme/**'
               - '!book.toml'
 
+  # Lint before anything builds: it takes a few minutes on one cheap runner,
+  # and a lint failure would otherwise surface only after every GPU build.
+  # `build` needs this job, so a failure here skips the build, and the
+  # artifact-consuming test jobs then fail on their "Gate on the build" step.
+  lint:
+    name: Lint
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    # Each step runs one check from scripts/check.sh, which is where the checks
+    # are defined; contributors run the same script before pushing. The fast
+    # checks go first, so a clippy failure can't hide their results.
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+      - name: Crate versions agree
+        run: scripts/check.sh versions
+      - name: Runner images are pinned
+        run: scripts/check.sh runner-images
+      - name: Ruff
+        run: scripts/check.sh ruff
+      - name: actionlint
+        run: scripts/check.sh actionlint
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      # Enforced, not advisory. It used to end in `|| echo "::warning::"`, so it
+      # could never fail and the tree drifted out of shape unnoticed.
+      - name: rustfmt
+        run: scripts/check.sh rustfmt
+      - name: Init submodules
+        uses: ./.github/actions/init-submodules
+        with:
+          submodules: vendor/eda-infra-rs vendor/sky130_fd_sc_hd
+      # clippy still compiles deps, and mt-kahypar's build.rs forces -O3 C++
+      # regardless of profile, so this step carries the same OOM/cache profile
+      # as a release build.
+      - name: Setup sccache
+        uses: ./.github/actions/setup-sccache
+      - name: Clippy
+        run: scripts/check.sh clippy
+
   # Compile every target config on a cheap standard runner and upload one
   # artifact per config (jacquard-{cpu,cuda,hip,metal}).
   build:
     name: Build
-    needs: [changes]
+    needs: [changes, lint]
     if: needs.changes.outputs.code == 'true'
     uses: ./.github/workflows/build.yml
 

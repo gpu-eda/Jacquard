@@ -109,7 +109,8 @@ Downstream jobs fold into `test.yml` (scope decision: full reorg):
 
 | Current job | New home | Notes |
 |---|---|---|
-| `test`, `synth-onramp`, `opensta-to-ir-tests`, `lint`, `benchmark`, `docs` | `test.yml` (self-building) | compile-in-place; no artifact |
+| `test`, `synth-onramp`, `opensta-to-ir-tests`, `benchmark`, `docs` | `test.yml` (self-building) | compile-in-place; no artifact |
+| `lint` | `ci.yml`, ahead of `build` (moved 2026-12-17 so lint fails before any GPU build) | compile-in-place; no artifact |
 | `cosim-cpu` | `test.yml`, consumes `jacquard-cpu` | now `--features synth` |
 | `metal`, `cuda`, `hip-on-nvidia` | `test.yml` (GitHub-hosted), consume GPU artifacts | **all** onto `gpu_test_suite.sh` |
 | `cuda-blackwell` | non-gating perf/coverage on self-hosted `nvidia1` | keep artifact reuse; out of merge gate |
