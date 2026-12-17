@@ -6,6 +6,10 @@ scheduling artefact. Once shipped, the plan moves to `archive/` as a
 historical record (Status flipped to *Implemented*) rather than being
 deleted, so the phasing is recoverable later.
 
+A plan for a change that needs one goes in its own PR, ahead of the code. See
+"Plan first, then code" in [`../development.md`](../development.md) for which
+changes need one.
+
 For short-lived working memory between sessions, see
 [`../handoff-discipline.md`](../handoff-discipline.md) — that lives
 in `docs/handoffs/` and is deliberately kept separate from the
