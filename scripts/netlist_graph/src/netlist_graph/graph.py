@@ -84,10 +84,8 @@ class NetlistGraph:
         """
         import re
 
-        # Escape brackets that look like Verilog bus indices [N] or [N:M]
-        escaped = re.sub(r"\[(\d+)(:\d+)?\]", r"[\1\2]".replace("[", "[[]").replace("]", "[]]"), pattern)
-        # Simpler: just escape all brackets if they contain digits
-        escaped = re.sub(r"\[(\d+)\]", lambda m: f"[[]" + m.group(1) + "[]]", pattern)
+        # Escape Verilog bus-index brackets like [N] so fnmatch treats them literally
+        escaped = re.sub(r"\[(\d+)\]", lambda m: "[[]" + m.group(1) + "[]]", pattern)
 
         if "*" not in escaped and "?" not in escaped:
             escaped = f"*{escaped}*"
@@ -227,8 +225,8 @@ class NetlistGraph:
             result.append((depth, current_net, load))
 
             loads = self.find_loads(current_net)
-            for l in loads[:10]:  # Limit fanout
-                queue.append((l.to_net, depth + 1, l))
+            for load in loads[:10]:  # Limit fanout
+                queue.append((load.to_net, depth + 1, load))
 
         return result
 
@@ -403,8 +401,8 @@ class NetlistGraph:
                 if n in cone:
                     continue
                 cone.add(n)
-                for l in self.find_loads(n):
-                    next_queue.append(l.to_net)
+                for load in self.find_loads(n):
+                    next_queue.append(load.to_net)
             queue = next_queue
             depth += 1
 

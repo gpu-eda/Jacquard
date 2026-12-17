@@ -25,8 +25,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import os
-import subprocess
 import sys
 import textwrap
 from pathlib import Path
@@ -155,8 +153,6 @@ def generate_wrapper(pins: list[dict], rtlil_path: Path) -> str:
     input_connections = []   # gpio_in[N] -> top port
     output_connections = []  # top port -> gpio_out[N]
     oeb_connections = []     # output enable -> gpio_oeb[N]
-    dm_connections = []      # drive mode
-    misc_connections = []    # ie, vtrip_sel, etc.
 
     # Track which gpio indices are used
     used_gpio = set()
@@ -174,9 +170,6 @@ def generate_wrapper(pins: list[dict], rtlil_path: Path) -> str:
             # These connect to io$<name>$i in the top module
             input_connections.append(
                 f"  assign top_{port_name}_i = gpio_in[{gpio_idx}];"
-            )
-            misc_connections.append(
-                f"  // Bringup pin: {port_name} on gpio[{gpio_idx}]"
             )
             continue
 
@@ -385,7 +378,7 @@ def main():
     with open(yosys_script_path, "w") as f:
         f.write(yosys_script)
 
-    log.info(f"Running Yosys synthesis...")
+    log.info("Running Yosys synthesis...")
     log.info(f"  RTLIL: {rtlil_path}")
     log.info(f"  Script: {yosys_script_path}")
     log.info(f"  Output: {synth_output}")
@@ -399,7 +392,7 @@ def main():
         log.error(f"Yosys synthesis failed (exit code {returncode})")
         # Try without -q for more details
         log.info("Re-running with verbose output...")
-        returncode2 = run_yosys([str(yosys_script_path)])
+        run_yosys([str(yosys_script_path)])
         sys.exit(1)
 
     if not synth_output.exists():
@@ -429,39 +422,6 @@ def create_wrapped_netlist(synth_v: Path, pins: list[dict], output_path: Path):
     """
     with open(synth_v) as f:
         synth_content = f.read()
-
-    # Build GPIO mapping
-    input_assigns = []
-    output_assigns = []
-    oeb_assigns = []
-    used_gpio = set()
-
-    for pin in pins:
-        gpio_idx = pin["gpio_idx"]
-        port_name = pin["port_name"]
-        direction = pin["direction"]
-        width = pin["width"]
-        is_bringup = pin.get("is_bringup", False)
-        used_gpio.add(gpio_idx)
-
-        if is_bringup:
-            # Bringup pins connect to io$<name>$i in the top module
-            # In the synthesized flat netlist, these are primary inputs
-            rtl_name = f"\\io${port_name}$i"
-            input_assigns.append(
-                f"  // Bringup: {port_name} -> gpio_in[{gpio_idx}]"
-            )
-            continue
-
-        if width == 1:
-            if direction in ("o", "io"):
-                output_assigns.append(
-                    f"  // {port_name} output on gpio[{gpio_idx}]"
-                )
-            if direction in ("i", "io"):
-                input_assigns.append(
-                    f"  // {port_name} input on gpio[{gpio_idx}]"
-                )
 
     # The synthesized netlist already has the correct port names from RTLIL.
     # We just need to:

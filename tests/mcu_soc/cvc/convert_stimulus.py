@@ -169,7 +169,7 @@ def generate_verilog(
 
     with open(output_path, 'w') as f:
         f.write("// Auto-generated stimulus from Jacquard cosim VCD\n")
-        f.write(f"// Source: stimulus.vcd\n")
+        f.write("// Source: stimulus.vcd\n")
         f.write(f"// Signals: {len(id_to_name)}, Events: {len(events)}\n")
         f.write(f"// Ports: {sorted(port_widths.keys())} + {sorted(scalar_ports)}\n\n")
 

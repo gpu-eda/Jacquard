@@ -125,10 +125,9 @@ def parse_delay_triple(s: str, timescale_ns: float) -> int:
     return int(val * timescale_ns * 1000)  # ns → ps
 
 
-def parse_sdf(path: Path, corner: str = "typ") -> SdfData:
-    """Parse an SDF file into structured data."""
+def parse_sdf(path: Path) -> SdfData:
+    """Parse an SDF file into structured data, keeping the typ corner."""
     sdf = SdfData()
-    corner_idx = {"min": 0, "typ": 1, "max": 2}.get(corner, 1)
 
     current_celltype = ""
     current_instance = ""
@@ -219,7 +218,7 @@ def cmd_cell_info(sdf: SdfData, instance: str) -> None:
     if cell:
         print(f"Cell: {instance}  (type: {cell.celltype})")
         if cell.iopaths:
-            print(f"  IOPATH entries:")
+            print("  IOPATH entries:")
             for io in cell.iopaths:
                 print(f"    {io.input_pin} → {io.output_pin}: {io.delay}")
     else:

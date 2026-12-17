@@ -136,7 +136,7 @@ def generate_sdf(verilog_file, output_file=None):
         return None
 
     sdf_content = gen_sdf_header(design_name)
-    sdf_content += f"(SDFDATA\n"
+    sdf_content += "(SDFDATA\n"
 
     # Generate SDF for each instance
     for cell_type in sorted(instances.keys()):

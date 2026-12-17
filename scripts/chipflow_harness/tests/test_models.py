@@ -1,9 +1,9 @@
 """Tests for peripheral models."""
 
-from chipflow_harness.models.uart import UARTModel
 from chipflow_harness.models.gpio import GPIOModel
-from chipflow_harness.models.spi import SPIModel
 from chipflow_harness.models.i2c import I2CModel
+from chipflow_harness.models.spi import SPIModel
+from chipflow_harness.models.uart import UARTModel
 
 
 def test_uart_cycles_per_bit():
