@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Opt-in pre-push hook: runs the fast checks from scripts/check.sh before a push
+# leaves the machine. Enable with `git config core.hooksPath .githooks`; skip a
+# single push with `git push --no-verify`. See "Before you push" in
+# docs/development.md.
+exec "$(git rev-parse --show-toplevel)/scripts/check.sh" --quick

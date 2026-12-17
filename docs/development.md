@@ -91,6 +91,15 @@ local run means a clean lint job.
 and `scripts/check.sh ruff rustfmt` runs just the checks you name. Run the full
 set before pushing anything that touches Rust.
 
+To run the quick checks on every push, enable the repo's hooks once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+`.githooks/pre-push` then runs `scripts/check.sh --quick` and blocks the push if
+it fails. `git push --no-verify` skips it for one push.
+
 The gpu-build check exists because `cargo test --lib` and `cargo clippy --lib`
 don't compile `src/bin/jacquard.rs`. That file only builds with a GPU feature, so
 a lib change can pass every local test and still break the CLI. Adding a field to

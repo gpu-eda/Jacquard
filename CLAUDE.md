@@ -138,8 +138,10 @@ The human-facing checklist is "Before you push" in `docs/development.md`. For
 agent-assisted work, also:
 
 - **Run `scripts/check.sh`** before every push (`--quick` while iterating). CI's
-  lint job runs the same checks, and it also type-checks the GPU-gated CLI
-  binary, which `cargo test --lib` never compiles.
+  lint job runs the same checks. The script also type-checks the GPU-gated CLI
+  binary, which `cargo test --lib` never compiles. The opt-in
+  `.githooks/pre-push` runs the quick set on every push; don't bypass it with
+  `--no-verify`.
 - **Run `/simplify` before committing** a change, and `/code-review` before
   opening a PR. Fix the fragility they raise rather than noting it.
 - **Verify before claiming.** Don't say a bug is fixed or a check passes without
