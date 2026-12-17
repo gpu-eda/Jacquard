@@ -378,7 +378,7 @@ def main():
     print(f"Reading pins.lock from {pins_lock_path}")
     mappings = parse_pins_lock(pins_lock_path)
 
-    print(f"Pin mappings:")
+    print("Pin mappings:")
     for name, info in sorted(mappings.items(), key=lambda x: x[1]["gpio_indices"][0]):
         bringup = info.get("bringup_name", "")
         label = bringup if bringup else name
@@ -388,7 +388,7 @@ def main():
     top_ports = parse_top_ports(synth_v_path)
     print(f"  Found {len(top_ports)} ports")
 
-    print(f"Generating wrapper...")
+    print("Generating wrapper...")
     wrapper = generate_wrapper(mappings, top_ports)
 
     print(f"Writing {output_path}")

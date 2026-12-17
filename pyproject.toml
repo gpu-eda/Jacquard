@@ -21,6 +21,14 @@ dev = [
     "volare>=0.20",
     "netlist-graph",
     "pytest>=9.0.3",
+    { include-group = "lint" },
+]
+# Pinned so scripts/check.sh runs the same tools locally and in CI.
+# actionlint only checks `run:` scripts when shellcheck is on PATH.
+lint = [
+    "ruff==0.17.3",
+    "actionlint-py==1.7.12.24",
+    "shellcheck-py==0.11.0.1",
 ]
 
 [tool.uv.workspace]
@@ -61,3 +69,17 @@ volare_hash = "559a117b163cef2f920f33f30f6f690aa0b47e4c"
 variant = "gf180mcuC"
 default_lib_subdir_7t = "libs.ref/gf180mcu_fd_sc_mcu7t5v0/liberty"
 default_lib_subdir_9t = "libs.ref/gf180mcu_fd_sc_mcu9t5v0/liberty"
+
+# Python lint: ruff's classic default rules. See "Before you push" in
+# docs/development.md. Having a project table also stops a contributor's
+# user-level ruff config from changing what they see locally.
+[tool.ruff]
+target-version = "py312"
+extend-exclude = ["vendor", "benchmarks/dataset"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# Amaranth designs use `from amaranth import *` by convention.
+"designs/**/*.py" = ["F403", "F405"]

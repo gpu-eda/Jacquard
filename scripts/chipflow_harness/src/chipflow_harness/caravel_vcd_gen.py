@@ -119,7 +119,8 @@ class CaravelVCDGenerator:
             reset_assert_value = 1 if reset_invert else 0
             reset_deassert_value = 0 if reset_invert else 1
 
-            log.info(f"Reset invert={reset_invert}: assert with gpio_in[{reset_gpio}]={reset_assert_value}, "
+            log.info(f"Reset invert={reset_invert}: "
+                     f"assert with gpio_in[{reset_gpio}]={reset_assert_value}, "
                      f"deassert with gpio_in[{reset_gpio}]={reset_deassert_value}")
 
             # Set initial reset state (asserted)
@@ -139,7 +140,8 @@ class CaravelVCDGenerator:
 
             # Now write the initial gpio_in with reset asserted and UART RX idle
             vcd.set_value("gpio_in", self._gpio_in)
-            log.info(f"Initial gpio_in = 0x{self._gpio_in:011x} (reset={reset_assert_value}, clock=0)")
+            log.info(f"Initial gpio_in = 0x{self._gpio_in:011x} "
+                     f"(reset={reset_assert_value}, clock=0)")
 
             # Reset sequence - hold reset, generate clock edges
             for cycle in range(self.reset_cycles):
@@ -165,7 +167,8 @@ class CaravelVCDGenerator:
                 self._gpio_in |= (1 << reset_gpio)
             else:
                 self._gpio_in &= ~(1 << reset_gpio)
-            log.info(f"Reset deasserted at cycle {self.reset_cycles} (gpio_in[{reset_gpio}] = {reset_deassert_value})")
+            log.info(f"Reset deasserted at cycle {self.reset_cycles} "
+                     f"(gpio_in[{reset_gpio}] = {reset_deassert_value})")
 
             self._current_cycle = self.reset_cycles
 

@@ -76,7 +76,6 @@ def parse_vcd(path: Path) -> VcdData:
 
     i = 0
     in_header = True
-    in_dumpvars = False
 
     while i < len(lines):
         line = lines[i].strip()
@@ -131,14 +130,6 @@ def parse_vcd(path: Path) -> VcdData:
             continue
 
         # Post-header: transitions
-        if line.startswith("$dumpvars"):
-            in_dumpvars = True
-            continue
-
-        if line == "$end":
-            in_dumpvars = False
-            continue
-
         if line.startswith("$"):
             continue
 

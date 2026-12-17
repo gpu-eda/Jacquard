@@ -146,7 +146,7 @@ def parse_netlist(netlist_path: Path) -> nx.DiGraph:
     Edges represent signal flow through cells (input -> output).
     Edge attributes include cell instance name and type.
     """
-    G = nx.DiGraph()
+    G = nx.DiGraph()  # noqa: N806 - networkx's naming convention
     content = netlist_path.read_text()
 
     # Top-level port directions, used to tell a real primary input from an

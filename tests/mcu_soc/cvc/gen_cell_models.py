@@ -125,7 +125,7 @@ def extract_specify_block(text: str) -> str | None:
     block = timing_check_re.sub("", block)
 
     # Remove blank lines that result from stripping
-    lines = [l for l in block.splitlines() if l.strip()]
+    lines = [line for line in block.splitlines() if line.strip()]
     return "\n".join(lines)
 
 

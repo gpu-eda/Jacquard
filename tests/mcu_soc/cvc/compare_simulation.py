@@ -372,7 +372,7 @@ def run_timing_comparison(
 
     abs_diffs = [abs(d[4]) for d in diffs]
 
-    print(f"\n  Arrival Time Differences (Jacquard - CVC):")
+    print("\n  Arrival Time Differences (Jacquard - CVC):")
     print(f"    Mean:   {mean(abs_diffs):,.0f} ps")
     print(f"    Median: {median(abs_diffs):,.0f} ps")
     print(f"    Max:    {max(abs_diffs):,.0f} ps")
@@ -388,7 +388,7 @@ def run_timing_comparison(
         (1000, "<1ns"),
         (5000, "<5ns"),
     ]
-    print(f"\n  Difference Distribution:")
+    print("\n  Difference Distribution:")
     prev_edge = 0
     for threshold, label in bucket_edges:
         count = sum(1 for d in abs_diffs if prev_edge <= d < threshold)
@@ -401,7 +401,7 @@ def run_timing_comparison(
 
     # Top discrepancies
     diffs_sorted = sorted(diffs, key=lambda d: abs(d[4]), reverse=True)
-    print(f"\n  Top 10 Largest Discrepancies:")
+    print("\n  Top 10 Largest Discrepancies:")
     print(f"    {'Cycle':>7} {'Bit':>4} {'CVC(ps)':>10} {'Jqrd(ps)':>10} {'Diff(ps)':>10} {'%clk':>6}")
     for cycle, bit, cvc_arr, jq_arr, diff in diffs_sorted[:10]:
         pct = 100.0 * abs(diff) / clock_period
@@ -429,7 +429,7 @@ def run_timing_comparison(
         if cvc_same != jq_same:
             edge_crossings.append((cycle, bit, cvc_arr, jq_arr))
 
-    print(f"\n  Timing-Critical Analysis:")
+    print("\n  Timing-Critical Analysis:")
     print(f"    Near-edge threshold: {near_edge_threshold:,.0f} ps "
           f"(>{100*0.8:.0f}% of clock period)")
     print(f"    Transitions where simulators disagree on near-edge: "
@@ -586,7 +586,7 @@ def main() -> None:
                 if first_mismatch is None:
                     first_mismatch = cycle
             elif mismatches == 11:
-                print(f"\n  ... (suppressing further mismatches)")
+                print("\n  ... (suppressing further mismatches)")
 
     total = matches + mismatches
     print(f"\n{'='*60}")
