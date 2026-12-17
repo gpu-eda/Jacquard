@@ -186,3 +186,37 @@ to the pinned copy, so a link in an old release keeps meaning what it meant. See
 The through-line: a sentence that says how the tool behaves is a verifiable
 claim. That applies to docs, `--help` text, and a decision's status alike; check it
 against the code before writing it.
+
+## Plan first, then code
+
+Some changes start with a plan PR, and the code follows in a separate PR. That
+applies to a change that:
+
+- introduces new functionality or changes the architecture;
+- adds a dependency;
+- changes a public API or a stable contract, such as the `--timing-report` JSON
+  schema or the timing IR;
+- touches more than one subsystem.
+
+Bug fixes, and refactors contained in one module, go straight to a code PR.
+
+The plan PR adds a plan under [`docs/plans/`](plans/README.md). When the plan makes
+a choice worth explaining later, it also adds a
+[decision record](architecture/decisions/README.md) with status **Proposed**.
+
+Some plans can't be judged without trying something first: kernel performance,
+partition limits, whether a dependency builds where we need it. Run a spike, and
+put its results in the plan PR as a spike doc under
+`docs/architecture/decisions/spikes/`. Share the spike's code too when you can,
+either in a directory next to the spike doc, as `spikes/rust-wasmtime-yosys/`
+does, or as a link to a branch. Spike code is reference material for reviewers.
+It doesn't go into `src/`.
+
+We recommend getting the plan approved before you write the code, to save wasted
+effort. A plan that changes direction in review costs an edit. A code PR that
+changes direction costs the work.
+
+The code PR links its plan. Implementation always departs from a plan somewhere,
+so record where it did in the plan itself, in the same PR, and update the plan's
+status. That doesn't need another plan review unless the approach itself
+changed.

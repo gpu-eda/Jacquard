@@ -265,6 +265,21 @@ Prose for the docs, decision records, and plans follows the house style in
 interjections, and present-tense claims that track the code. Read it before writing
 or reframing a doc.
 
+## Plan before code
+
+"Plan first, then code" in `docs/development.md` lists which changes get a plan
+PR before a code PR: new functionality or architecture changes, new
+dependencies, API or stable-contract changes, and changes that touch more than
+one subsystem. When a task meets that bar:
+
+- Write the plan, plus a Proposed decision record if it makes a choice, then
+  stop and ask the user to approve it before writing implementation code.
+- A spike to answer an open question is fine before approval. Its results go in
+  the plan PR; its code goes beside the spike doc or on a branch, never in
+  `src/`.
+- Keep the plan PR and the code PR separate. The code PR links the plan and
+  records in it where the implementation departed from it.
+
 ## Handoffs
 
 This project treats handoffs as ephemeral working memory, not historical record. When you write one, follow `docs/handoff-discipline.md` — markdown at `docs/handoffs/<topic>-handoff.md` (sibling to `docs/plans/`, deliberately separate so the persistent plan docs aren't mixed with in-flight working memory). At resolution, fold the content into ADRs / design docs / plan docs, then delete the handoff file. Keep **one handoff per active thread of work** (not one globally); resolved ones are removed, not archived. If the live handoff count outruns ~2× the people actively working, treat that as a WIP signal to resolve/consolidate threads, not to open more. The `git log -- docs/handoffs/` history is the audit trail.
