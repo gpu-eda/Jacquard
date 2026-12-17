@@ -66,6 +66,51 @@ right".
 Benchmark designs (NVDLA, Rocket, Gemmini) live in `benchmarks/dataset/`, a
 submodule. NVDLA is the smallest and the usual first thing to try.
 
+## Before you push
+
+Run `scripts/check.sh`. It runs every check below and reports all the failures in
+one pass. The CI lint job calls the same script one check at a time, so a clean
+local run means a clean lint job.
+
+- **versions**: the first-party Rust crates all carry one version.
+- **runner-images**: no workflow uses the moving `ubuntu-latest` label. Why
+  is under "Runner image" at the top of `.github/workflows/ci.yml`.
+- **ruff**: Python lint. Rules come from `[tool.ruff]` in the root
+  `pyproject.toml`; a workspace member with its own table, such as
+  `scripts/netlist_graph`, uses that instead.
+- **actionlint**: workflow lint, including shellcheck on every `run:` block.
+- **rustfmt**: formatting of `src/`, `crates/` and `benches/`. It deliberately
+  skips the `vendor/eda-infra-rs` submodule, so a new top-level Rust source
+  directory needs adding to the script.
+- **doc-links**: links in the book point at pages that actually render.
+- **clippy**: `cargo clippy --lib`. Errors fail it; warnings don't.
+- **gpu-build**: type-checks the CLI with this machine's GPU feature. CI's Build
+  jobs cover this, not the lint job.
+
+`scripts/check.sh --quick` skips clippy and gpu-build, which are the slow ones,
+and `scripts/check.sh ruff rustfmt` runs just the checks you name. Run the full
+set before pushing anything that touches Rust.
+
+The gpu-build check exists because `cargo test --lib` and `cargo clippy --lib`
+don't compile `src/bin/jacquard.rs`. That file only builds with a GPU feature, so
+a lib change can pass every local test and still break the CLI. Adding a field to
+a struct that the CLI builds with a full struct literal is the usual way it
+happens.
+
+Ruff, actionlint and shellcheck are pinned in the `lint` dependency group, which
+`dev` includes. When a lint rule fights a library's convention, as it does for
+`from amaranth import *` in `designs/`, add an ignore rather than contorting the
+code.
+
+Checks only catch so much. A good PR also has:
+
+- **Tests for the change**, at the level the change lives: a unit test for a lib
+  function, a `--check-with-cpu` run for a kernel change.
+- **A self-review of the diff** for duplicated logic, dead code, and leftover
+  debugging before asking anyone else to read it.
+- **Docs that still match the code.** A changed flag or behavior means a changed
+  doc page, `--help` string, or `CHANGELOG.md` entry in the same PR.
+
 ## Where things live
 
 | Path | What's in it |

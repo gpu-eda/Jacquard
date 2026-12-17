@@ -209,60 +209,42 @@ jobs:
     if: inputs.code == 'true'
     name: Lint
     runs-on: ubuntu-24.04
+    # Each step runs one check from scripts/check.sh, which is where the checks
+    # are defined; contributors run the same script before pushing. The fast
+    # checks go first, so a clippy failure can't hide their results.
     steps:
       - uses: actions/checkout@v6
         with:
           submodules: false
-      - name: Init submodules
-        uses: ./.github/actions/init-submodules
-        with:
-          submodules: vendor/eda-infra-rs vendor/sky130_fd_sc_hd
-      # Catch version drift on every PR: the first-party Rust crates must all
-      # carry the same version (docs/release-process.md, scripts/bump_version.py).
-      - name: Check Rust crate versions agree
-        run: python3 scripts/bump_version.py --check
-      # No workflow may use the moving `ubuntu-latest` label: see "Runner image"
-      # at the top of ci.yml. Comment lines are exempt, and the pattern is
-      # written so that this step doesn't match itself.
-      - name: Check runner images are pinned
-        run: |
-          if grep -nE '^[^#]*ubuntu-lates[t]' .github/workflows/*.yml; then
-            echo "::error::Name a fixed runner image. See 'Runner image' at the top of ci.yml."
-            exit 1
-          fi
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+      - name: Crate versions agree
+        run: scripts/check.sh versions
+      - name: Runner images are pinned
+        run: scripts/check.sh runner-images
+      - name: Ruff
+        run: scripts/check.sh ruff
+      - name: actionlint
+        run: scripts/check.sh actionlint
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # Enforced, not advisory. It used to end in `|| echo "::warning::"`, so it
+      # could never fail and the tree drifted out of shape unnoticed.
+      - name: rustfmt
+        run: scripts/check.sh rustfmt
+      - name: Init submodules
+        uses: ./.github/actions/init-submodules
+        with:
+          submodules: vendor/eda-infra-rs vendor/sky130_fd_sc_hd
       # clippy still compiles deps, and mt-kahypar's build.rs forces -O3 C++
-      # regardless of profile — so this job carries the same OOM/cache profile
-      # as a release build. rustfmt (next step) doesn't go through cargo, so the
-      # wrapper is a no-op there.
+      # regardless of profile, so this step carries the same OOM/cache profile
+      # as a release build.
       - name: Setup sccache
         uses: ./.github/actions/setup-sccache
-      - name: Check formatting
-        # Enforced, not advisory — it used to end in `|| echo "::warning::"`, so it
-        # could never fail and the tree drifted out of shape unnoticed.
-        #
-        # Not `cargo fmt --all`: that reaches into vendor/eda-infra-rs, a
-        # submodule we don't format, so it can never be clean here — which is
-        # presumably why the check was defanged rather than fixed. rustfmt's own
-        # `ignore` setting would be the tidy answer but is nightly-only, and
-        # `cargo fmt` has no --exclude. So: check our sources explicitly. New
-        # files under these paths are picked up automatically; a new top-level
-        # source directory needs adding here.
-        run: |
-          set -euo pipefail
-          git ls-files 'src/*.rs' 'src/**/*.rs' 'crates/**/*.rs' 'benches/*.rs' \
-            | xargs rustfmt --edition 2021 --check
       - name: Clippy
-        run: cargo clippy --lib 2>&1 | tee clippy_output.txt || true
-      - name: Check for clippy errors (not warnings)
-        run: |
-          if grep -q "^error" clippy_output.txt; then
-            echo "Clippy errors found!"
-            exit 1
-          fi
+        run: scripts/check.sh clippy
 
   benchmark:
     if: inputs.code == 'true'

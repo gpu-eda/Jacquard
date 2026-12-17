@@ -132,6 +132,24 @@ device without cooperative-launch support the kernel cannot take a grid-wide
 barrier, so the host drives one launch per (cycle, stage) instead of one launch
 per run. Correct, and slower. See `docs/architecture/decisions/spikes/amd-laptop-backend.md`.
 
+## Before committing and pushing
+
+The human-facing checklist is "Before you push" in `docs/development.md`. For
+agent-assisted work, also:
+
+- **Run `scripts/check.sh`** before every push (`--quick` while iterating). CI's
+  lint job runs the same checks, and it also type-checks the GPU-gated CLI
+  binary, which `cargo test --lib` never compiles.
+- **Run `/simplify` before committing** a change, and `/code-review` before
+  opening a PR. Fix the fragility they raise rather than noting it.
+- **Verify before claiming.** Don't say a bug is fixed or a check passes without
+  running it; quote the failing output if it doesn't.
+- **Stage files by name.** Never `git add .` or `git add -A`. Build artifacts
+  don't belong in a commit.
+- **Attribute the commit** with a `Co-developed-by: Claude Code v<version>
+  (<model-id>)` trailer (`claude --version` gives the version). No
+  `Signed-off-by` for the agent.
+
 ## Benchmarks
 
 Pre-synthesized benchmark designs are in `benchmarks/dataset/` (git submodule). See `benchmarks/README.md` for full instructions.
