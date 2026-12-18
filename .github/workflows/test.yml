@@ -311,12 +311,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           submodules: false
-      # sky130-cell sims (inv_chain_pnr) read the PDK functional models at
-      # runtime. (eda-infra-rs is build-time only — not needed here.)
-      - name: Init runtime PDK models
-        uses: ./.github/actions/init-submodules
-        with:
-          submodules: vendor/sky130_fd_sc_hd
+      # No submodules: the prebuilt binary carries the SKY130 cell models
+      # (Decision 0019's bundled descriptors), so the suite reads nothing from
+      # vendor/ at runtime.
       - name: Show GPU
         run: nvidia-smi
       - name: Install CUDA runtime for the prebuilt binary
@@ -357,10 +354,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           submodules: false
-      - name: Init runtime PDK models
-        uses: ./.github/actions/init-submodules
-        with:
-          submodules: vendor/sky130_fd_sc_hd
+      # No submodules: the prebuilt binary carries the SKY130 cell models
+      # (Decision 0019's bundled descriptors), so the suite reads nothing from
+      # vendor/ at runtime.
       - name: Download jacquard (CUDA, all-major)
         uses: ./.github/actions/download-jacquard
         with:
@@ -393,10 +389,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           submodules: false
-      # Runtime only needs the sky130 functional models for the sim fixtures;
-      # eda-infra-rs is build-time and the binary is prebuilt.
-      - name: Init runtime PDK models
-        run: git submodule update --init vendor/sky130_fd_sc_hd
+      # No submodules: the prebuilt binary carries the SKY130 cell models
+      # (Decision 0019's bundled descriptors), so the suite reads nothing from
+      # vendor/ at runtime.
       - name: Download jacquard (HIP, real ROCm)
         uses: ./.github/actions/download-jacquard
         with:
