@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-21b3895f.js";
+            window.path_to_searchindex_js = "searchindex-0dfa1c78.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-d063f042.js"></script>
+        <script src="toc-3eff8d96.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -12320,6 +12320,7 @@ how each decision was carried out.</p>
 <tr><td><a href="#cudahip-parity-for-release--cosim-phase-2--104-sim-timing">Cosim Phase 2: CUDA/HIP parity</a></td><td>Shipped in PR #120; performance follow-up is #122</td></tr>
 <tr><td><a href="#stage-b-t21-port-spec--gpu_io_step-on-cudahip--batched-run_edges">Cosim Phase 2 Stage B: <code>gpu_io_step</code> port</a></td><td>Shipped in PR #120</td></tr>
 <tr><td><a href="#stage-c-t22-port-spec--cudahip-flash-kernels--optional-cpubackend-oracle">Cosim Phase 2 Stage C: flash kernels</a></td><td>Shipped in PR #120</td></tr>
+<tr><td><a href="#plan-ci-buildtest-split-via-reusable-workflows">CI build/test split via reusable workflows</a></td><td>Shipped in PR #172; four follow-ups open</td></tr>
 </tbody>
 </table>
 </div>
@@ -16784,6 +16785,187 @@ reference).</li>
 <li><strong>Fixture weight</strong> — <code>mcu_soc</code> is large; a short run must still be deterministic
 and exercise real flash transactions.</li>
 </ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="plan-ci-buildtest-split-via-reusable-workflows"><a class="header" href="#plan-ci-buildtest-split-via-reusable-workflows">Plan: CI build/test split via reusable workflows</a></h1>
+<blockquote>
+<p><strong>Status:</strong> Implemented. The split merged in PR #172 on 2026-07-17 as
+<code>build.yml</code>, <code>test.yml</code>, the composite actions and a thin <code>ci.yml</code>, and branch
+protection requires the <code>Test / …</code> check names. The workflows have changed
+since, so read <code>build.yml</code> and <code>test.yml</code> for the current runners and matrix.</p>
+<p>Of the five follow-ups at the end of this doc, the AMD/ROCm runner is done: the
+HIP job runs on the <code>[self-hosted, amd, rocm]</code> runner. The other four are open.</p>
+</blockquote>
+<h2 id="goal-9"><a class="header" href="#goal-9">Goal</a></h2>
+<p>Replace the organically-grown 2056-line <code>ci.yml</code> with a clean <strong>build → test</strong>
+pipeline: one reusable <strong>build workflow</strong> that compiles each target
+configuration on a cheap standard runner and uploads the binary as an artifact,
+and one reusable <strong>test workflow</strong> that runs the <em>same</em> batch of tests against
+those prebuilt binaries on the appropriate runners (GPU runners for the GPU
+backends, a standard runner for the CPU-only config). A thin <code>ci.yml</code>
+orchestrator wires them together for PRs; <code>release.yml</code> reuses the <em>same</em> build
+workflow so published binaries are never a separate, drifting build.</p>
+<h2 id="why-this-shape-1"><a class="header" href="#why-this-shape-1">Why this shape</a></h2>
+<p>Three facts about the current CI drove the design (all verified against the
+tree, 2026-07-06):</p>
+<ol>
+<li>
+<p><strong>The build/test seam already exists but is inconsistent.</strong> <code>metal-build → metal</code>, <code>cuda-build → cuda</code>/<code>cuda-blackwell</code>, <code>hip-build → hip-on-nvidia</code>
+already split compile (standard runner) from GPU execution (paid/self-hosted
+runner) via <code>upload/download-artifact</code>. But the <em>test</em> half is not uniform:
+<code>cuda</code>/<code>blackwell</code> share the backend-agnostic
+<code>scripts/ci/gpu_test_suite.sh</code>, while <code>metal</code> and <code>hip-on-nvidia</code> run ad-hoc
+one-off steps. Unifying every GPU job onto the shared suite is the core win.</p>
+</li>
+<li>
+<p><strong>The backends are additive, not exclusive — a fat binary is coming.</strong>
+<code>ulib::Device</code> (<code>vendor/eda-infra-rs/ulib/src/lib.rs:79</code>) is a runtime enum
+with independently <code>#[cfg]</code>-gated <code>CUDA(u8)</code>/<code>HIP(u8)</code>/<code>Metal(u8)</code> variants;
+<code>UVec</code> carries per-backend buffer arrays in one struct; kernel entry points
+are pre-suffixed <code>_cuda</code>/<code>_hip</code>. So <code>--features cuda,hip</code> is a supported
+config today, and a single CUDA+HIP binary is a jacquard-only follow-up (no
+<code>ulib</code> fork). The matrix must therefore be designed so <code>cuda</code> + <code>hip</code> can
+later <strong>collapse into one artifact</strong> without reshaping the workflows.</p>
+</li>
+<li>
+<p><strong>Linux users currently build from source.</strong> <code>release.yml</code> publishes only a
+macOS/Metal binary; there is no Linux release artifact (README:48 says so).
+The build workflow already produces exactly the Linux CUDA/HIP binaries that
+are missing — today they’re thrown away (<code>retention-days: 1</code>). Making build a
+reusable workflow lets <code>release.yml</code> publish them later for free.</p>
+</li>
+</ol>
+<h2 id="build-matrix--4-artifacts-across-2-platforms"><a class="header" href="#build-matrix--4-artifacts-across-2-platforms">Build matrix — 4 artifacts across 2 platforms</a></h2>
+<p><code>synth</code> is <strong>uniform</strong> on every artifact (decision: published binaries and test
+binaries all carry the RTL on-ramp).</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Artifact</th><th>Build runner (standard)</th><th>Build command</th></tr>
+</thead>
+<tbody>
+<tr><td><code>jacquard-cpu</code></td><td><code>ubuntu-latest</code></td><td><code>cargo build -r --features synth</code></td></tr>
+<tr><td><code>jacquard-cuda</code></td><td><code>ubuntu-22.04</code></td><td><code>JACQUARD_CUDA_ARCH=all-major cargo build -r --features cuda,synth</code></td></tr>
+<tr><td><code>jacquard-hip</code></td><td><code>ubuntu-22.04</code></td><td><code>cargo build -r --features hip,synth</code> (HIP_PLATFORM=nvidia today)</td></tr>
+<tr><td><code>jacquard-metal</code></td><td><code>macos-latest</code> (free)</td><td><code>cargo build -r --features metal,synth</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>Realized as <code>build.yml</code> (<code>on: workflow_call</code>) with a matrix over the four
+configs (<code>runs-on: ${{ matrix.runner }}</code>). The divergent toolchain setup
+(CUDA-toolkit install, ROCm install, Homebrew LLVM) is extracted into
+<strong>composite actions</strong> under <code>.github/actions/setup-{cuda,hip,metal}</code> so the same
+setup is shared between the build job and the test job that needs the matching
+runtime — the biggest current copy-paste. Submodule-init is likewise a small
+composite action (the required-submodule lists differ by job and are duplicated
+today).</p>
+<h2 id="runner-strategy--github-hosted-for-gating-self-hosted-for-perf"><a class="header" href="#runner-strategy--github-hosted-for-gating-self-hosted-for-perf">Runner strategy — GitHub-hosted for gating, self-hosted for perf</a></h2>
+<p><strong>Principle (decision):</strong> functional <em>gating</em> CI runs entirely on GitHub-hosted
+runners so jobs parallelize; <strong>self-hosted boxes are reserved for performance
+measurement</strong>, not functional gates. The macOS migration to the GitHub-hosted
+<code>macos-latest-xlarge</code> is complete (it replaced a self-hosted mac runner that
+serialized jobs). <code>tesla4-runner</code> is a GitHub-hosted T4, so CUDA/HIP gating
+parallelizes too. The self-hosted <code>nvidia1</code> box (today’s <code>cuda-blackwell</code>, and a
+future AMD runner) drops out of the near-term functional gate into the
+“perf/async coverage” bucket.</p>
+<p>This may need to be revisited for AMD functional tests in the future.</p>
+<h2 id="test-matrix--same-suite-appropriate-runners"><a class="header" href="#test-matrix--same-suite-appropriate-runners">Test matrix — same suite, appropriate runners</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Config</th><th>Test runner (GitHub-hosted)</th><th>Test body</th></tr>
+</thead>
+<tbody>
+<tr><td>CPU</td><td><code>ubuntu-latest</code> (no GPU)</td><td><code>gpu_test_suite.sh</code>-equivalent CPU paths + cosim-cpu regression</td></tr>
+<tr><td>CUDA</td><td><code>tesla4-runner</code> (T4)</td><td><code>gpu_test_suite.sh cuda</code></td></tr>
+<tr><td>HIP</td><td><code>tesla4-runner</code> (T4, HIP-on-NVIDIA)</td><td><code>gpu_test_suite.sh hip</code></td></tr>
+<tr><td>Metal</td><td><code>macos-latest-xlarge</code></td><td><code>gpu_test_suite.sh metal</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>Non-gating / deferred to the perf-and-coverage bucket on self-hosted <code>nvidia1</code>:
+<code>cuda-blackwell</code> (sm_120, already declared not-required) and a future
+<code>[self-hosted, hip, amd]</code> real-AMD runner. These are async extra coverage, kept
+out of the merge gate so an offline box never blocks a merge.</p>
+<p><code>test.yml</code> (<code>on: workflow_call</code>) downloads the artifacts and runs the shared
+suite per config. <strong>Metal and HIP are migrated onto <code>gpu_test_suite.sh</code></strong> so all
+four backends run the identical batch — that also feeds <code>backend-equivalence</code>
+cleaner inputs. The pure-Rust compile-in-place jobs (<code>cargo test --lib</code>, the
+cell-model-IR crate tests, <code>opensta-to-ir</code>, the synth input-classifier tests)
+<strong>cannot</strong> consume a prebuilt binary — they build their own test harnesses — so
+they stay as self-building jobs inside <code>test.yml</code>, not artifact consumers.</p>
+<h2 id="job-migration-map"><a class="header" href="#job-migration-map">Job migration map</a></h2>
+<p>Downstream jobs fold into <code>test.yml</code> (scope decision: full reorg):</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Current job</th><th>New home</th><th>Notes</th></tr>
+</thead>
+<tbody>
+<tr><td><code>test</code>, <code>synth-onramp</code>, <code>opensta-to-ir-tests</code>, <code>lint</code>, <code>benchmark</code>, <code>docs</code></td><td><code>test.yml</code> (self-building)</td><td>compile-in-place; no artifact</td></tr>
+<tr><td><code>cosim-cpu</code></td><td><code>test.yml</code>, consumes <code>jacquard-cpu</code></td><td>now <code>--features synth</code></td></tr>
+<tr><td><code>metal</code>, <code>cuda</code>, <code>hip-on-nvidia</code></td><td><code>test.yml</code> (GitHub-hosted), consume GPU artifacts</td><td><strong>all</strong> onto <code>gpu_test_suite.sh</code></td></tr>
+<tr><td><code>cuda-blackwell</code></td><td>non-gating perf/coverage on self-hosted <code>nvidia1</code></td><td>keep artifact reuse; out of merge gate</td></tr>
+<tr><td><code>prepare-mcu-soc-jtir</code>, <code>mcu-soc-metal</code></td><td><code>test.yml</code></td><td>consumes <code>jacquard-metal</code></td></tr>
+<tr><td><code>jtag-minimal-cosim{,-server,-openocd}</code></td><td><code>test.yml</code></td><td>consume <code>jacquard-metal</code></td></tr>
+<tr><td><code>cvc-reference</code>, <code>timing-comparison</code></td><td><code>test.yml</code></td><td><strong>real gate</strong> on inv_chain timing (keep)</td></tr>
+<tr><td><code>mcu-soc-cvc</code>, <code>mcu-soc-comparison</code></td><td><code>test.yml</code></td><td><strong>advisory guide, not gate</strong> — see below</td></tr>
+<tr><td><code>backend-equivalence</code></td><td><code>test.yml</code></td><td>keep; grows with fat binary + AMD</td></tr>
+</tbody>
+</table>
+</div>
+<h3 id="cvc-handling-decision"><a class="header" href="#cvc-handling-decision">CVC handling (decision)</a></h3>
+<ul>
+<li><code>cvc-reference</code> + <code>timing-comparison</code> stay <strong>gating</strong> — they validate
+<code>inv_chain_pnr</code> timing (800–2000ps range + VCD diff) against the event-driven
+CVC reference.</li>
+<li><code>mcu-soc-cvc</code> + <code>mcu-soc-comparison</code> stay <strong><code>continue-on-error: true</code>
+(advisory)</strong> but must <strong>emit a <code>$GITHUB_STEP_SUMMARY</code> of the current CVC↔Metal
+differences</strong> — acting as a <em>guide</em> (surfaced diffs a human reads), not a
+merge gate. Today they run non-blocking and produce no digestible summary;
+this closes that gap without committing the fragile CVC-from-source build
+(<code>-O0</code> segfault workaround) as a required check.</li>
+</ul>
+<h2 id="orchestration"><a class="header" href="#orchestration">Orchestration</a></h2>
+<pre><code>ci.yml (on: pull_request, push)
+  └─ changes (paths filter)
+  └─ build.yml   (workflow_call, if code changed)   → uploads 4 artifacts
+  └─ test.yml    (workflow_call, needs: build)       → downloads + runs suites
+release.yml
+  └─ build.yml   (workflow_call)                     → reuse for publish (later)
+</code></pre>
+<p>Reusable workflows run as jobs in the <em>same</em> run, so cross-workflow
+<code>upload/download-artifact</code> works and PR gating stays intact (unlike a
+<code>workflow_run</code> trigger, which would fire after completion and not gate the PR).
+The “build did not succeed → fail the required test check (not skip)” gate
+pattern from the current jobs is preserved.</p>
+<h2 id="follow-ups-explicitly-out-of-scope-for-this-pr"><a class="header" href="#follow-ups-explicitly-out-of-scope-for-this-pr">Follow-ups (explicitly out of scope for this PR)</a></h2>
+<ol>
+<li><strong>Fat CUDA+HIP binary</strong> — jacquard-only runtime dispatch (convert the
+<code>#[cfg(feature="cuda")]</code>/<code>hip</code> sim/cosim gates in <code>src/bin/jacquard.rs</code> to a
+device probe). Collapses <code>jacquard-cuda</code> + <code>jacquard-hip</code> matrix rows into
+one. See <code>[[project_fat_cuda_hip_binary_feasible]]</code>.</li>
+<li><strong>AMD/ROCm runner on nvidia1</strong> — register <code>[self-hosted, hip, amd]</code> mirroring
+the existing blackwell runner; makes HIP testing <em>real</em> AMD instead of
+HIP-on-NVIDIA, and retires the <code>HIP_PLATFORM=nvidia</code> trick.</li>
+<li><strong>Linux release binaries</strong> — have <code>release.yml</code> call <code>build.yml</code> to publish
+<code>jacquard-cuda</code> (and later the fat binary). Needs the runtime-lib story
+(both <code>cudart</code>+<code>amdhip64</code> present, or lazy <code>dlopen</code>) resolved for a clean
+single-file distribution.</li>
+<li><strong>Move <code>release-metal</code> off self-hosted</strong> — <code>release.yml</code>’s <code>release-metal</code>
+still runs on self-hosted <code>macos-runner-1</code>; migrate it to GitHub-hosted
+<code>macos-latest</code> (consistent with freeing the mac box for perf) or, better,
+have it consume the <code>jacquard-metal</code> artifact from <code>build.yml</code>.</li>
+<li><strong>Perf harness on <code>nvidia1</code></strong> — repurpose the freed self-hosted boxes for
+performance measurement (Blackwell sm_120 + real AMD), decoupled from the
+functional gate.</li>
+</ol>
+<h2 id="sequencing--risk"><a class="header" href="#sequencing--risk">Sequencing / risk</a></h2>
+<p>Ship this CI restructure <strong>first and independently</strong> — it keeps <code>cuda</code>/<code>hip</code> as
+separate artifacts (small blast radius) and does not depend on the fat binary or
+AMD runner landing. The matrix is shaped so (1) and (2) become config changes,
+not rewrites. Main risk is the usual required-check plumbing (a skipped required
+check counts as passing) — mitigated by carrying over the explicit build-gate
+steps and validating on a throwaway branch before flipping branch protection.</p>
 
                     </main>
 
