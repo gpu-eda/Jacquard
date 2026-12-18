@@ -123,12 +123,12 @@ Decided but not yet built:
 
 - **CUDA/HIP prebuilt release binaries** — Decision 0018 Phase 4, gated on
   self-hosted NVIDIA/AMD release runners; Linux stays source-build until
-  then. Phasing: [`../plans/distribution.md`](../plans/distribution.md).
+  then. Phasing: [`plans/archive/distribution.md`](../plans/archive/distribution.md).
 - **Container image as a channel** — Decision 0018 Phase 6, deferred by the
   original decision rather than scheduled.
 - **`eda-infra-rs` upstreaming**, the path to a crates.io publish and a plain
   `cargo install` — Decision 0018 Phase 7.
-  [`../plans/distribution.md`](../plans/distribution.md) § Phase 7.
+  [`plans/archive/distribution.md`](../plans/archive/distribution.md) § Phase 7.
 - **The Python engine wheel** (subprocess-bundled or PyO3) — Decision 0020,
   Draft and not ratified; the subprocess-vs-PyO3 choice is open, tracked in
   [issue #161](https://github.com/gpu-eda/Jacquard/issues/161) and

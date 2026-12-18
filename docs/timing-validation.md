@@ -202,7 +202,7 @@ cd crates/opensta-to-ir
 cargo test --test opensta_integration sky130_multi_corner -- --nocapture
 ```
 
-**GF180MCU PDK (in progress — phased per `docs/plans/gf180mcu-enablement.md`):**
+**GF180MCU PDK (in progress — phased per `docs/plans/archive/gf180mcu-enablement.md`):**
 
 ```sh
 uv sync --group dev

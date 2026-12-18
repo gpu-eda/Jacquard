@@ -199,7 +199,7 @@ impl MetalSimulator {
         // Embedding (rather than loading the file at runtime) makes the
         // binary relocatable — a shipped / `cargo binstall`ed binary has
         // no build-tree path to read from. See ADR 0018 and
-        // docs/plans/distribution.md (Phase 1a).
+        // docs/plans/archive/distribution.md (Phase 1a).
         const METALLIB_BYTES: &[u8] = include_bytes!(env!("METALLIB_PATH"));
         let library = device
             .new_library_with_data(METALLIB_BYTES)

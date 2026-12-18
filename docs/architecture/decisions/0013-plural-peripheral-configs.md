@@ -265,7 +265,7 @@ future `cosim_common.rs`).
 | 3 | Multi-Flash / external RAM (bidirectional pattern) | **Done** — plural QSPI memory (`Vec<QspiMemoryConfig>`, N-instance kernels on Metal + CUDA/HIP) [#170](https://github.com/gpu-eda/Jacquard/pull/170)/[#171](https://github.com/gpu-eda/Jacquard/pull/171); writable QSPI PSRAM (RAM mode) [#159](https://github.com/gpu-eda/Jacquard/pull/159). See 2026-07-06 amendment. |
 | — | Multi-JTAG | Not needed (TAP daisy-chain suffices) |
 
-Plan docs: [`../plans/multi-peripheral-cosim.md`](../../plans/multi-peripheral-cosim.md),
+Plan docs: [`../plans/archive/multi-peripheral-cosim.md`](../../plans/archive/multi-peripheral-cosim.md),
 [`../plans/bus-transaction-tracing.md`](../../plans/bus-transaction-tracing.md).
 
 ## Amendment 2026-06-21: interactive JTAG debug server config surface
@@ -295,7 +295,7 @@ the execution-model decisions are in
   the configured pins live from the connected OpenOCD/gdb client. JTAG stays in
   the "Not yet" plural column (TAP daisy-chain suffices — single instance).
 
-Plan: [`../plans/jtag-debug-server.md`](../../plans/jtag-debug-server.md).
+Plan: [`../plans/archive/jtag-debug-server.md`](../../plans/archive/jtag-debug-server.md).
 
 ## Amendment 2026-07-06: plural QSPI memory + writable QSPI PSRAM (Phase 3 done)
 

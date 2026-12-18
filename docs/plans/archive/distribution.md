@@ -1,6 +1,12 @@
 # Plan: distribution & easy install
 
-Implements [Decision 0018](../architecture/decisions/0018-distribution-and-installation.md). Goal:
+**Status:** Implemented for Phases 0–3 and 5 (releases through v0.3.0, the
+Homebrew tap, `netlist-graph` on PyPI). Phase 4, Linux CUDA and HIP release
+binaries, is [#245](https://github.com/gpu-eda/Jacquard/issues/245). Phase 6, the
+container image, is deferred. Phase 7, de-forking eda-infra-rs, is
+[#165](https://github.com/gpu-eda/Jacquard/issues/165).
+
+Implements [Decision 0018](../../architecture/decisions/0018-distribution-and-installation.md). Goal:
 a fresh user (or a docs-dogfooding agent) can install Jacquard in one
 line on macOS/Metal, with CUDA/HIP following as runners land.
 

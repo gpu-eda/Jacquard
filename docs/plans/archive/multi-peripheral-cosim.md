@@ -1,6 +1,12 @@
 # Cosim Peripheral Models
 
-Architecture: [Decision 0013](../architecture/decisions/0013-plural-peripheral-configs.md).
+**Status:** Implemented. Phase 1 (multi-UART, #90) and Phase 3 (plural QSPI
+memories: #159, #170, #171, #173) shipped, and cosim now runs on CUDA and HIP
+too. The Phase 2 shared layout is part of
+[#243](https://github.com/gpu-eda/Jacquard/issues/243), and wiring up the I²C and
+SPI models is [#253](https://github.com/gpu-eda/Jacquard/issues/253).
+
+Architecture: [Decision 0013](../../architecture/decisions/0013-plural-peripheral-configs.md).
 
 This plan tracks implementation work for the cosim peripheral model
 framework. Decision 0013 documents the architecture (two execution domains,

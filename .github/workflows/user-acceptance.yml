@@ -8,7 +8,7 @@ name: User Acceptance (Metal)
 # The same script gates the release in release.yml. This standalone workflow is
 # for validating the user-install experience on demand (e.g. after touching the
 # Metal kernel, packaging, or the install docs) without cutting a release.
-# Decision 0018 / docs/plans/distribution.md.
+# Decision 0018 / docs/plans/archive/distribution.md.
 
 on:
   workflow_dispatch:

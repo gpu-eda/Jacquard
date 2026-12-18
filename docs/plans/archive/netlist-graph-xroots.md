@@ -1,5 +1,9 @@
 # Plan: `xroots` — backward X-source frontier query
 
+**Status:** Implemented in #109. The follow-ups (dominator analysis, multi-bit bus
+reconstruction, an end-to-end smoke test) are in
+[#252](https://github.com/gpu-eda/Jacquard/issues/252).
+
 Issue: [#98](https://github.com/gpu-eda/Jacquard/issues/98). Builds on the
 `netlist-graph` cone/driver fixes in [#101](https://github.com/gpu-eda/Jacquard/pull/101)
 (PR1), which is why this branch is stacked on `fix/netlist-graph-cone-drivers`.

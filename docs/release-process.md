@@ -224,7 +224,7 @@ These items are tracked in [`docs/plans/post-phase-0-roadmap.md`](plans/post-pha
       a follow-up step validates the JSON shape (top-level keys,
       semver schema version, metadata, stats, arrays).
 - [x] GF180MCU enablement (Phases 0–6) shipped. See
-      `docs/plans/gf180mcu-enablement.md`. Phase 7 (wafer.space
+      `docs/plans/archive/gf180mcu-enablement.md`. Phase 7 (wafer.space
       test-run-1 design integration) deferred pending design
       availability; not release-blocking.
 

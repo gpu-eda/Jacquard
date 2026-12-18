@@ -3,7 +3,7 @@
 #
 # Drive a running `jacquard cosim --jtag-server <PORT>` with REAL OpenOCD
 # and assert the debug path works end-to-end (V2 in
-# docs/plans/jtag-debug-server.md).
+# docs/plans/archive/jtag-debug-server.md).
 #
 # Unlike the replay / bitbang_client equivalence gate — which reaches
 # `data0_obs == 0xCAFEBABE` via a DMI *write* and never depends on a

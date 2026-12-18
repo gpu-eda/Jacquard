@@ -262,7 +262,7 @@ Three layers, increasing in fidelity:
 
 - Issue [#124](https://github.com/gpu-eda/Jacquard/issues/124).
 - Implementation staging:
-  [`docs/plans/jtag-debug-server.md`](plans/jtag-debug-server.md).
+  [`docs/plans/archive/jtag-debug-server.md`](plans/archive/jtag-debug-server.md).
 - [Decision 0017 — Cosim execution model](architecture/decisions/0017-cosim-execution-model.md)
   (interactive, externally-paced peripheral models; `output_state`
   wiring).

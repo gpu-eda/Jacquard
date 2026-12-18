@@ -27,11 +27,11 @@ persistent plans here.
 | Plan | Status |
 |---|---|
 | [Post-Phase-0 Roadmap](post-phase-0-roadmap.md) | Active — scheduling doc for Decisions 0007 and 0008 |
-| [GF180MCU PDK enablement](gf180mcu-enablement.md) | Mostly implemented — Phases 0–6 shipped; Phase 7 deferred |
+| [Bus transaction tracing](bus-transaction-tracing.md) | Phase 1 (APB3) shipped; the rest is [#244](https://github.com/gpu-eda/Jacquard/issues/244) |
+| [CDC jitter completion](cdc-jitter-completion.md) | Active — tracks Decision 0012's deferred scope ([#92](https://github.com/gpu-eda/Jacquard/issues/92)) |
 | [WS3 follow-up: re-add cosim `--sdf` via `opensta-to-ir`](ws3-cosim-sdf-followup.md) | Deferred |
-| [Multi-clock and stimulus architecture](multi-clock-and-stimulus-architecture.md) | Exploratory — demand-driven |
-| [Cosim backend portability](cosim-backend-portability.md) | Phases 0–2 shipped (#118, #120); Phase 3 future, demand-driven |
-| [RTL on-ramp folded into `sim`/`cosim`](rtl-onramp-sim-integration.md) | Active — reworks #167, realises Decision 0021 (#162) |
+| [Multi-clock and stimulus architecture](multi-clock-and-stimulus-architecture.md) | Exploratory — demand-driven; MC.1 and MC.2 are [#250](https://github.com/gpu-eda/Jacquard/issues/250) |
+| [Python engine as a bundled binary wheel](python-engine-binary-wheel.md) | Deferred — packaging decision is [#161](https://github.com/gpu-eda/Jacquard/issues/161) |
 
 ## Archive
 
@@ -53,6 +53,13 @@ how each decision was carried out.
 | [Cosim Phase 2 Stage B: `gpu_io_step` port](archive/cosim-phase2-stageB-io-port.md) | Shipped in PR #120 |
 | [Cosim Phase 2 Stage C: flash kernels](archive/cosim-phase2-stageC-flash.md) | Shipped in PR #120 |
 | [CI build/test split via reusable workflows](archive/ci-build-test-split.md) | Shipped in PR #172; four follow-ups open |
+| [GF180MCU PDK enablement](archive/gf180mcu-enablement.md) | Implemented; GF180 Liberty in CI is #249 |
+| [Multi-peripheral cosim](archive/multi-peripheral-cosim.md) | Implemented; shared layout in #243, I²C/SPI in #253 |
+| [Distribution & easy install](archive/distribution.md) | Phases 0–3 and 5 implemented; Linux binaries are #245 |
+| [Cosim backend portability](archive/cosim-backend-portability.md) | Phases 0–2 implemented (#118, #120) |
+| [Interactive JTAG debug server](archive/jtag-debug-server.md) | J1–J4 implemented (#124) |
+| [netlist-graph `xroots`](archive/netlist-graph-xroots.md) | Implemented (#109); follow-ups in #252 |
+| [RTL on-ramp folded into `sim`/`cosim`](archive/rtl-onramp-sim-integration.md) | Implemented (#167); follow-ups in #251 |
 
 ## Reading order for new contributors
 

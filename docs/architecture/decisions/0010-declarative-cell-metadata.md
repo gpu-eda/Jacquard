@@ -166,5 +166,5 @@ tests stay green without churn.
   (`sverilogparse` is already in-tree for unrelated reasons; Tier 1
   reuses that dep).
 - `docs/plans/archive/declarative-cell-metadata.md` — implementation phasing.
-- `docs/plans/gf180mcu-enablement.md` § Follow-on cleanup items
+- `docs/plans/archive/gf180mcu-enablement.md` § Follow-on cleanup items
   1, 2, 3 — superseded by this ADR.
