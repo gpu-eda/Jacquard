@@ -117,24 +117,17 @@ impl CppSpiFlash {
         unsafe { spiflash_ffi::spiflash_set_verbose(self.ptr, if verbose { 1 } else { 0 }) }
     }
 
-    /// Enable writable QSPI PSRAM (RAM) mode with its enter-QPI / quad-write
-    /// commands (see `spiflash_set_ram_mode` in `csrc/spiflash_model.cc`).
-    /// `enter_qpi_cmd`/`quad_write_cmd` of `None` disable that behaviour.
-    /// Zero-fills the backing store; call `load_firmware` afterwards to preload.
-    pub fn set_ram_mode(
-        &mut self,
-        writable: bool,
-        enter_qpi_cmd: Option<u8>,
-        quad_write_cmd: Option<u8>,
-        qpi_read_dummy: u32,
-    ) {
+    /// Apply a memory's QPI and RAM-mode config (see `spiflash_set_ram_mode`
+    /// in `csrc/spiflash_model.h`). A writable store is zero-filled, so call
+    /// `load_firmware` afterwards to preload.
+    pub fn configure(&mut self, cfg: &QspiMemoryConfig) {
         unsafe {
             spiflash_ffi::spiflash_set_ram_mode(
                 self.ptr,
-                if writable { 1 } else { 0 },
-                enter_qpi_cmd.map(|c| c as i32).unwrap_or(-1),
-                quad_write_cmd.map(|c| c as i32).unwrap_or(-1),
-                qpi_read_dummy,
+                if cfg.writable { 1 } else { 0 },
+                cfg.enter_qpi_cmd.map(|c| c as i32).unwrap_or(-1),
+                cfg.quad_write_cmd.map(|c| c as i32).unwrap_or(-1),
+                cfg.qpi_read_dummy(),
             )
         }
     }
@@ -459,24 +452,21 @@ pub struct QspiMemoryConfig {
     #[serde(default)]
     pub size_bytes: Option<usize>,
 
-    // ── QSPI PSRAM (RAM-mode) extensions — inert in Stage A ──────────────────
-    // Carried here so PR #159 (writable QSPI PSRAM) can rebase onto this plural
-    // surface without re-touching the config schema. Stage A is flash/read-only,
-    // so these are parsed but not yet acted upon; all default to the read-only
-    // SPI-flash behaviour (`writable = false`).
+    // ── QPI and QSPI PSRAM (RAM-mode) extensions ─────────────────────────────
+    // All default to plain read-only SPI flash: not writable, no QPI.
     /// Treat the peripheral as a writable APS6404L-class QSPI PSRAM.
     #[serde(default)]
     pub writable: bool,
-    /// Command byte that latches QPI mode (e.g. `0x35`). Only honoured when
-    /// `writable`.
+    /// Command byte that latches QPI mode (e.g. `0x35`, or `0x38` on QPI NOR
+    /// flash). Honoured whether or not the memory is `writable`.
     #[serde(default)]
     pub enter_qpi_cmd: Option<u8>,
     /// Command byte that quad-writes the backing store (e.g. `0x38`). Only
     /// honoured when `writable`.
     #[serde(default)]
     pub quad_write_cmd: Option<u8>,
-    /// Dummy SCK cycles after the address of a QPI read. Defaults to the flash
-    /// value when unset.
+    /// Dummy SCK cycles after the address of a QPI read. See
+    /// [`QspiMemoryConfig::qpi_read_dummy`] for the default.
     #[serde(default)]
     pub read_dummy_cycles: Option<u32>,
 }
@@ -486,6 +476,12 @@ pub struct QspiMemoryConfig {
 pub const DEFAULT_QSPI_SIZE_BYTES: usize = 16 * 1024 * 1024;
 
 impl QspiMemoryConfig {
+    /// Dummy SCK cycles for a QPI `0xEB` read: `read_dummy_cycles`, else the
+    /// APS6404L value (6). The models only read it once QPI is latched.
+    pub fn qpi_read_dummy(&self) -> u32 {
+        self.read_dummy_cycles.unwrap_or(6)
+    }
+
     /// Backing-store size in bytes: the configured `size_bytes` or the
     /// historical 16 MiB flash default.
     pub fn backing_size_bytes(&self) -> usize {

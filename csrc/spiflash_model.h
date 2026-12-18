@@ -31,13 +31,15 @@ uint8_t spiflash_step(SpiFlashModel* flash, int clk, int csn, uint8_t d_o);
 // Enable/disable verbose debug output
 void spiflash_set_verbose(SpiFlashModel* flash, int verbose);
 
-// Configure QSPI PSRAM (RAM) mode. When writable != 0 the backing store is
-// writable and the following extra commands are honoured (matching the
-// APS6404L-class cocotb reference qspi_psram_model.py):
+// Configure QPI and QSPI PSRAM (RAM) mode, matching the APS6404L-class cocotb
+// reference qspi_psram_model.py:
 //   * enter_qpi_cmd (e.g. 0x35): latch QPI mode so all subsequent command
-//     bytes are sampled 4-lane. Pass -1 to disable.
+//     bytes are sampled 4-lane. Honoured whether or not the store is
+//     writable, since read-only QPI NOR flash enters QPI too. Pass -1 to
+//     disable.
 //   * quad_write_cmd (e.g. 0x38): after a 24-bit address, sample data 4-lane
-//     and store into the backing memory. Pass -1 to disable.
+//     and store into the backing memory. Only honoured when writable != 0.
+//     Pass -1 to disable.
 //   * qpi_read_dummy: dummy SCK cycles inserted after the address of a 0xEB
 //     quad read while in QPI mode (e.g. 6). Ignored when qpi is not latched.
 // Calling this with writable != 0 also zero-fills the backing store (RAM power

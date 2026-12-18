@@ -48,6 +48,17 @@ total=0
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; fails=$((fails + 1)); }
 
+# Run a fixture's semantic checker on its output VCD.
+content_check() {
+    local label="$1" checker="$2" vcd="$3"
+    total=$((total + 1))
+    if python3 "$checker" "$vcd" >/dev/null 2>&1; then
+        pass "$label"
+    else
+        fail "$label"
+    fi
+}
+
 # Run a fixture command; mark fixture as failed if the run itself errors.
 run() {
     local label="$1"; shift
@@ -172,12 +183,7 @@ if [ "$SCOPE" = all ]; then
     check derived_clock "$OUT/derived_clock.vcd" tests/derived_clock/expected/derived_clock.vcd
     # Content assertion (counter advances +1 per clkdiv rising edge = half rate),
     # independent of the byte-diff.
-    total=$((total + 1))
-    if python3 tests/derived_clock/check.py "$OUT/derived_clock.vcd" >/dev/null 2>&1; then
-        pass "derived_clock_content"
-    else
-        fail "derived_clock_content"
-    fi
+    content_check derived_clock_content tests/derived_clock/check.py "$OUT/derived_clock.vcd"
 fi
 
 # --- qspi_psram fixture (writable RAM-mode flash) — `all` + `qspi` scopes ----
@@ -194,12 +200,7 @@ if [ "$SCOPE" = all ] || [ "$SCOPE" = qspi ]; then
         --max-clock-edges 200 --output-vcd "$OUT/qspi_psram.vcd" || true
     check qspi_psram "$OUT/qspi_psram.vcd" tests/qspi_psram/expected/qspi_psram.vcd
     # Content assertion (write→read round-trip), independent of the byte-diff.
-    total=$((total + 1))
-    if python3 tests/qspi_psram/check.py "$OUT/qspi_psram.vcd" >/dev/null 2>&1; then
-        pass "qspi_psram_content"
-    else
-        fail "qspi_psram_content"
-    fi
+    content_check qspi_psram_content tests/qspi_psram/check.py "$OUT/qspi_psram.vcd"
 
     # qspi_shared_bus: two flashes on ONE shared SCK/SIO bus, distinct CS. The
     # master reads addr 0 from each in turn; a deselected flash must present
@@ -212,12 +213,15 @@ if [ "$SCOPE" = all ] || [ "$SCOPE" = qspi ]; then
         --max-clock-edges 2000 --output-vcd "$OUT/qspi_shared_bus.vcd" || true
     check qspi_shared_bus "$OUT/qspi_shared_bus.vcd" tests/qspi_shared_bus/expected/qspi_shared_bus.vcd
     # Content assertion (each flash returned its own byte), independent of the diff.
-    total=$((total + 1))
-    if python3 tests/qspi_shared_bus/check.py "$OUT/qspi_shared_bus.vcd" >/dev/null 2>&1; then
-        pass "qspi_shared_bus_content"
-    else
-        fail "qspi_shared_bus_content"
-    fi
+    content_check qspi_shared_bus_content tests/qspi_shared_bus/check.py "$OUT/qspi_shared_bus.vcd"
+
+    # qspi_ro_qpi: the qspi_psram DUT against a READ-ONLY flash preloaded with
+    # the byte it reads back. A read-only part must still enter QPI and serve
+    # its firmware. Regression for #222. See tests/qspi_ro_qpi/README.md.
+    run qspi_ro_qpi "$BIN" cosim tests/qspi_psram/qspi_psram_dut_synth.gv \
+        --config tests/qspi_ro_qpi/sim_config.json --top-module qspi_psram_dut \
+        --max-clock-edges 200 --output-vcd "$OUT/qspi_ro_qpi.vcd" || true
+    content_check qspi_ro_qpi_content tests/qspi_ro_qpi/check.py "$OUT/qspi_ro_qpi.vcd"
 fi
 
 # --- flash fixture (mcu_soc) — `flash` scope only ------------------------

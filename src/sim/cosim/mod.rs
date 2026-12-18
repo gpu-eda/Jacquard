@@ -400,7 +400,7 @@ struct FlashModelParams {
     /// memory has an independent backing store. 0 for the single-instance case.
     data_offset: u32,
     // ── QSPI PSRAM (RAM-mode) config — all zero/sentinel for plain flash ──
-    /// 1 = writable store + qpi/quad-write enabled.
+    /// 1 = writable store + quad-write enabled.
     writable: u32,
     /// Command byte that latches QPI mode (`0xFFFF_FFFF` = none).
     enter_qpi_cmd: u32,
@@ -433,7 +433,8 @@ const _: () = {
 /// The QSPI PSRAM (RAM-mode) subset of `FlashModelParams`, resolved once from a
 /// `FlashConfig` and packed identically into the Metal/CUDA/HIP `FlashModelParams`
 /// buffers. `Default` (all-zero, `writable == 0`) reproduces plain-flash
-/// behaviour; the command sentinels are only consulted when `writable != 0`.
+/// behaviour. `enter_qpi_cmd` applies to read-only memories too; `quad_write_cmd`
+/// is only consulted when `writable != 0`.
 #[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
 #[derive(Clone, Copy, Default)]
 pub(crate) struct FlashRamParams {
@@ -443,20 +444,16 @@ pub(crate) struct FlashRamParams {
     qpi_read_dummy: u32,
 }
 
-/// Resolve the RAM-mode kernel params from a `FlashConfig`. Plain flash configs
-/// (`writable == false`) yield `writable = 0` + sentinels, so the kernels stay
-/// byte-identical to the original flash behaviour.
+/// Resolve the QPI and RAM-mode kernel params from a `FlashConfig`. A plain
+/// flash config (not writable, no commands) yields `writable = 0` + sentinels,
+/// so the kernels keep the original flash behaviour.
 #[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
 pub(crate) fn flash_ram_params(cfg: &crate::testbench::FlashConfig) -> FlashRamParams {
     FlashRamParams {
         writable: if cfg.writable { 1 } else { 0 },
         enter_qpi_cmd: cfg.enter_qpi_cmd.map(u32::from).unwrap_or(0xFFFFFFFF),
         quad_write_cmd: cfg.quad_write_cmd.map(u32::from).unwrap_or(0xFFFFFFFF),
-        // Default the QPI 0xEB read dummy to the APS6404L/controller value (6)
-        // when RAM mode is on but unset; unused (0) for plain flash.
-        qpi_read_dummy: cfg
-            .read_dummy_cycles
-            .unwrap_or(if cfg.writable { 6 } else { 0 }),
+        qpi_read_dummy: cfg.qpi_read_dummy(),
     }
 }
 
@@ -2390,14 +2387,7 @@ fn run_cosim_generic<B: CosimBackend>(
     let _flash: Option<CppSpiFlash> = qspi_primary.as_ref().map(|flash_cfg| {
         let mut fl = CppSpiFlash::new(flash_cfg.backing_size_bytes());
         fl.set_verbose(opts.flash_verbose);
-        if flash_cfg.writable {
-            fl.set_ram_mode(
-                true,
-                flash_cfg.enter_qpi_cmd,
-                flash_cfg.quad_write_cmd,
-                flash_cfg.read_dummy_cycles.unwrap_or(6),
-            );
-        }
+        fl.configure(flash_cfg);
         if let Some(ref fw) = flash_cfg.firmware {
             let firmware_path = std::path::Path::new(fw);
             match fl.load_firmware(firmware_path, flash_cfg.firmware_offset) {
@@ -5003,17 +4993,8 @@ impl CosimBackend for CpuBackend {
             .enumerate()
             .map(|(idx, flash_cfg)| {
                 let mut fl = CppSpiFlash::new(flash_cfg.backing_size_bytes());
-                // RAM (QSPI PSRAM) mode: enable the writable store + enter-QPI /
-                // quad-write commands so the CPU oracle matches the GPU kernel.
-                // Zero-fills the store (before any firmware overlay below).
-                if flash_cfg.writable {
-                    fl.set_ram_mode(
-                        true,
-                        flash_cfg.enter_qpi_cmd,
-                        flash_cfg.quad_write_cmd,
-                        flash_cfg.read_dummy_cycles.unwrap_or(6),
-                    );
-                }
+                // Zero-fills a writable store, before any firmware overlay below.
+                fl.configure(flash_cfg);
                 if let Some(ref fw) = flash_cfg.firmware {
                     let firmware_path = std::path::Path::new(fw);
                     match fl.load_firmware(firmware_path, flash_cfg.firmware_offset) {

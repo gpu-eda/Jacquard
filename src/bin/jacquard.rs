@@ -2281,6 +2281,18 @@ fn cmd_cosim(args: CosimArgs) {
             }
         }
 
+        // The flash models only honour quad_write_cmd on a writable store, so
+        // without `writable` the command is silently ignored.
+        for (idx, mem) in config.effective_qspi_memory().iter().enumerate() {
+            if mem.quad_write_cmd.is_some() && !mem.writable {
+                clilog::warn!(
+                    "QSPI memory {} sets quad_write_cmd but not writable; \
+                     its quad writes will be ignored.",
+                    idx
+                );
+            }
+        }
+
         // Determine clock period (CLI > config root > config.timing).
         let clock_period_ps = args
             .clock_period

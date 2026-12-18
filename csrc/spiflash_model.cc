@@ -24,7 +24,7 @@ struct SpiFlashModel {
 
     // ── QSPI PSRAM (RAM) mode configuration (constant after set_ram_mode) ──
     // All zero/-1 by default → byte-identical original SPI-flash behaviour.
-    bool ram_writable = false;      // writable backing store + qpi/quad-write
+    bool ram_writable = false;      // writable backing store + quad-write
     int  enter_qpi_cmd = -1;        // command that latches QPI mode (e.g. 0x35)
     int  quad_write_cmd = -1;       // command that quad-writes the store (0x38)
     unsigned qpi_read_dummy = 0;    // dummy SCK cycles for QPI 0xEB reads (6)
@@ -62,8 +62,7 @@ struct SpiFlashModel {
             // 1-lane (original flash behaviour). The latch is set below.
             sn.data_width = (sn.qpi != 0) ? 4U : 1U;
             sn.command = sn.curr_byte;
-            if (ram_writable && enter_qpi_cmd >= 0
-                && sn.command == (uint8_t)enter_qpi_cmd) {
+            if (enter_qpi_cmd >= 0 && sn.command == (uint8_t)enter_qpi_cmd) {
                 // Enter-QPI (single-lane): all later commands sample 4-lane.
                 sn.qpi = 1;
             } else if (ram_writable && quad_write_cmd >= 0
