@@ -1,8 +1,9 @@
 # Plan — GF180MCU PDK enablement (full sim path)
 
-**Status:** Phases 0–6 shipped (2026-05-12 / 13). Phase 7
-(wafer.space test-run-1 design integration) deferred pending design
-availability. Subsequent follow-ups also landed (2026-05-14):
+**Status:** Implemented. Phases 0–6 shipped (2026-05-12 / 13). Phase 7's
+full-chip check is covered by the wafer.space chess `chip_top` smoke recipe in
+`tests/gf180mcu_chess_chip_top/`. Installing GF180MCU Liberty in CI, so the
+multi-corner test runs, is [#249](https://github.com/gpu-eda/Jacquard/issues/249). Subsequent follow-ups also landed (2026-05-14):
 IO pad behavioural decomposition (`__in_c`, `__in_s`, `__bi_24t`,
 plus filler classification for the wafer.space `gf180mcu_ws_*`
 families) and bidir A/OE observability surfacing as
@@ -206,7 +207,7 @@ These are nice-to-have refactors flagged during the GF180MCU work
 but deliberately out of scope for the enablement effort itself.
 
 **Update 2026-05-19:** Items 1, 2, and 4 are now subsumed by
-[Decision 0010 — Declarative cell metadata](../architecture/decisions/0010-declarative-cell-metadata.md)
+[Decision 0010 — Declarative cell metadata](../../architecture/decisions/0010-declarative-cell-metadata.md)
 and its companion plan `declarative-cell-metadata.md`. The manifest
 pathway converts these from "Rust refactor" projects into "move data
 out of code as part of the migration to manifest-as-source-of-truth"

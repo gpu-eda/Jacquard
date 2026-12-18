@@ -3,7 +3,7 @@
 """
 bitbang_client.py — a minimal `remote_bitbang` *client* for the
 `jacquard cosim --jtag-server <PORT>` loopback gate (V1 in
-docs/plans/jtag-debug-server.md).
+docs/plans/archive/jtag-debug-server.md).
 
 It plays the role OpenOCD plays: connect to the JTAG server, stream a
 recorded `remote_bitbang` byte sequence, and read back one byte for

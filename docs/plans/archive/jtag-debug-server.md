@@ -1,7 +1,7 @@
 # Interactive JTAG/DM debug server (`--jtag-server`) — plan
 
-**Status:** J1–J4 implemented (interactive `--jtag-server` lands; J5
-single-step/breakpoints deferred). User guide: [`docs/jtag-debug.md`](../jtag-debug.md).
+**Status:** Implemented (J1–J4). J5, single-step and breakpoints plus X-aware
+debug reads, isn't scheduled. User guide: [`docs/jtag-debug.md`](../../jtag-debug.md).
 Tracks [#124](https://github.com/gpu-eda/Jacquard/issues/124).
 **Goal:** add an interactive JTAG debug server to `jacquard cosim` so an
 external debugger (OpenOCD → gdb) can attach to a running GPU co-simulation and

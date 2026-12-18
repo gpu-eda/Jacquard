@@ -193,7 +193,7 @@ Decided but not yet built:
   [Multi-clock and stimulus architecture](../plans/multi-clock-and-stimulus-architecture.md).
 
 Scheduling for the larger items lives in
-[cosim backend portability](../plans/cosim-backend-portability.md) and the
+[cosim backend portability](../plans/archive/cosim-backend-portability.md) and the
 [multi-clock plan](../plans/multi-clock-and-stimulus-architecture.md).
 
 ## Decisions behind this

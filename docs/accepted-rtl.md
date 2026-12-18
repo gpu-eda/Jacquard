@@ -178,7 +178,7 @@ This prose describes the *intended* surface. Because the accepted RTL surface is
 whatever the embedded Yosys frontend synthesizes, the **authoritative** measure
 is an empirical pass/fail coverage table driven through
 [sv-tests](https://github.com/SymbiFlow/sv-tests) (or a curated subset) — a
-Phase 4 follow-up tracked in `docs/plans/rtl-onramp-sim-integration.md`. Until
+Phase 4 follow-up tracked in `docs/plans/archive/rtl-onramp-sim-integration.md`. Until
 that table exists, hand-claimed feature lists for a delegated frontend are
 inherently approximate. Report gaps as bugs; they will be tracked in the
 coverage table when it ships.
@@ -190,4 +190,4 @@ coverage table when it ships.
 - [Getting Started](getting-started.md) — run bundled designs to verify your build first.
 - [Synthesis Flow](synthesis-flow.md) — the performance path (DC / native Yosys, peak QoR).
 - [Decision 0021](architecture/decisions/0021-behavioral-rtl-support.md) — the design decision behind the on-ramp.
-- `docs/plans/rtl-onramp-sim-integration.md` — implementation plan and Phase 4 roadmap.
+- `docs/plans/archive/rtl-onramp-sim-integration.md` — implementation plan and Phase 4 roadmap.

@@ -1,7 +1,7 @@
 name: Release
 
 # Builds prebuilt binaries and attaches them to a GitHub Release.
-# See Decision 0018 and docs/plans/distribution.md.
+# See Decision 0018 and docs/plans/archive/distribution.md.
 #
 # - Tagging `v<X.Y.Z>` builds, smoke-tests, and publishes the release with the
 #   macOS/Metal binary attached (or attaches it to an existing release of that

@@ -33,7 +33,7 @@ amendment below.
 > self-hosted NVIDIA/AMD release runners; Linux stays source-build),
 > Phase 6 (container image — deferred per the original decision), and
 > Phase 7 (eda-infra-rs upstreaming, the path to a crates.io publish —
-> see `docs/plans/distribution.md § Phase 7`). The original proposal
+> see `docs/plans/archive/distribution.md § Phase 7`). The original proposal
 > follows unchanged.
 
 **TL;DR.** In the context of shipping Jacquard to users (and to
@@ -160,5 +160,5 @@ targets remain source-build.
 
 ## Links
 
-- Implementation phasing: [`../plans/distribution.md`](../../plans/distribution.md).
+- Implementation phasing: [`../plans/archive/distribution.md`](../../plans/archive/distribution.md).
 - Release mechanics: [`../../release-process.md`](../../release-process.md).

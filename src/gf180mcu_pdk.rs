@@ -12,7 +12,7 @@
 //!
 //! Sibling of [`crate::sky130_pdk`]. AIG decomposition rules and
 //! behavioural-model parsing land in Phase 4 per
-//! `docs/plans/gf180mcu-enablement.md`.
+//! `docs/plans/archive/gf180mcu-enablement.md`.
 //!
 //! # Reset polarity
 //!

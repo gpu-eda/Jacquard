@@ -1,11 +1,12 @@
 # Plan — RTL on-ramp folded into `sim`/`cosim`
 
-**Status:** Active — reworks draft PR [#167](https://github.com/gpu-eda/Jacquard/pull/167)
+**Status:** Implemented in [#167](https://github.com/gpu-eda/Jacquard/pull/167) and released in v0.3.0.
+The remaining Phase 4 items are in [#251](https://github.com/gpu-eda/Jacquard/issues/251).
 
-**Decisions:** [0021](../architecture/decisions/0021-behavioral-rtl-support.md) (Revised 2026-07-03 —
+**Decisions:** [0021](../../architecture/decisions/0021-behavioral-rtl-support.md) (Revised 2026-07-03 —
 synth folds into `sim`/`cosim`, no `build` command), aligns with
-[0019](../architecture/decisions/0019-cell-model-ir.md) (descriptor-supplied logic + timing) and
-[0018](../architecture/decisions/0018-distribution-and-installation.md) (wasm distribution).
+[0019](../../architecture/decisions/0019-cell-model-ir.md) (descriptor-supplied logic + timing) and
+[0018](../../architecture/decisions/0018-distribution-and-installation.md) (wasm distribution).
 
 **Predecessors:** #167 shipped the `src/synth.rs` embedded-Yosys engine and a
 `jacquard build` subcommand + `synth` feature (CI green, draft). This plan keeps

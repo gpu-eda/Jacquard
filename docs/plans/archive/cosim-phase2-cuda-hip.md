@@ -13,7 +13,7 @@ backends to Metal parity on the two paths that lag today:
 
 **Architecture:** [Decision 0017](../../architecture/decisions/0017-cosim-execution-model.md) (Layer 1/2/3 +
 peripheral contract); staging in
-[cosim-backend-portability.md](../cosim-backend-portability.md) (this is the
+[cosim-backend-portability.md](cosim-backend-portability.md) (this is the
 Phase-2 detail doc, sibling to `cosim-phase1-cpu-backend.md`).
 
 **Release bar (decided):** full batched cosim (checkpoints 2a **and** 2b), not a

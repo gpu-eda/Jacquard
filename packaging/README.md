@@ -1,7 +1,7 @@
 # Packaging & distribution
 
 How Jacquard's artifacts reach users. Design rationale: [ADR 0018](../docs/architecture/decisions/0018-distribution-and-installation.md);
-phasing: [`docs/plans/distribution.md`](../docs/plans/distribution.md).
+phasing: [`docs/plans/archive/distribution.md`](../docs/plans/archive/distribution.md).
 
 | Artifact | Channel | Built by |
 |----------|---------|----------|

@@ -166,7 +166,7 @@ tracked as [#105](https://github.com/gpu-eda/Jacquard/issues/105). It
 supersedes the incremental 2026-06-05 note (whose "per-edge on every
 backend" framing the measurements below correct). It describes the
 steady-state design; the staging to reach it lives in
-[`docs/plans/cosim-backend-portability.md`](../../plans/cosim-backend-portability.md).
+[`docs/plans/archive/cosim-backend-portability.md`](../../plans/archive/cosim-backend-portability.md).
 It does **not** change the batch/scheduler model above — it factors *where*
 each part runs and along what seam.
 
@@ -478,7 +478,7 @@ new machinery — and the one latent contract gap it forces closed. It does
 Per-backend: the interactive path is the CPU-side model plus `batch=1` of the
 GPU backend (the "per-edge fallback" of the 2026-06-19 amendment), so it works
 on any cosim backend once the host-side plumbing lands — no kernel work.
-Implementation staging: [`docs/plans/jtag-debug-server.md`](../../plans/jtag-debug-server.md).
+Implementation staging: [`docs/plans/archive/jtag-debug-server.md`](../../plans/archive/jtag-debug-server.md).
 
 ## Amendment 2026-06-26: open questions — cosim timing output
 
@@ -503,5 +503,5 @@ remaining:
   model patterns and ring buffers).
 - [`docs/plans/multi-clock-and-stimulus-architecture.md`](../../plans/multi-clock-and-stimulus-architecture.md)
   — design-space doc for the multi-clock scheduler.
-- [`docs/plans/cosim-backend-portability.md`](../../plans/cosim-backend-portability.md)
+- [`docs/plans/archive/cosim-backend-portability.md`](../../plans/archive/cosim-backend-portability.md)
   — implementation plan for backend portability (#105).

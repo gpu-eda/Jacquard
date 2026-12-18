@@ -262,7 +262,7 @@ path, breaking relocated binaries.
   `eda-infra-rs` fork has diverged from its declared versions), so the
   `--git` form is required.
 - `crates/timing-ir/Cargo.toml` repository URL → `gpu-eda`.
-- `docs/plans/distribution.md`: added Phase 7 (eda-infra-rs upstreaming).
+- `docs/plans/archive/distribution.md`: added Phase 7 (eda-infra-rs upstreaming).
 
 ### Fixed
 
@@ -501,7 +501,7 @@ runners land (ADR 0018).
   workstreams; Phase 0 / Phase 1 closed.
 - New: `docs/bus-tracing.md` and `docs/signal-tracing.md` — user guides
   for the two cosim observability features (decoded transactions vs. raw
-  nets). ADR 0018 + `docs/plans/distribution.md` cover the install model.
+  nets). ADR 0018 + `docs/plans/archive/distribution.md` cover the install model.
 
 ### Known limitations
 
