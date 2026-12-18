@@ -1,9 +1,9 @@
 # Decision 0016 — Selective X-propagation
 
-**Status:** Accepted (2026-05; amended 2026-06-25). Extension to cosim
+**Status:** Accepted (2026-05; amended 2026-06-25). The extension to cosim, proposed
+2026-06-03, is implemented — see [Amendment](#amendment-2026-06-03-cosim-and-io-x-sources).
 
 **Current architecture:** [Simulation engine](../simulation-engine.md).
-proposed 2026-06-03 — see [Amendment](#amendment-2026-06-03-cosim-and-io-x-sources).
 
 > **Amendment (2026-06-25):** Stage-count correction. The body says
 > "Stages 1–6 are implemented; Stage 7 (dynamic X narrowing) is a future

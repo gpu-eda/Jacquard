@@ -1,6 +1,6 @@
 # Decision 0011 — RAM port-mapping schema for declarative cell metadata
 
-**Status:** Accepted (amended 2026-06-25).
+**Status:** Accepted (partial; amended 2026-06-25). See [Implementation status](#implementation-status).
 
 **Current architecture:** [PDK enablement](../pdk-enablement.md).
 
@@ -202,6 +202,14 @@ require an ADR — purely additive JSON schema work.
 - **Built-in classifier removal.** Same rule as Decision 0010 — the
   `$__RAMGEM_SYNC_` and `CF_SRAM_*` recognisers stay as fallback;
   manifest-declared RAMs supplement, don't replace.
+
+## Implementation status
+
+This section is the source of truth on what is built (reviewed 2026-12-18).
+
+**Implemented:** the v1.1 `[cells.NAME.ram]` schema, explicit-mode `RAMBlock` port wiring (PR #81), and `sram_init` ELF preload for a design with a single SRAM.
+
+**Not yet built:** preloading designs with several SRAMs by virtual-address overlap, [#103](https://github.com/gpu-eda/Jacquard/issues/103).
 
 ## Links
 

@@ -1,6 +1,6 @@
 # Decision 0008 — Structured timing output as first-class deliverable
 
-**Status:** Accepted (amended 2026-06-25).
+**Status:** Accepted (partial; amended 2026-06-25). See [Implementation status](#implementation-status).
 
 **Current architecture:** [Timing correctness](../timing-correctness.md).
 
@@ -109,6 +109,23 @@ The following are higher-value-but-lower-priority. They land after the four requ
 | 7. Path-back-trace | 2–3 weeks | Forensics | Lower-frequency-but-high-value |
 
 Items 1–4 are a single workstream, ~2 weeks total. They constitute the "Jacquard is now usable" bar. Items 5–7 are scheduled per user demand after that.
+
+## Implementation status
+
+This section is the source of truth on what is built (reviewed 2026-12-18).
+
+**Implemented:**
+
+- Symbolic violation messages (`0432d9a`).
+- `--timing-report` JSON and `--timing-summary` for `sim` on Metal, CUDA and HIP (`58a7a04`, `44e70a0`, `24723b5`), with a sample report in `tests/timing_ir/sample_reports/`.
+- Worst-slack ranking, as a fixed top-N computed from violation events.
+
+**Not yet built:**
+
+- `--timing-report` and `--timing-summary` for `cosim`: [#247](https://github.com/gpu-eda/Jacquard/issues/247).
+- Near-miss tracking for runs with no violations, and the `--worst-slack-n` flag. Both need kernel changes.
+- Per-signal activity in the report.
+- Outputs 5–7 (`--arrival-histogram`, `--sta-cross-reference`, path back-trace). These are demand-driven.
 
 ## Links
 
