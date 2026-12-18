@@ -175,12 +175,12 @@ versions independently of the Rust crates.
 - The `vendor/opensta/` submodule pin is the version named in
   `crates/opensta-to-ir::MIN_TESTED_OPENSTA_VERSION`. If you bump the
   submodule, also bump the constant and the version-probe test — see
-  WS-RH.1 in [`docs/plans/post-phase-0-roadmap.md`](plans/post-phase-0-roadmap.md).
+  WS-RH.1 in [`docs/plans/archive/post-phase-0-roadmap.md`](plans/archive/post-phase-0-roadmap.md).
 - `LICENSE` (unless re-licensing).
 
 ## Pre-release checklist (one-time, before the first numbered release)
 
-These items are tracked in [`docs/plans/post-phase-0-roadmap.md`](plans/post-phase-0-roadmap.md)
+These items are tracked in [`docs/plans/archive/post-phase-0-roadmap.md`](plans/archive/post-phase-0-roadmap.md)
 § Release hardening; this section is the visible punch-list:
 
 - [x] Phase 1 (Decision 0008 required outputs) closed.

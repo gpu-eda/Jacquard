@@ -6,7 +6,7 @@ This document explains GEM's boomerang evaluation architecture and how timing si
 
 ## Current status (what ships today)
 
-Phase 1 closed 2026-05-02; see [`plans/post-phase-0-roadmap.md`](plans/post-phase-0-roadmap.md).
+Phase 1 closed 2026-05-02; see [`plans/archive/post-phase-0-roadmap.md`](plans/archive/post-phase-0-roadmap.md).
 
 | Capability | Status |
 |---|---|
