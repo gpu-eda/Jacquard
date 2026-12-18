@@ -1,6 +1,8 @@
 # Decision 0007 — Timing model fidelity roadmap
 
-**Status:** Proposed. (Line references amended 2026-06-25.)
+**Status:** Accepted (partial). Accepted in full 2026-12-18; Pillar B Stages 1+2
+are built. See [Implementation status](#implementation-status). (Line references
+amended 2026-06-25.)
 
 **Current architecture:** [Timing correctness](../timing-correctness.md).
 
@@ -75,6 +77,24 @@ Three fidelity tiers:
 - **If a pillar's measurement shows the accuracy gain is smaller than expected**, descope it. Each pillar's first stage is sized to deliver measurable improvement; if it doesn't, later stages of that pillar are deferred or abandoned.
 - **If the IR schema extensions cause downstream tooling friction**, fall back to vendor-extension passthrough (`VendorExtension` in `timing_ir.fbs`) until the typed schema stabilises. Already supported.
 - **OpenTimer integration was retired** (Decision 0003 Superseded by the spike outcome). Pillar B did not need the documented fallback to manual clock-tree accumulation in `src/aig.rs` — OpenSTA's per-pin arrival via `opensta-to-ir` covers the same ground without the per-pair CRPR credit (deferred to Stage 3 if measurement justifies it).
+
+## Implementation status
+
+This section is the source of truth on what is built (reviewed 2026-12-18).
+The design is accepted in full; the pillars are built in the order the
+sequencing constraint above sets.
+
+**Implemented:** Pillar B Stages 1+2, per-DFF clock arrival from OpenSTA
+(`c403cc8` producer, `6767c3e` consumer).
+
+**Not yet built:**
+
+- Pillar C Tier 1, per-receiver wire delay with rise/fall:
+  [#256](https://github.com/gpu-eda/Jacquard/issues/256). This is next.
+- Pillar B Stage 3 (bucketed packing, CRPR): only if measurement shows the
+  per-DFF baseline is too pessimistic.
+- Pillar C Tiers 2–3 and Pillar A Stages 1–2: demand-driven, as sequenced above.
+  Pillar A Stage 3 stays out of scope.
 
 ## Links
 

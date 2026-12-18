@@ -174,14 +174,13 @@ Decided but not yet built:
   built; the remaining literal and per-PDK code paths are
   [#246](https://github.com/gpu-eda/Jacquard/issues/246).
   [Decision 0019](decisions/0019-cell-model-ir.md).
-- **The timing-model fidelity roadmap** (Decision 0007) — Proposed. Of its
-  three pillars, only Pillar B (clock-tree skew, above) has landed. Still
-  open: Pillar C Tier 1 (per-receiver wire delay, gated on Decision 0007
-  acceptance), Pillar A (dynamic per-gate delay, δ(T), gated on per-cell
+- **The timing-model fidelity roadmap** (Decision 0007) — Accepted, partly
+  built. Of its three pillars, only Pillar B (clock-tree skew, above) has
+  landed. Still open: Pillar C Tier 1 (per-receiver wire delay,
+  [#256](https://github.com/gpu-eda/Jacquard/issues/256)), Pillar A (dynamic per-gate delay, δ(T), gated on per-cell
   SPICE characterisation and explicitly scheduled after Pillars B and C),
   and Pillar C Tiers 2–3 (inter-partition wire delay, NoC-aware partitioning
-  hints). Scheduling detail in
-  [`../plans/post-phase-0-roadmap.md`](../plans/post-phase-0-roadmap.md).
+  hints). Sequencing is in the decision.
 - **Decision 0008's optional outputs** — arrival histograms, an
   OpenSTA-critical-path cross-reference, and DFF path-back-trace. Scheduled
   per user demand once the required items above see use.
@@ -209,6 +208,6 @@ Decided but not yet built:
   generated cell-model IR unifying per-cell-type logic, classification, and L4
   timing characterization, replacing the runtime Liberty parse.
 - [Decision 0007](decisions/0007-timing-model-fidelity-roadmap.md) —
-  Proposed: the three-pillar roadmap (dynamic delay, clock-tree skew, wire
+  Accepted (partial): the three-pillar roadmap (dynamic delay, clock-tree skew, wire
   delay at scale) for closing the accuracy gap with an event-driven
   reference simulator.

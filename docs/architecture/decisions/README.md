@@ -87,7 +87,7 @@ retired as the records are reframed to the immutable model.*
 | [0004](0004-private-pdk-testing.md) | Private PDK testing track | Accepted (amended 2026-06-25) |
 | [0005](0005-opensta-vendoring-and-corpus.md) | OpenSTA vendoring and test-corpus strategy | Accepted (amended 2026-06-25) |
 | [0006](0006-sdf-preprocessing-model.md) | SDF preprocessing model and interim-to-release cutover | Accepted (amended 2026-05-02) |
-| [0007](0007-timing-model-fidelity-roadmap.md) | Timing model fidelity roadmap | Proposed (line refs amended 2026-06-25) |
+| [0007](0007-timing-model-fidelity-roadmap.md) | Timing model fidelity roadmap | Accepted (partial; line refs amended 2026-06-25) |
 | [0008](0008-structured-timing-output.md) | Structured timing output as first-class deliverable | Accepted (partial; amended 2026-06-25) |
 | [0009](0009-opensta-verilog-reader-inputs.md) | OpenSTA Verilog reader inputs | Accepted (amended 2026-06-25) |
 | [0010](0010-declarative-cell-metadata.md) | Declarative cell metadata | Accepted (amended 2026-06-25) |
@@ -124,11 +124,11 @@ retired as the records are reframed to the immutable model.*
   by Jacquard, produced by `opensta-to-ir`.
 - **0004** governs how PDK-specific testing happens for NDA-bound contributors
   without leaking files into the public repo.
-- **0007 / 0008** are the forward-looking pair: 0008 (Approved) defines the
-  structured timing output Jacquard owes downstream flows; 0007 (Proposed)
-  sketches the model-fidelity work needed to back those outputs at scale (δ(T),
-  clock-tree skew, wire delay). Scheduling for both lives in
-  [`../../plans/post-phase-0-roadmap.md`](../../plans/post-phase-0-roadmap.md).
+- **0007 / 0008** are the forward-looking pair: 0008 defines the structured
+  timing output Jacquard owes downstream flows; 0007 sets out the model-fidelity
+  work needed to back those outputs at scale (δ(T), clock-tree skew, wire
+  delay). Both are accepted and partly built; each record's Implementation
+  status says what remains.
 - **0013 / 0017** cover the cosim runtime, whose current state is
   [`../cosim-runtime.md`](../cosim-runtime.md): 0013 documents the peripheral model
   architecture (CPU-side `PeripheralModel` trait, GPU-side kernel patterns, ring

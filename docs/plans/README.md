@@ -26,10 +26,9 @@ persistent plans here.
 
 | Plan | Status |
 |---|---|
-| [Post-Phase-0 Roadmap](post-phase-0-roadmap.md) | Active — scheduling doc for Decisions 0007 and 0008 |
 | [Bus transaction tracing](bus-transaction-tracing.md) | Phase 1 (APB3) shipped; the rest is [#244](https://github.com/gpu-eda/Jacquard/issues/244) |
 | [CDC jitter completion](cdc-jitter-completion.md) | Active — tracks Decision 0012's deferred scope ([#92](https://github.com/gpu-eda/Jacquard/issues/92)) |
-| [WS3 follow-up: re-add cosim `--sdf` via `opensta-to-ir`](ws3-cosim-sdf-followup.md) | Deferred |
+| [WS3 follow-up: re-add cosim `--sdf` via `opensta-to-ir`](ws3-cosim-sdf-followup.md) | Deferred — the broader proposal is [#257](https://github.com/gpu-eda/Jacquard/issues/257) |
 | [Multi-clock and stimulus architecture](multi-clock-and-stimulus-architecture.md) | Exploratory — demand-driven; MC.1 and MC.2 are [#250](https://github.com/gpu-eda/Jacquard/issues/250) |
 | [Python engine as a bundled binary wheel](python-engine-binary-wheel.md) | Deferred — packaging decision is [#161](https://github.com/gpu-eda/Jacquard/issues/161) |
 
@@ -60,6 +59,7 @@ how each decision was carried out.
 | [Interactive JTAG debug server](archive/jtag-debug-server.md) | J1–J4 implemented (#124) |
 | [netlist-graph `xroots`](archive/netlist-graph-xroots.md) | Implemented (#109); follow-ups in #252 |
 | [RTL on-ramp folded into `sim`/`cosim`](archive/rtl-onramp-sim-integration.md) | Implemented (#167); follow-ups in #251 |
+| [Post-Phase-0 Roadmap](archive/post-phase-0-roadmap.md) | Implemented; remaining timing work is in Decisions 0007 and 0008 |
 
 ## Reading order for new contributors
 
@@ -71,8 +71,9 @@ If you want to understand how the timing stack got to where it is:
    [`ws3-delete-sdf-parser.md`](archive/ws3-delete-sdf-parser.md) — the
    per-work-stream detail for the IR producer and the SDF parser
    removal.
-3. [`post-phase-0-roadmap.md`](post-phase-0-roadmap.md) — what comes
-   next, sequenced against the decisions.
+3. [`post-phase-0-roadmap.md`](archive/post-phase-0-roadmap.md) — how the
+   work after Phase 0 was sequenced. What remains is in Decisions 0007 and
+   0008.
 
 ## Adding a new plan
 

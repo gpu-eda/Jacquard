@@ -348,5 +348,5 @@ later phases. Each later phase remains demand-driven.
   `src/sim/models/mod.rs`.
 - Existing precomputed-edge path (replay): `jacquard sim` and
   `src/sim/vcd_io.rs`.
-- Adjacent committed roadmap: `docs/plans/post-phase-0-roadmap.md`.
+- Adjacent committed roadmap: `docs/plans/archive/post-phase-0-roadmap.md`.
 - Synchronous-only constraint and rationale: `CLAUDE.md` "Key limitation".

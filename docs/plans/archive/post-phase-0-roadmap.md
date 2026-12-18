@@ -1,6 +1,6 @@
 # Roadmap — Post-Phase-0 work scheduling
 
-**Status:** Active. Phase 1 (structured timing output, Decision 0008 — Accepted 2026-06-25) and release hardening (WS-RH.1) shipped; Pillar B Stages 1+2 (Decision 0007) landed early. Phase 2 (Pillar C Tier 1 — per-receiver wire delay) remains gated on Decision 0007 acceptance, which is still **Proposed** as of 2026-06-26.
+**Status:** Implemented, and archived 2026-12-18. Phase 1 (structured timing output, Decision 0008) and release hardening (WS-RH.1) shipped, and Pillar B Stages 1+2 (Decision 0007) landed early. Decision 0007 was accepted on 2026-12-18, so the remaining items no longer need a scheduling doc: Phase 2's wire delay is [#256](https://github.com/gpu-eda/Jacquard/issues/256), near-miss tracking is [#258](https://github.com/gpu-eda/Jacquard/issues/258), the SKY130 corpus entries are [#248](https://github.com/gpu-eda/Jacquard/issues/248), and Phases 3 and 4+ stay demand-driven in Decisions 0006, 0007 and 0008.
 
 This document orders the work captured in those two decisions alongside the in-flight tail of Phase 0. It is a **scheduling** doc, not a design doc — design lives in the decisions and in `docs/timing-model-extensions.md` / `docs/why-jacquard.md`.
 

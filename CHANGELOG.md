@@ -497,7 +497,7 @@ runners land (ADR 0018).
   `--timing-ir` vs `--sdf` paths plus OpenSTA version requirements.
 - Updated: `docs/timing-violations.md` — new § Text Summary and
   § Structured JSON Report.
-- Plan files: `docs/plans/post-phase-0-roadmap.md` tracks current
+- Plan files: `docs/plans/archive/post-phase-0-roadmap.md` tracks current
   workstreams; Phase 0 / Phase 1 closed.
 - New: `docs/bus-tracing.md` and `docs/signal-tracing.md` — user guides
   for the two cosim observability features (decoded transactions vs. raw
