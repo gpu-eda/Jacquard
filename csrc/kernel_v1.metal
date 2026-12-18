@@ -789,7 +789,7 @@ struct FlashModelParams {
     u32 flash_data_size;  // this instance's backing-store size in bytes
     u32 data_offset;      // byte offset of this instance's store in flash_data
     // ── QSPI PSRAM (RAM-mode) config — all zero/sentinel for plain flash ──
-    u32 writable;         // 1 = writable store + qpi/quad-write enabled
+    u32 writable;         // 1 = writable store + quad-write enabled
     u32 enter_qpi_cmd;    // command latching QPI mode (0xFFFFFFFF = none)
     u32 quad_write_cmd;   // command quad-writing the store (0xFFFFFFFF = none)
     u32 qpi_read_dummy;   // dummy SCK cycles for a QPI 0xEB read (e.g. 6)
@@ -814,7 +814,7 @@ inline void flash_process_byte(
     thread uchar& out_buffer,
     thread uint& last_error_cmd,
     thread uint& qpi,          // QSPI PSRAM mode latch (read/write)
-    uint ram_writable,         // 1 = writable store + qpi/quad-write enabled
+    uint ram_writable,         // 1 = writable store + quad-write enabled
     uint enter_qpi_cmd,        // command latching QPI mode (0xFFFFFFFF = none)
     uint quad_write_cmd,       // command quad-writing the store (0xFFFFFFFF = none)
     uint qpi_read_dummy,       // dummy SCK cycles for a QPI 0xEB read
@@ -827,8 +827,7 @@ inline void flash_process_byte(
         // In QPI mode even the command byte is 4-lane; else 1-lane (flash).
         data_width = (qpi != 0u) ? 4u : 1u;
         command = curr_byte;
-        if (ram_writable != 0u && enter_qpi_cmd != 0xFFFFFFFFu
-            && (uint)command == enter_qpi_cmd) {
+        if (enter_qpi_cmd != 0xFFFFFFFFu && (uint)command == enter_qpi_cmd) {
             // Enter-QPI (single-lane): all later commands sample 4-lane.
             qpi = 1u;
         } else if (ram_writable != 0u && quad_write_cmd != 0xFFFFFFFFu
