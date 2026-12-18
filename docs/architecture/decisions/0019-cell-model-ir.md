@@ -1,9 +1,9 @@
 # Decision 0019 — Cell-model IR: a complete per-cell-type library descriptor
 
-**Status:** Proposed — all four design open questions resolved (see below);
+**Status:** Accepted (partial). Accepted 2026-12-18, after implementation in
+#132, #155 and #160. See [Implementation status](#implementation-status).
 
 **Current architecture:** [PDK enablement](../pdk-enablement.md) and [Timing correctness](../timing-correctness.md).
-pending maintainer approval to start implementation (plan C1).
 
 ## Context
 
@@ -364,6 +364,23 @@ provenance.
   keeping the suite green throughout, rather than a single switch. **IHP
   SG13G2 (D7a) is added in the same per-PDK fashion** — but greenfield (no
   existing Rust to retire), so it doubles as the zero-per-PDK-Rust proof.
+
+## Implementation status
+
+This section is the source of truth on what is built (reviewed 2026-12-18).
+The phase-by-phase record is [`../plans/archive/cell-model-ir.md`](../../plans/archive/cell-model-ir.md).
+
+**Implemented:**
+
+- The schema, the `liberty-to-cellir` converter and the `cell-decomp` crate (#132).
+- Descriptors for the bundled PDKs, selected by netlist or by `--cell-descriptor` and `--corner`, embedded at build time (#132, #155).
+- IHP SG13G2 onboarded with no per-PDK Rust (#155).
+- The cutover: `PdkVariant` deleted, and timing read from the descriptor first (#160). The runtime `.lib` parse remains only behind `--liberty`, for libraries without a descriptor.
+
+**Not yet built:** the seven follow-ups in the plan's "Remaining follow-ups",
+tracked in [#246](https://github.com/gpu-eda/Jacquard/issues/246). They include
+driving the remaining flops from descriptors, deleting the per-PDK classifiers
+and the `build.rs` pin tables, and an IHP sequential fixture.
 
 ## Relationship to other ADRs
 

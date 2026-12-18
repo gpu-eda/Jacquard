@@ -1,6 +1,10 @@
 # Decision 0021 — Behavioral RTL support via an embedded synthesis front-end
 
-**Status:** Proposed
+**Status:** Accepted (2026-12-18). Implemented in #167 (released in v0.3.0),
+with Phase 2 provenance in #176. Implementation tracking moved from #162, now
+closed, to [#251](https://github.com/gpu-eda/Jacquard/issues/251) for the
+remaining items: an sv-tests coverage table, `--synth-target`, and RTL source
+locations in timing reports.
 
 **Current architecture:** [RTL on-ramp](../rtl-onramp.md).
 

@@ -66,14 +66,13 @@ representation, a timing graph, or cell characterization.
 [Decision 0002](decisions/0002-timing-ir.md).
 
 Per-cell-*type* characterization — setup/hold, clock-to-Q, the numbers that
-don't vary by instance — is a different axis and, today, comes from a
-separate runtime path: `liberty_parser::TimingLibrary`, parsed from a `.lib`
-file at sim startup. **Decision 0019** proposes folding that parse, plus a
-cell's logic and sequential classification, into one generated **cell-model
-IR** per library, with the simulation corner picked explicitly via
-`--corner` rather than read from the netlist or SDF. That descriptor doesn't
-exist yet; it's Proposed, not built — see
-[Implementation status](#implementation-status).
+don't vary by instance — is a different axis. It comes from the
+library's generated **cell-model IR** descriptor, which also carries each
+cell's logic and sequential classification, with the simulation corner picked
+explicitly via `--corner` rather than read from the netlist or SDF. The bundled
+PDKs ship descriptors built in; `--cell-descriptor` supplies one for another
+library. A runtime `.lib` parse (`liberty_parser::TimingLibrary`) remains only
+behind `--liberty`, for libraries without a descriptor.
 [Decision 0019](decisions/0019-cell-model-ir.md).
 
 ## From SDF to a running gate
@@ -168,12 +167,13 @@ Decided but not yet built:
   reopens it. [Decision 0006](decisions/0006-sdf-preprocessing-model.md).
 - **`cosim`'s structured timing report and timed simulation on
   CPU/CUDA/HIP.** Today only Metal cosim carries arrival annotations, and
-  none of the `--timing-report`/`--timing-summary` surface reaches `cosim`.
+  none of the `--timing-report`/`--timing-summary` surface reaches `cosim`
+  ([#247](https://github.com/gpu-eda/Jacquard/issues/247)).
   [Decision 0008](decisions/0008-structured-timing-output.md).
-- **The cell-model IR** (Decision 0019) — Proposed, not started. Per-cell
-  timing characterization stays on the runtime `liberty_parser::TimingLibrary`
-  path until this lands; `--corner`-based cell-library selection doesn't
-  exist yet. [Decision 0019](decisions/0019-cell-model-ir.md).
+- **The cell-model IR follow-ups** (Decision 0019). The descriptor path is
+  built; the remaining literal and per-PDK code paths are
+  [#246](https://github.com/gpu-eda/Jacquard/issues/246).
+  [Decision 0019](decisions/0019-cell-model-ir.md).
 - **The timing-model fidelity roadmap** (Decision 0007) — Proposed. Of its
   three pillars, only Pillar B (clock-tree skew, above) has landed. Still
   open: Pillar C Tier 1 (per-receiver wire delay, gated on Decision 0007
@@ -205,9 +205,9 @@ Decided but not yet built:
 - [Decision 0009](decisions/0009-opensta-verilog-reader-inputs.md) —
   OpenSTA's structural-only Verilog reader, and where the wrapper-stripping
   and design-stage responsibilities sit.
-- [Decision 0019](decisions/0019-cell-model-ir.md) — Proposed: a generated
-  cell-model IR unifying per-cell-type logic, classification, and L4 timing
-  characterization, replacing the runtime Liberty parse.
+- [Decision 0019](decisions/0019-cell-model-ir.md) — Accepted (partial): a
+  generated cell-model IR unifying per-cell-type logic, classification, and L4
+  timing characterization, replacing the runtime Liberty parse.
 - [Decision 0007](decisions/0007-timing-model-fidelity-roadmap.md) —
   Proposed: the three-pillar roadmap (dynamic delay, clock-tree skew, wire
   delay at scale) for closing the accuracy gap with an event-driven
