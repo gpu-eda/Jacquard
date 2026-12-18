@@ -363,8 +363,8 @@ struct CosimArgs {
     ///
     /// Cosim does not currently accept raw SDF — pre-convert with
     /// `opensta-to-ir` and pass the IR. Adding a subprocess wrapper to
-    /// cosim (matching `jacquard sim --sdf`) is tracked as a follow-up
-    /// in `docs/plans/post-phase-0-roadmap.md`; not release-gating.
+    /// cosim (matching `jacquard sim --sdf`) is a deferred follow-up in
+    /// `docs/plans/ws3-cosim-sdf-followup.md`; not release-gating.
     #[clap(long)]
     timing_ir: Option<PathBuf>,
 

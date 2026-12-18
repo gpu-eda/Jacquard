@@ -19,7 +19,8 @@ links = "jacquard"
 # cargo-binstall: fetch a prebuilt release binary instead of building
 # from source (ADR 0018). Only macOS/Metal is unambiguous by target
 # triple; Linux has two GPU backends (CUDA/HIP) for one triple, so it is
-# NOT binstall-able — use the release tarball or container directly.
+# NOT binstall-able. Linux users build from source until Linux release
+# binaries exist (#245).
 [package.metadata.binstall]
 pkg-fmt = "tgz"
 bin-dir = "{ bin }{ binary-ext }"

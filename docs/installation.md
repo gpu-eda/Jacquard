@@ -56,8 +56,9 @@ reads the `[package.metadata.binstall]` pkg-url straight from the repo.
 > error rather than any source-build fallback. (`validate-install.yml` uses the
 > same guard.)
 Linux is **not** binstall-able: there are two GPU backends (CUDA, HIP) for
-one target triple, so it can't be auto-selected — use the release tarball
-for your backend, a container, or build from source.
+one target triple, so it can't be auto-selected. There are no Linux release
+binaries yet ([#245](https://github.com/gpu-eda/Jacquard/issues/245)), so build
+from source.
 
 Release binaries are built with `--features synth` and support behavioral RTL
 input directly.
