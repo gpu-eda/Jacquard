@@ -36,7 +36,7 @@
             const path_to_root = "../../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../../searchindex-0dfa1c78.js";
+            window.path_to_searchindex_js = "../../../searchindex-9f36ebe7.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../../toc-3eff8d96.js"></script>
@@ -179,8 +179,33 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="spike--architecture-documentation-redesign"><a class="header" href="#spike--architecture-documentation-redesign">Spike — Architecture documentation redesign</a></h1>
-<p><strong>Status:</strong> exploring. This is a throwaway test of a doc structure, not a
-migration. Nothing is renamed until the shape proves out on a real area.</p>
+<p><strong>Status:</strong> adopted. The foundation landed in #227 (2026-07-21) and the
+migration in #232 (2026-10-20). The body below is the proposal as explored;
+<a href="#outcome">Outcome</a> records where the shipped shape differs from it.</p>
+<h2 id="outcome"><a class="header" href="#outcome">Outcome</a></h2>
+<p>The split, the six areas and the doc tree shipped. These calls were made during
+the migration:</p>
+<ul>
+<li><strong>No class prefixes in filenames.</strong> Decisions keep <code>NNNN-kebab-title.md</code> and
+area docs are plain <code>kebab-name.md</code> (<code>cosim-runtime.md</code>, not
+<code>arch-3-cosim-runtime.md</code>). The directory encodes the class, and the four-digit
+number stays the stable ID.</li>
+<li><strong>“ADR” is retired.</strong> The section, the directory
+(<code>docs/architecture/decisions/</code>) and the nav all say “Decision”. Spikes moved to
+<code>decisions/spikes/</code>, and the superseded 0003 moved to <code>decisions/archive/</code>.</li>
+<li><strong>Ambiguous placements.</strong> Cell metadata (0010, 0011) and the cell-model IR
+(0019) sit under PDK enablement, with 0019 also listed under Timing
+correctness. X-propagation (0016) sits under Simulation engine.</li>
+<li><strong>Two-way links.</strong> Each active decision opens with a <code>**Current architecture:**</code> link to its area doc.</li>
+<li><strong>Decision bodies were not reframed.</strong> The existing records keep their
+current-state prose and <code>(amended …)</code> statuses. Stripping them was judged too
+risky for cited records once the area docs carried current state, so the
+annotations retire only as records are rewritten (see the
+<a href="../README.html">decisions README</a>).</li>
+<li><strong>Completed plans</strong> moved to <code>docs/plans/archive/</code>. <code>docs/scripts/move_doc.py</code>
+moves a doc and rewrites the links to it, and <code>check_doc_links.py</code> checks that
+the nav keeps archived and live plans apart.</li>
+</ul>
 <h2 id="the-problem"><a class="header" href="#the-problem">The problem</a></h2>
 <p>Three separate complaints point at the same fix.</p>
 <p>“ADR” is jargon. The phrase “Architecture Decision Record” doesn’t tell a

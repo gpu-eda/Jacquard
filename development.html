@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-0dfa1c78.js";
+            window.path_to_searchindex_js = "searchindex-9f36ebe7.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-3eff8d96.js"></script>
@@ -333,10 +333,42 @@ active thread, folded into the decisions or plans and deleted when resolved.</li
 <li><strong><a href="prose-style.html">Prose style</a></strong> is the house style for the docs’ writing.</li>
 <li><strong><a href="release-process.html">Release Process</a></strong> covers cutting a release, the RC-first
 flow, and what’s automated.</li>
+<li><strong>Landing changes.</strong> <code>main</code> is protected: PRs land through the merge queue,
+rebase-only, so history stays linear. A CI compile job that dies with a bare
+“compilation terminated” is a runner running out of memory on mt-kahypar’s
+<code>-O3</code> C++, not a real error. Rerun it with <code>gh run rerun --failed</code>.</li>
 </ul>
 <p>The through-line: a sentence that says how the tool behaves is a verifiable
 claim. That applies to docs, <code>--help</code> text, and a decision’s status alike; check it
 against the code before writing it.</p>
+<h2 id="plan-first-then-code"><a class="header" href="#plan-first-then-code">Plan first, then code</a></h2>
+<p>Some changes start with a plan PR, and the code follows in a separate PR. That
+applies to a change that:</p>
+<ul>
+<li>introduces new functionality or changes the architecture;</li>
+<li>adds a dependency;</li>
+<li>changes a public API or a stable contract, such as the <code>--timing-report</code> JSON
+schema or the timing IR;</li>
+<li>touches more than one subsystem.</li>
+</ul>
+<p>Bug fixes, and refactors contained in one module, go straight to a code PR.</p>
+<p>The plan PR adds a plan under <a href="plans/README.html"><code>docs/plans/</code></a>. When the plan makes
+a choice worth explaining later, it also adds a
+<a href="architecture/decisions/README.html">decision record</a> with status <strong>Proposed</strong>.</p>
+<p>Some plans can’t be judged without trying something first: kernel performance,
+partition limits, whether a dependency builds where we need it. Run a spike, and
+put its results in the plan PR as a spike doc under
+<code>docs/architecture/decisions/spikes/</code>. Share the spike’s code too when you can,
+either in a directory next to the spike doc, as <code>spikes/rust-wasmtime-yosys/</code>
+does, or as a link to a branch. Spike code is reference material for reviewers.
+It doesn’t go into <code>src/</code>.</p>
+<p>We recommend getting the plan approved before you write the code, to save wasted
+effort. A plan that changes direction in review costs an edit. A code PR that
+changes direction costs the work.</p>
+<p>The code PR links its plan. Implementation always departs from a plan somewhere,
+so record where it did in the plan itself, in the same PR, and update the plan’s
+status. That doesn’t need another plan review unless the approach itself
+changed.</p>
 
                     </main>
 

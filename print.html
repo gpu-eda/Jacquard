@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-0dfa1c78.js";
+            window.path_to_searchindex_js = "searchindex-9f36ebe7.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-3eff8d96.js"></script>
@@ -844,34 +844,23 @@ inspection or as a fixture.</li>
 <p>The synthesis engine requires <code>yosys.wasm</code> (the YoWASP Yosys WebAssembly
 module). It is located in this order:</p>
 <ol>
-<li>
-<p><strong><code>--yosys-wasm /path/to/yosys.wasm</code></strong> — CLI flag on <code>sim</code>/<code>cosim</code> (highest
-priority; overrides the env var and discovery).</p>
-</li>
-<li>
-<p><strong><code>JACQUARD_YOSYS_WASM=/path/to/yosys.wasm</code></strong> — environment variable.</p>
-</li>
-<li>
-<p><strong>Installed <code>yowasp-yosys</code></strong> Python package — discovered automatically via
-<code>python3 -c "import yowasp_yosys …"</code>. Install with:</p>
-<pre><code class="language-sh">pip install yowasp-yosys          # or: uvx yowasp-yosys
-</code></pre>
-</li>
-<li>
-<p><strong>Fetch from a pinned release</strong> (implemented; the default when the options above
-aren’t set): a sha256-verified <code>yosys.wasm</code> is downloaded from the
-<code>gpu-eda/yowasp-yosys</code> fork and cached under <code>$XDG_CACHE_HOME/jacquard</code>. The
-<a href="#rtl-on-ramp">RTL on-ramp</a> reference describes the full resolution
-order and why the fork wasm is the default.</p>
-</li>
+<li><strong><code>--yosys-wasm /path/to/yosys.wasm</code></strong> — CLI flag on <code>sim</code>/<code>cosim</code> (highest
+priority; overrides the env var and discovery).</li>
+<li><strong><code>JACQUARD_YOSYS_WASM=/path/to/yosys.wasm</code></strong> — environment variable.</li>
+<li><strong>The pinned fork release</strong> (the default): a sha256-verified wheel is
+downloaded from the <code>gpu-eda/yowasp-yosys</code> fork on first use and unpacked
+under <code>$XDG_CACHE_HOME/jacquard/wasm/&lt;tag&gt;</code>. Later runs reuse it offline. The
+<a href="#rtl-on-ramp">RTL on-ramp</a> reference explains why the fork is
+the default.</li>
 </ol>
+<p>An installed <code>yowasp-yosys</code> Python package is no longer discovered. The on-ramp
+needs the fork’s patched abc, and a stock YoWASP wheel lacks it.</p>
 <blockquote>
-<p><strong>Version caveat.</strong> Pin to <strong><code>yowasp-yosys==0.64.0.0.post1131</code></strong> (the version in
-the project’s <code>uv.lock</code>, verified to carry <code>read_slang</code>). <em>Newer</em> wheels ship a
-wasm built with the WebAssembly exception-handling proposal, which the current
-embedded <code>wasmtime</code> engine cannot load yet (<code>pip install yowasp-yosys</code> gets the
-latest and may fail with “exception refs not supported”). Loading newer modules
-is a tracked Phase-4 follow-up; until then, <code>pip install 'yowasp-yosys==0.64.0.0.post1131'</code>.</p>
+<p><strong>Overriding the wasm.</strong> A <code>--yosys-wasm</code> or <code>JACQUARD_YOSYS_WASM</code> override
+should point at a build of the <code>gpu-eda/yowasp-yosys</code> fork. Newer upstream
+wheels also ship a wasm built with the WebAssembly exception-handling
+proposal, which the embedded <code>wasmtime</code> engine cannot load yet (“exception refs
+not supported”).</p>
 </blockquote>
 <blockquote>
 <p>Released <code>jacquard</code> binaries are built with <code>--features synth</code> and include
@@ -886,7 +875,7 @@ compile. The synthesized netlist is also cached keyed by (design source + synth
 script + wasm), so repeat <code>sim</code> runs skip synthesis entirely.</p>
 <hr>
 <h2 id="systemverilog-frontend"><a class="header" href="#systemverilog-frontend">SystemVerilog frontend</a></h2>
-<p>The embedded wasm (pinned <code>yowasp-yosys 0.64.0.0.post1131</code>) bundles
+<p>The pinned fork wasm bundles
 <strong>yosys-slang</strong> — a near-complete SystemVerilog-2017 elaborator. Jacquard
 probes for <code>read_slang</code> at startup and uses it when present; it falls back
 gracefully to Yosys’s built-in <code>read_verilog -sv</code> for older wasm modules.</p>
@@ -5429,10 +5418,42 @@ active thread, folded into the decisions or plans and deleted when resolved.</li
 <li><strong><a href="#prose-style">Prose style</a></strong> is the house style for the docs’ writing.</li>
 <li><strong><a href="#release-process">Release Process</a></strong> covers cutting a release, the RC-first
 flow, and what’s automated.</li>
+<li><strong>Landing changes.</strong> <code>main</code> is protected: PRs land through the merge queue,
+rebase-only, so history stays linear. A CI compile job that dies with a bare
+“compilation terminated” is a runner running out of memory on mt-kahypar’s
+<code>-O3</code> C++, not a real error. Rerun it with <code>gh run rerun --failed</code>.</li>
 </ul>
 <p>The through-line: a sentence that says how the tool behaves is a verifiable
 claim. That applies to docs, <code>--help</code> text, and a decision’s status alike; check it
 against the code before writing it.</p>
+<h2 id="plan-first-then-code"><a class="header" href="#plan-first-then-code">Plan first, then code</a></h2>
+<p>Some changes start with a plan PR, and the code follows in a separate PR. That
+applies to a change that:</p>
+<ul>
+<li>introduces new functionality or changes the architecture;</li>
+<li>adds a dependency;</li>
+<li>changes a public API or a stable contract, such as the <code>--timing-report</code> JSON
+schema or the timing IR;</li>
+<li>touches more than one subsystem.</li>
+</ul>
+<p>Bug fixes, and refactors contained in one module, go straight to a code PR.</p>
+<p>The plan PR adds a plan under <a href="plans/README.html"><code>docs/plans/</code></a>. When the plan makes
+a choice worth explaining later, it also adds a
+<a href="architecture/decisions/README.html">decision record</a> with status <strong>Proposed</strong>.</p>
+<p>Some plans can’t be judged without trying something first: kernel performance,
+partition limits, whether a dependency builds where we need it. Run a spike, and
+put its results in the plan PR as a spike doc under
+<code>docs/architecture/decisions/spikes/</code>. Share the spike’s code too when you can,
+either in a directory next to the spike doc, as <code>spikes/rust-wasmtime-yosys/</code>
+does, or as a link to a branch. Spike code is reference material for reviewers.
+It doesn’t go into <code>src/</code>.</p>
+<p>We recommend getting the plan approved before you write the code, to save wasted
+effort. A plan that changes direction in review costs an edit. A code PR that
+changes direction costs the work.</p>
+<p>The code PR links its plan. Implementation always departs from a plan somewhere,
+so record where it did in the plan itself, in the same PR, and update the plan’s
+status. That doesn’t need another plan review unless the approach itself
+changed.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="prose-style"><a class="header" href="#prose-style">Prose style</a></h1>
 <p>House style for Jacquard’s prose docs: the <code>docs/</code> book, decision records, and
@@ -7554,7 +7575,7 @@ retained below as the record of the initial decision.</p>
 <p>Jacquard’s current correctness validation for timing relies on its own CPU reference simulator (<code>--check-with-cpu</code>), which shares the Rust source tree, data structures, and parsers with the GPU simulation path. Representation bugs (e.g., hierarchical SDF prefix mismatch, inverter-collapse issues) have passed both paths silently because they affect both.</p>
 <p>Historical regressions have been caught only by comparing against genuinely external tools — specifically CVC for functional simulation and, by implication, OpenSTA for timing. No format or tool inside Jacquard is currently treated as authoritative.</p>
 <p>OpenSTA is widely deployed in open-source EDA (SKY130, OpenLane2, OpenROAD) and has the largest effective test surface of any open-source STA tool for the Liberty + SDF + Verilog + SPEF stack. It is licensed under GPL-3.0 and also sold commercially.</p>
-<p>Jacquard requires permissive licensing for code linked into its binary (see <a href="#jacquard--project-scope-and-guarantees"><code>../project-scope.md</code></a>).</p>
+<p>Jacquard requires permissive licensing for code linked into its binary (see <a href="#jacquard--project-scope-and-guarantees"><code>../../project-scope.md</code></a>).</p>
 <h2 id="decision"><a class="header" href="#decision">Decision</a></h2>
 <p>OpenSTA is the ground-truth oracle for timing correctness <strong>and the sole STA path used by Jacquard</strong>.</p>
 <ol>
@@ -7565,7 +7586,7 @@ retained below as the record of the initial decision.</p>
 </ol>
 <h2 id="consequences"><a class="header" href="#consequences">Consequences</a></h2>
 <ul>
-<li>OpenSTA is a <strong>required runtime dependency</strong> for timing-aware Jacquard flows (post §3 expansion), not merely a CI/validation dependency. Users running <code>jacquard sim --timing-ir ...</code> need a <code>.jtir</code> produced by <code>opensta-to-ir</code>, which subprocesses OpenSTA. Documented in <code>../why-jacquard.md</code>.</li>
+<li>OpenSTA is a <strong>required runtime dependency</strong> for timing-aware Jacquard flows (post §3 expansion), not merely a CI/validation dependency. Users running <code>jacquard sim --timing-ir ...</code> need a <code>.jtir</code> produced by <code>opensta-to-ir</code>, which subprocesses OpenSTA. Documented in <code>../../why-jacquard.md</code>.</li>
 <li>Subprocess integration preserves Jacquard’s permissive licensing (satisfies <code>project-scope.md</code>).</li>
 <li>“Oracle-diff clean” becomes a required CI gate for timing-related PRs, run nightly or pre-release (not per-PR — OpenSTA runs on large designs can be slow).</li>
 <li>OpenSTA bugs may produce false-positive divergences. The expectation is to file upstream rather than work around silently. A pinned OpenSTA version in CI avoids drift. With OpenSTA now also the only STA path (not just the oracle), upstream regressions land in users’ hands too — pinning matters more than before.</li>
@@ -7574,11 +7595,11 @@ retained below as the record of the initial decision.</p>
 </ul>
 <h2 id="links"><a class="header" href="#links">Links</a></h2>
 <ul>
-<li><code>../project-scope.md</code> — permissive-license constraint.</li>
-<li><code>../timing-correctness.md</code> — principle P1, requirement R3.</li>
+<li><code>../../project-scope.md</code> — permissive-license constraint.</li>
+<li><code>../../timing-correctness.md</code> — principle P1, requirement R3.</li>
 <li>Decision 0002 — timing IR (the concrete diff format used for oracle comparison).</li>
 <li>Decision 0003 — <strong>Superseded.</strong> OpenTimer in-process reference; spike Q2 fail moved Jacquard to OpenSTA-only. See <code>../spikes/opentimer-sky130.md</code> for the spike outcome.</li>
-<li><code>../why-jacquard.md</code> — user-facing consequence: OpenSTA as a runtime dependency.</li>
+<li><code>../../why-jacquard.md</code> — user-facing consequence: OpenSTA as a runtime dependency.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0002--timing-intermediate-representation"><a class="header" href="#decision-0002--timing-intermediate-representation">Decision 0002 — Timing intermediate representation</a></h1>
@@ -7641,10 +7662,10 @@ characterization; the “separate IR” this ADR’s scope boundary
 anticipated).</p>
 </li>
 <li>
-<p><code>../project-scope.md</code> — validation and permissive-license constraints.</p>
+<p><code>../../project-scope.md</code> — validation and permissive-license constraints.</p>
 </li>
 <li>
-<p><code>../timing-correctness.md</code> — requirement R1, principle P5 (multi-corner).</p>
+<p><code>../../timing-correctness.md</code> — requirement R1, principle P5 (multi-corner).</p>
 </li>
 <li>
 <p>Decision 0001 — OpenSTA oracle (IR is the diff format).</p>
@@ -7693,8 +7714,8 @@ is not yet implemented.</p>
 </ul>
 <h2 id="links-2"><a class="header" href="#links-2">Links</a></h2>
 <ul>
-<li><code>../project-scope.md</code> — validation constraint.</li>
-<li><code>../timing-correctness.md</code> — requirement R5.</li>
+<li><code>../../project-scope.md</code> — validation constraint.</li>
+<li><code>../../timing-correctness.md</code> — requirement R5.</li>
 <li>Decision 0002 — timing IR (enables portable fixtures).</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
@@ -7769,8 +7790,8 @@ corpus-split <em>architecture</em> is implemented as described.</p>
 </ul>
 <h2 id="links-3"><a class="header" href="#links-3">Links</a></h2>
 <ul>
-<li><code>../project-scope.md</code> — licensing constraints.</li>
-<li><code>../timing-correctness.md</code> — R3 (oracle-backed CI).</li>
+<li><code>../../project-scope.md</code> — licensing constraints.</li>
+<li><code>../../timing-correctness.md</code> — R3 (oracle-backed CI).</li>
 <li>Decision 0001 — OpenSTA as oracle (establishes the subprocess model).</li>
 <li>Decision 0002 — timing IR (the format being stress-tested).</li>
 <li><code>../../plans/archive/phase-0-ir-and-oracle.md</code> — Phase 0 WS4 implements this split.</li>
@@ -7846,8 +7867,8 @@ corpus-split <em>architecture</em> is implemented as described.</p>
 </ul>
 <h2 id="links-4"><a class="header" href="#links-4">Links</a></h2>
 <ul>
-<li><code>../project-scope.md</code> — licensing constraint, preprocessing-tools pattern.</li>
-<li><code>../timing-correctness.md</code> — P1 (oracle), R1 (IR).</li>
+<li><code>../../project-scope.md</code> — licensing constraint, preprocessing-tools pattern.</li>
+<li><code>../../timing-correctness.md</code> — P1 (oracle), R1 (IR).</li>
 <li>Decision 0001 — OpenSTA as oracle (subprocess model).</li>
 <li>Decision 0002 — timing IR (format consumed).</li>
 <li>Decision 0005 — OpenSTA vendoring (submodule for reproducibility + stress corpus).</li>
@@ -7923,12 +7944,12 @@ Treat the file:line citations as approximate; verify against current
 </ul>
 <h2 id="links-5"><a class="header" href="#links-5">Links</a></h2>
 <ul>
-<li><code>../timing-model-extensions.md</code> — full technical analysis underlying this ADR.</li>
-<li><code>../why-jacquard.md</code> — positioning context: where this fidelity work fits in the user value story.</li>
+<li><code>../../timing-model-extensions.md</code> — full technical analysis underlying this ADR.</li>
+<li><code>../../why-jacquard.md</code> — positioning context: where this fidelity work fits in the user value story.</li>
 <li><code>../adr/0001-opensta-as-oracle.md</code>, <code>../adr/0002-timing-ir.md</code> — preceding decisions this ADR builds on.</li>
 <li><code>../adr/0003-opentimer-primary-sta.md</code> — <strong>Superseded</strong> by the spike outcome (<code>../spikes/opentimer-sky130.md</code>); referenced here for historical context.</li>
-<li><code>../timing-validation.md</code> — validation tolerance contract that each pillar updates.</li>
-<li><code>../project-scope.md</code> — synchronous-only / cycle-accurate constraints that bound what this ADR can pursue.</li>
+<li><code>../../timing-validation.md</code> — validation tolerance contract that each pillar updates.</li>
+<li><code>../../project-scope.md</code> — synchronous-only / cycle-accurate constraints that bound what this ADR can pursue.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0008--structured-timing-output-as-first-class-deliverable"><a class="header" href="#decision-0008--structured-timing-output-as-first-class-deliverable">Decision 0008 — Structured timing output as first-class deliverable</a></h1>
@@ -8055,11 +8076,11 @@ Cost: trivial wrapper over (2)’s data.</li>
 <p>Items 1–4 are a single workstream, ~2 weeks total. They constitute the “Jacquard is now usable” bar. Items 5–7 are scheduled per user demand after that.</p>
 <h2 id="links-6"><a class="header" href="#links-6">Links</a></h2>
 <ul>
-<li><code>../why-jacquard.md</code> — positioning analysis and full output-interface design.</li>
-<li><code>../timing-violations.md</code> — current violation detection mechanics; updated to describe new outputs once they land.</li>
-<li><code>../timing-validation.md</code> — validation tolerances; will reference the JSON report format for golden comparisons.</li>
+<li><code>../../why-jacquard.md</code> — positioning analysis and full output-interface design.</li>
+<li><code>../../timing-violations.md</code> — current violation detection mechanics; updated to describe new outputs once they land.</li>
+<li><code>../../timing-validation.md</code> — validation tolerances; will reference the JSON report format for golden comparisons.</li>
 <li><code>../adr/0002-timing-ir.md</code> — IR schema versioning policy that the JSON report mirrors.</li>
-<li><code>../project-scope.md</code> — output stability constraints that apply to any user-facing format.</li>
+<li><code>../../project-scope.md</code> — output stability constraints that apply to any user-facing format.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0009--opensta-verilog-reader-input-constraints"><a class="header" href="#decision-0009--opensta-verilog-reader-input-constraints">Decision 0009 — OpenSTA Verilog reader input constraints</a></h1>
@@ -10323,7 +10344,7 @@ layer to remove.</li>
 <h2 id="links-10"><a class="header" href="#links-10">Links</a></h2>
 <ul>
 <li>Implementation phasing: <a href="#plan-distribution--easy-install"><code>../plans/distribution.md</code></a>.</li>
-<li>Release mechanics: <a href="#release-process"><code>../release-process.md</code></a>.</li>
+<li>Release mechanics: <a href="#release-process"><code>../../release-process.md</code></a>.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0019--cell-model-ir-a-complete-per-cell-type-library-descriptor"><a class="header" href="#decision-0019--cell-model-ir-a-complete-per-cell-type-library-descriptor">Decision 0019 — Cell-model IR: a complete per-cell-type library descriptor</a></h1>
@@ -11228,8 +11249,8 @@ const BATCH_SIZE: usize = 1024;
 </ul>
 <h2 id="links-11"><a class="header" href="#links-11">Links</a></h2>
 <ul>
-<li><code>../project-scope.md</code> — licensing constraint, validation constraint.</li>
-<li><code>../timing-correctness.md</code> — requirement R2, requirement R4.</li>
+<li><code>../../../project-scope.md</code> — licensing constraint, validation constraint.</li>
+<li><code>../../../timing-correctness.md</code> — requirement R2, requirement R4.</li>
 <li><code>../spikes/opentimer-sky130.md</code> — spike and success criteria.</li>
 <li>Decision 0001 — OpenSTA oracle.</li>
 <li>Decision 0002 — timing IR (OpenTimer emits it).</li>
@@ -11426,7 +11447,7 @@ No need to fetch it separately.</li>
 <h2 id="links-12"><a class="header" href="#links-12">Links</a></h2>
 <ul>
 <li>Decision 0003 — OpenTimer as in-process reference STA.</li>
-<li><code>../timing-correctness.md</code> — requirement R2.</li>
+<li><code>../../../timing-correctness.md</code> — requirement R2.</li>
 <li><code>../../../plans/archive/phase-0-ir-and-oracle.md</code> — phase 0 (independent of this spike; runs in parallel).</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
@@ -11942,8 +11963,33 @@ spike runs end-to-end. See <code>video-streaming-tap/README.md</code>.</p>
 <p>This spike is Case 1 (output observation) of the broader generic-GPIO investigation. Case 2 — the CIA1 PA/PB keyboard-matrix and joystick GPIO — is the bidirectional tri-state case and is separate work: it drives inputs reactively, needs <code>is_active()</code>/<code>batch=1</code>, and needs open-drain + pull-up wired-AND resolution. This spike incidentally found the net Case 2 will need: per-pad output-enable is <code>\bidir_CORE2PAD_OE[n]</code> at the synthesized top, which answers “how is the CIA tri-state <code>$oe</code> expressed” for the <code>GpioMapping</code> plumbing when that work starts.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="spike--architecture-documentation-redesign"><a class="header" href="#spike--architecture-documentation-redesign">Spike — Architecture documentation redesign</a></h1>
-<p><strong>Status:</strong> exploring. This is a throwaway test of a doc structure, not a
-migration. Nothing is renamed until the shape proves out on a real area.</p>
+<p><strong>Status:</strong> adopted. The foundation landed in #227 (2026-07-21) and the
+migration in #232 (2026-10-20). The body below is the proposal as explored;
+<a href="#outcome">Outcome</a> records where the shipped shape differs from it.</p>
+<h2 id="outcome"><a class="header" href="#outcome">Outcome</a></h2>
+<p>The split, the six areas and the doc tree shipped. These calls were made during
+the migration:</p>
+<ul>
+<li><strong>No class prefixes in filenames.</strong> Decisions keep <code>NNNN-kebab-title.md</code> and
+area docs are plain <code>kebab-name.md</code> (<code>cosim-runtime.md</code>, not
+<code>arch-3-cosim-runtime.md</code>). The directory encodes the class, and the four-digit
+number stays the stable ID.</li>
+<li><strong>“ADR” is retired.</strong> The section, the directory
+(<code>docs/architecture/decisions/</code>) and the nav all say “Decision”. Spikes moved to
+<code>decisions/spikes/</code>, and the superseded 0003 moved to <code>decisions/archive/</code>.</li>
+<li><strong>Ambiguous placements.</strong> Cell metadata (0010, 0011) and the cell-model IR
+(0019) sit under PDK enablement, with 0019 also listed under Timing
+correctness. X-propagation (0016) sits under Simulation engine.</li>
+<li><strong>Two-way links.</strong> Each active decision opens with a <code>**Current architecture:**</code> link to its area doc.</li>
+<li><strong>Decision bodies were not reframed.</strong> The existing records keep their
+current-state prose and <code>(amended …)</code> statuses. Stripping them was judged too
+risky for cited records once the area docs carried current state, so the
+annotations retire only as records are rewritten (see the
+<a href="architecture/decisions/README.html">decisions README</a>).</li>
+<li><strong>Completed plans</strong> moved to <code>docs/plans/archive/</code>. <code>docs/scripts/move_doc.py</code>
+moves a doc and rewrites the links to it, and <code>check_doc_links.py</code> checks that
+the nav keeps archived and live plans apart.</li>
+</ul>
 <h2 id="the-problem-1"><a class="header" href="#the-problem-1">The problem</a></h2>
 <p>Three separate complaints point at the same fix.</p>
 <p>“ADR” is jargon. The phrase “Architecture Decision Record” doesn’t tell a
@@ -12272,6 +12318,9 @@ here when the work spans multiple commits and needs an explicit
 scheduling artefact. Once shipped, the plan moves to <code>archive/</code> as a
 historical record (Status flipped to <em>Implemented</em>) rather than being
 deleted, so the phasing is recoverable later.</p>
+<p>A plan for a change that needs one goes in its own PR, ahead of the code. See
+“Plan first, then code” in <a href="#development"><code>../development.md</code></a> for which
+changes need one.</p>
 <p>For short-lived working memory between sessions, see
 <a href="#handoff-discipline"><code>../handoff-discipline.md</code></a> — that lives
 in <code>docs/handoffs/</code> and is deliberately kept separate from the

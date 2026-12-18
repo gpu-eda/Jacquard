@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-0dfa1c78.js";
+            window.path_to_searchindex_js = "searchindex-9f36ebe7.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-3eff8d96.js"></script>
@@ -223,34 +223,23 @@ inspection or as a fixture.</li>
 <p>The synthesis engine requires <code>yosys.wasm</code> (the YoWASP Yosys WebAssembly
 module). It is located in this order:</p>
 <ol>
-<li>
-<p><strong><code>--yosys-wasm /path/to/yosys.wasm</code></strong> — CLI flag on <code>sim</code>/<code>cosim</code> (highest
-priority; overrides the env var and discovery).</p>
-</li>
-<li>
-<p><strong><code>JACQUARD_YOSYS_WASM=/path/to/yosys.wasm</code></strong> — environment variable.</p>
-</li>
-<li>
-<p><strong>Installed <code>yowasp-yosys</code></strong> Python package — discovered automatically via
-<code>python3 -c "import yowasp_yosys …"</code>. Install with:</p>
-<pre><code class="language-sh">pip install yowasp-yosys          # or: uvx yowasp-yosys
-</code></pre>
-</li>
-<li>
-<p><strong>Fetch from a pinned release</strong> (implemented; the default when the options above
-aren’t set): a sha256-verified <code>yosys.wasm</code> is downloaded from the
-<code>gpu-eda/yowasp-yosys</code> fork and cached under <code>$XDG_CACHE_HOME/jacquard</code>. The
-<a href="architecture/rtl-onramp.html">RTL on-ramp</a> reference describes the full resolution
-order and why the fork wasm is the default.</p>
-</li>
+<li><strong><code>--yosys-wasm /path/to/yosys.wasm</code></strong> — CLI flag on <code>sim</code>/<code>cosim</code> (highest
+priority; overrides the env var and discovery).</li>
+<li><strong><code>JACQUARD_YOSYS_WASM=/path/to/yosys.wasm</code></strong> — environment variable.</li>
+<li><strong>The pinned fork release</strong> (the default): a sha256-verified wheel is
+downloaded from the <code>gpu-eda/yowasp-yosys</code> fork on first use and unpacked
+under <code>$XDG_CACHE_HOME/jacquard/wasm/&lt;tag&gt;</code>. Later runs reuse it offline. The
+<a href="architecture/rtl-onramp.html">RTL on-ramp</a> reference explains why the fork is
+the default.</li>
 </ol>
+<p>An installed <code>yowasp-yosys</code> Python package is no longer discovered. The on-ramp
+needs the fork’s patched abc, and a stock YoWASP wheel lacks it.</p>
 <blockquote>
-<p><strong>Version caveat.</strong> Pin to <strong><code>yowasp-yosys==0.64.0.0.post1131</code></strong> (the version in
-the project’s <code>uv.lock</code>, verified to carry <code>read_slang</code>). <em>Newer</em> wheels ship a
-wasm built with the WebAssembly exception-handling proposal, which the current
-embedded <code>wasmtime</code> engine cannot load yet (<code>pip install yowasp-yosys</code> gets the
-latest and may fail with “exception refs not supported”). Loading newer modules
-is a tracked Phase-4 follow-up; until then, <code>pip install 'yowasp-yosys==0.64.0.0.post1131'</code>.</p>
+<p><strong>Overriding the wasm.</strong> A <code>--yosys-wasm</code> or <code>JACQUARD_YOSYS_WASM</code> override
+should point at a build of the <code>gpu-eda/yowasp-yosys</code> fork. Newer upstream
+wheels also ship a wasm built with the WebAssembly exception-handling
+proposal, which the embedded <code>wasmtime</code> engine cannot load yet (“exception refs
+not supported”).</p>
 </blockquote>
 <blockquote>
 <p>Released <code>jacquard</code> binaries are built with <code>--features synth</code> and include
@@ -265,7 +254,7 @@ compile. The synthesized netlist is also cached keyed by (design source + synth
 script + wasm), so repeat <code>sim</code> runs skip synthesis entirely.</p>
 <hr>
 <h2 id="systemverilog-frontend"><a class="header" href="#systemverilog-frontend">SystemVerilog frontend</a></h2>
-<p>The embedded wasm (pinned <code>yowasp-yosys 0.64.0.0.post1131</code>) bundles
+<p>The pinned fork wasm bundles
 <strong>yosys-slang</strong> — a near-complete SystemVerilog-2017 elaborator. Jacquard
 probes for <code>read_slang</code> at startup and uses it when present; it falls back
 gracefully to Yosys’s built-in <code>read_verilog -sv</code> for older wasm modules.</p>

@@ -36,7 +36,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-0dfa1c78.js";
+            window.path_to_searchindex_js = "../../searchindex-9f36ebe7.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-3eff8d96.js"></script>
@@ -194,7 +194,7 @@ retained below as the record of the initial decision.</p>
 <p>Jacquard’s current correctness validation for timing relies on its own CPU reference simulator (<code>--check-with-cpu</code>), which shares the Rust source tree, data structures, and parsers with the GPU simulation path. Representation bugs (e.g., hierarchical SDF prefix mismatch, inverter-collapse issues) have passed both paths silently because they affect both.</p>
 <p>Historical regressions have been caught only by comparing against genuinely external tools — specifically CVC for functional simulation and, by implication, OpenSTA for timing. No format or tool inside Jacquard is currently treated as authoritative.</p>
 <p>OpenSTA is widely deployed in open-source EDA (SKY130, OpenLane2, OpenROAD) and has the largest effective test surface of any open-source STA tool for the Liberty + SDF + Verilog + SPEF stack. It is licensed under GPL-3.0 and also sold commercially.</p>
-<p>Jacquard requires permissive licensing for code linked into its binary (see <a href="../../project-scope.html"><code>../project-scope.md</code></a>).</p>
+<p>Jacquard requires permissive licensing for code linked into its binary (see <a href="../../project-scope.html"><code>../../project-scope.md</code></a>).</p>
 <h2 id="decision"><a class="header" href="#decision">Decision</a></h2>
 <p>OpenSTA is the ground-truth oracle for timing correctness <strong>and the sole STA path used by Jacquard</strong>.</p>
 <ol>
@@ -205,7 +205,7 @@ retained below as the record of the initial decision.</p>
 </ol>
 <h2 id="consequences"><a class="header" href="#consequences">Consequences</a></h2>
 <ul>
-<li>OpenSTA is a <strong>required runtime dependency</strong> for timing-aware Jacquard flows (post §3 expansion), not merely a CI/validation dependency. Users running <code>jacquard sim --timing-ir ...</code> need a <code>.jtir</code> produced by <code>opensta-to-ir</code>, which subprocesses OpenSTA. Documented in <code>../why-jacquard.md</code>.</li>
+<li>OpenSTA is a <strong>required runtime dependency</strong> for timing-aware Jacquard flows (post §3 expansion), not merely a CI/validation dependency. Users running <code>jacquard sim --timing-ir ...</code> need a <code>.jtir</code> produced by <code>opensta-to-ir</code>, which subprocesses OpenSTA. Documented in <code>../../why-jacquard.md</code>.</li>
 <li>Subprocess integration preserves Jacquard’s permissive licensing (satisfies <code>project-scope.md</code>).</li>
 <li>“Oracle-diff clean” becomes a required CI gate for timing-related PRs, run nightly or pre-release (not per-PR — OpenSTA runs on large designs can be slow).</li>
 <li>OpenSTA bugs may produce false-positive divergences. The expectation is to file upstream rather than work around silently. A pinned OpenSTA version in CI avoids drift. With OpenSTA now also the only STA path (not just the oracle), upstream regressions land in users’ hands too — pinning matters more than before.</li>
@@ -214,11 +214,11 @@ retained below as the record of the initial decision.</p>
 </ul>
 <h2 id="links"><a class="header" href="#links">Links</a></h2>
 <ul>
-<li><code>../project-scope.md</code> — permissive-license constraint.</li>
-<li><code>../timing-correctness.md</code> — principle P1, requirement R3.</li>
+<li><code>../../project-scope.md</code> — permissive-license constraint.</li>
+<li><code>../../timing-correctness.md</code> — principle P1, requirement R3.</li>
 <li>Decision 0002 — timing IR (the concrete diff format used for oracle comparison).</li>
 <li>Decision 0003 — <strong>Superseded.</strong> OpenTimer in-process reference; spike Q2 fail moved Jacquard to OpenSTA-only. See <code>../spikes/opentimer-sky130.md</code> for the spike outcome.</li>
-<li><code>../why-jacquard.md</code> — user-facing consequence: OpenSTA as a runtime dependency.</li>
+<li><code>../../why-jacquard.md</code> — user-facing consequence: OpenSTA as a runtime dependency.</li>
 </ul>
 
                     </main>
