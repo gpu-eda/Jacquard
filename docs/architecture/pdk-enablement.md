@@ -112,13 +112,13 @@ descriptor replaces, not a path to take for a new PDK.
 ## Private and NDA-bound PDKs
 
 A contributor with commercial-PDK access under NDA can't commit that PDK's
-Liberty, SDF, or other characterization files to the public repository. The
-private-PDK test track ([Decision 0004](decisions/0004-private-pdk-testing.md))
-gates such tests on a per-PDK environment variable pointing at a licensed
-directory: tests skip cleanly with a "PDK not available" message when the
-variable is unset, and run fully when it points at a readable PDK. Only the test
-harness and PDK-agnostic structural fixtures are committed — never a PDK-derived
-artifact.
+Liberty, SDF, or other characterization files to the public repository.
+[Decision 0004](decisions/0004-private-pdk-testing.md) describes a private-PDK
+test track for this, but it isn't built yet: no test is gated on a per-PDK
+environment variable today. As designed, such tests would skip cleanly with a
+"PDK not available" message when the variable is unset, and run fully when it
+points at a readable PDK. Only the test harness and PDK-agnostic structural
+fixtures would be committed, never a PDK-derived artifact.
 
 ## Constraints
 

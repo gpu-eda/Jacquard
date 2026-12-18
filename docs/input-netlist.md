@@ -8,24 +8,22 @@ graph onto a virtual manycore GPU processor (see
 `jacquard sim` / `cosim` is a **gate-level Verilog netlist**: structural
 Verilog whose leaf cells are `aigpdk`, SKY130, or GF180MCU standard cells.
 
-**Behavioral RTL is the intended design input — via a synthesis step.** You
-bring your RTL, synthesize it to a gate-level netlist (memory mapping +
-logic synthesis to `aigpdk.lib` cells), and Jacquard emulates the result at
-5–40×. Synthesis is currently a **separate, documented step** — see
-[Synthesis Flow](synthesis-flow.md) — because synthesis *quality* directly sets
-Jacquard's performance, so it's a deliberate knob (open-source Yosys works;
-a commercial tool like DC gives better QoR).
+**Behavioral RTL works directly, through a built-in synthesis step.** Pass
+RTL to `jacquard sim` or `cosim` and it's synthesized with an embedded Yosys
+(YoWASP) and cached, then emulated
+([Decision 0021](architecture/decisions/0021-behavioral-rtl-support.md)). The
+accepted language surface and its limits are in
+[Accepted RTL](accepted-rtl.md). Release binaries include this; a source build
+needs `--features synth`.
 
-> **Roadmap:** an integrated `jacquard build design.v` on-ramp (Yosys via
-> YoWASP, no manual synthesis) is planned — see
-> [Decision 0021](architecture/decisions/0021-behavioral-rtl-support.md) and
-> [#162](https://github.com/gpu-eda/Jacquard/issues/162). Until then, synthesize
-> first, then `sim`.
+**For the best performance, synthesize separately.** Synthesis *quality*
+directly sets Jacquard's speed, so the performance path is a deliberate,
+documented step: memory mapping plus logic synthesis to `aigpdk.lib` cells. See
+[Synthesis Flow](synthesis-flow.md). Open-source Yosys works; a commercial tool
+like DC gives better QoR.
 
-Behavioral constructs (`always`, `if`/`case`, `reg`, parameters, `generate`,
-`function`/`task`, `#delay`) are **not read by Jacquard directly** — the
-synthesizer elaborates them away. If you feed raw behavioral RTL to `sim`, it
-will fail to parse; run it through synthesis first.
+The rest of this page covers the gate-level netlist syntax, which is what
+Jacquard emulates in either case.
 
 ## Supported netlist syntax
 
