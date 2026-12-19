@@ -1,6 +1,6 @@
 # Decision 0004 — Private PDK testing track
 
-**Status:** Accepted (amended 2026-06-25).
+**Status:** Accepted (partial; amended 2026-06-25). See [Implementation status](#implementation-status).
 
 **Current architecture:** [PDK enablement](../pdk-enablement.md).
 
@@ -40,6 +40,21 @@ The timing IR (Decision 0002) makes this feasible: converter output and diff res
 - Fixture schema must be PDK-agnostic enough that structural assertions don't implicitly leak cell-characterization data. Review process must check new fixtures against this rule before merge.
 - Bugs found via private PDK testing are, where possible, distilled into minimal public reproducers. The private track is not a place to park unreviewable tests — every private test should ideally surface a public fixture once the bug's essence is extracted.
 - CI cost rises (licensed runners). Runs are nightly or pre-release rather than per-PR.
+
+## Implementation status
+
+This section is the source of truth on what is built (reviewed 2026-12-19).
+
+**Implemented:**
+
+- The open-source GF180MCU path. The `opensta-to-ir` integration tests find the Liberty through `GF180MCU_LIBERTY_DIR` or the pinned volare install, and skip when neither is present.
+
+**Not yet built:** [#260](https://github.com/gpu-eda/Jacquard/issues/260).
+
+- The env-gated harness for commercial PDKs (`<VENDOR>_PDK_PATH`) and its "PDK not available" skip.
+- The fixture rule, and the review step that checks new fixtures against it.
+- CI on runners with licensed PDK access.
+- The setup doc for licensed contributors.
 
 ## Links
 
