@@ -8,7 +8,7 @@
 
 ## Implementation status
 
-Proposed; none of this is built. The code today has a fixed `BATCH_SIZE = 1024` ([Decision 0017](0017-cosim-execution-model.md)), the GPU→CPU ring buffers from [Decision 0013](0013-plural-peripheral-configs.md), and the per-edge full readback the cost section describes. What this ADR adds, the adaptive window, per-tap GPU-side projection, the CPU→GPU input pipe, the reactor, and any SCE-MI adapter, is unbuilt. The design sections below are written in the present tense as the intended shape, not current behaviour.
+Proposed; none of this is built. [#261](https://github.com/gpu-eda/Jacquard/issues/261) tracks it. The code today has a fixed `BATCH_SIZE = 1024` ([Decision 0017](0017-cosim-execution-model.md)), the GPU→CPU ring buffers from [Decision 0013](0013-plural-peripheral-configs.md), and the per-edge full readback the cost section describes. What this ADR adds, the adaptive window, per-tap GPU-side projection, the CPU→GPU input pipe, the reactor, and any SCE-MI adapter, is unbuilt. The design sections below are written in the present tense as the intended shape, not current behaviour.
 
 ## The batch is where the speed comes from
 
