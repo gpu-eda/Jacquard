@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-09d9ca23.js";
+            window.path_to_searchindex_js = "searchindex-c9330cec.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-3eff8d96.js"></script>
+        <script src="toc-96942001.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -230,8 +230,9 @@ belt-and-suspenders: it turns a missing prebuilt binary into a clean hard
 error rather than any source-build fallback. (<code>validate-install.yml</code> uses the
 same guard.)
 Linux is <strong>not</strong> binstall-able: there are two GPU backends (CUDA, HIP) for
-one target triple, so it can’t be auto-selected — use the release tarball
-for your backend, a container, or build from source.</p>
+one target triple, so it can’t be auto-selected. There are no Linux release
+binaries yet (<a href="https://github.com/gpu-eda/Jacquard/issues/245">#245</a>), so build
+from source.</p>
 </blockquote>
 <p>Release binaries are built with <code>--features synth</code> and support behavioral RTL
 input directly.</p>

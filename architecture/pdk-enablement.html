@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-09d9ca23.js";
+            window.path_to_searchindex_js = "../searchindex-c9330cec.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-3eff8d96.js"></script>
+        <script src="../toc-96942001.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -371,13 +371,13 @@ decomposition functions); it’s kept as a reference for the machinery the
 descriptor replaces, not a path to take for a new PDK.</p>
 <h2 id="private-and-nda-bound-pdks"><a class="header" href="#private-and-nda-bound-pdks">Private and NDA-bound PDKs</a></h2>
 <p>A contributor with commercial-PDK access under NDA can’t commit that PDK’s
-Liberty, SDF, or other characterization files to the public repository. The
-private-PDK test track (<a href="decisions/0004-private-pdk-testing.html">Decision 0004</a>)
-gates such tests on a per-PDK environment variable pointing at a licensed
-directory: tests skip cleanly with a “PDK not available” message when the
-variable is unset, and run fully when it points at a readable PDK. Only the test
-harness and PDK-agnostic structural fixtures are committed — never a PDK-derived
-artifact.</p>
+Liberty, SDF, or other characterization files to the public repository.
+<a href="decisions/0004-private-pdk-testing.html">Decision 0004</a> describes a private-PDK
+test track for this, but it isn’t built yet: no test is gated on a per-PDK
+environment variable today. As designed, such tests would skip cleanly with a
+“PDK not available” message when the variable is unset, and run fully when it
+points at a readable PDK. Only the test harness and PDK-agnostic structural
+fixtures would be committed, never a PDK-derived artifact.</p>
 <h2 id="constraints"><a class="header" href="#constraints">Constraints</a></h2>
 <ul>
 <li>A cell type must ultimately resolve to a <code>DriverType</code> the design AIG
@@ -413,10 +413,11 @@ private-PDK test track.</p>
 consumes its descriptor’s sequential roles today; the other built-ins still
 route some flip-flop and clock-gate variants through preserved hand-written
 pin-name matches. <a href="decisions/0019-cell-model-ir.html">Decision 0019</a>.</li>
-<li><strong>The NDA-gated commercial-PDK testing track</strong> — per-vendor <code>*_PDK_PATH</code>
-environment variables, licensed-runner gating — described in the decision but
-not implemented; only the open-source GF180MCU path ships.
-<a href="decisions/0004-private-pdk-testing.html">Decision 0004</a>.</li>
+<li><strong>The NDA-gated commercial-PDK testing track.</strong> It uses per-vendor
+<code>*_PDK_PATH</code> environment variables and runs only on licensed runners. Only the
+open-source GF180MCU path ships.
+<a href="decisions/0004-private-pdk-testing.html">Decision 0004</a>,
+<a href="https://github.com/gpu-eda/Jacquard/issues/260">#260</a>.</li>
 <li><strong>Multi-SRAM <code>sram_init</code> targeting</strong> — matching ELF segments to more than one
 SRAM instance by virtual-address overlap. <a href="decisions/0011-ram-port-mapping-schema.html">Decision 0011</a>.</li>
 <li><strong>Flat single-module functional-<code>.v</code> cross-checking</strong> at descriptor-generation

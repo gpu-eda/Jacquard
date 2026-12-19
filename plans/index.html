@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-09d9ca23.js";
+            window.path_to_searchindex_js = "../searchindex-c9330cec.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-3eff8d96.js"></script>
+        <script src="../toc-96942001.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -205,12 +205,11 @@ persistent plans here.</p>
 <tr><th>Plan</th><th>Status</th></tr>
 </thead>
 <tbody>
-<tr><td><a href="post-phase-0-roadmap.html">Post-Phase-0 Roadmap</a></td><td>Active — scheduling doc for Decisions 0007 and 0008</td></tr>
-<tr><td><a href="gf180mcu-enablement.html">GF180MCU PDK enablement</a></td><td>Mostly implemented — Phases 0–6 shipped; Phase 7 deferred</td></tr>
-<tr><td><a href="ws3-cosim-sdf-followup.html">WS3 follow-up: re-add cosim <code>--sdf</code> via <code>opensta-to-ir</code></a></td><td>Deferred</td></tr>
-<tr><td><a href="multi-clock-and-stimulus-architecture.html">Multi-clock and stimulus architecture</a></td><td>Exploratory — demand-driven</td></tr>
-<tr><td><a href="cosim-backend-portability.html">Cosim backend portability</a></td><td>Phases 0–2 shipped (#118, #120); Phase 3 future, demand-driven</td></tr>
-<tr><td><a href="rtl-onramp-sim-integration.html">RTL on-ramp folded into <code>sim</code>/<code>cosim</code></a></td><td>Active — reworks #167, realises Decision 0021 (#162)</td></tr>
+<tr><td><a href="bus-transaction-tracing.html">Bus transaction tracing</a></td><td>Phase 1 (APB3) shipped; the rest is <a href="https://github.com/gpu-eda/Jacquard/issues/244">#244</a></td></tr>
+<tr><td><a href="cdc-jitter-completion.html">CDC jitter completion</a></td><td>Active — tracks Decision 0012’s deferred scope (<a href="https://github.com/gpu-eda/Jacquard/issues/92">#92</a>)</td></tr>
+<tr><td><a href="ws3-cosim-sdf-followup.html">WS3 follow-up: re-add cosim <code>--sdf</code> via <code>opensta-to-ir</code></a></td><td>Deferred — the broader proposal is <a href="https://github.com/gpu-eda/Jacquard/issues/257">#257</a></td></tr>
+<tr><td><a href="multi-clock-and-stimulus-architecture.html">Multi-clock and stimulus architecture</a></td><td>Exploratory — demand-driven; MC.1 and MC.2 are <a href="https://github.com/gpu-eda/Jacquard/issues/250">#250</a></td></tr>
+<tr><td><a href="python-engine-binary-wheel.html">Python engine as a bundled binary wheel</a></td><td>Deferred — packaging decision is <a href="https://github.com/gpu-eda/Jacquard/issues/161">#161</a></td></tr>
 </tbody>
 </table>
 </div>
@@ -236,6 +235,14 @@ how each decision was carried out.</p>
 <tr><td><a href="archive/cosim-phase2-stageB-io-port.html">Cosim Phase 2 Stage B: <code>gpu_io_step</code> port</a></td><td>Shipped in PR #120</td></tr>
 <tr><td><a href="archive/cosim-phase2-stageC-flash.html">Cosim Phase 2 Stage C: flash kernels</a></td><td>Shipped in PR #120</td></tr>
 <tr><td><a href="archive/ci-build-test-split.html">CI build/test split via reusable workflows</a></td><td>Shipped in PR #172; four follow-ups open</td></tr>
+<tr><td><a href="archive/gf180mcu-enablement.html">GF180MCU PDK enablement</a></td><td>Implemented; GF180 Liberty in CI is #249</td></tr>
+<tr><td><a href="archive/multi-peripheral-cosim.html">Multi-peripheral cosim</a></td><td>Implemented; shared layout in #243, I²C/SPI in #253</td></tr>
+<tr><td><a href="archive/distribution.html">Distribution &amp; easy install</a></td><td>Phases 0–3 and 5 implemented; Linux binaries are #245</td></tr>
+<tr><td><a href="archive/cosim-backend-portability.html">Cosim backend portability</a></td><td>Phases 0–2 implemented (#118, #120)</td></tr>
+<tr><td><a href="archive/jtag-debug-server.html">Interactive JTAG debug server</a></td><td>J1–J4 implemented (#124)</td></tr>
+<tr><td><a href="archive/netlist-graph-xroots.html">netlist-graph <code>xroots</code></a></td><td>Implemented (#109); follow-ups in #252</td></tr>
+<tr><td><a href="archive/rtl-onramp-sim-integration.html">RTL on-ramp folded into <code>sim</code>/<code>cosim</code></a></td><td>Implemented (#167); follow-ups in #251</td></tr>
+<tr><td><a href="archive/post-phase-0-roadmap.html">Post-Phase-0 Roadmap</a></td><td>Implemented; remaining timing work is in Decisions 0007 and 0008</td></tr>
 </tbody>
 </table>
 </div>
@@ -248,8 +255,9 @@ umbrella plan, with the five work streams (WS1–WS5).</li>
 <a href="archive/ws3-delete-sdf-parser.html"><code>ws3-delete-sdf-parser.md</code></a> — the
 per-work-stream detail for the IR producer and the SDF parser
 removal.</li>
-<li><a href="post-phase-0-roadmap.html"><code>post-phase-0-roadmap.md</code></a> — what comes
-next, sequenced against the decisions.</li>
+<li><a href="archive/post-phase-0-roadmap.html"><code>post-phase-0-roadmap.md</code></a> — how the
+work after Phase 0 was sequenced. What remains is in Decisions 0007 and
+0008.</li>
 </ol>
 <h2 id="adding-a-new-plan"><a class="header" href="#adding-a-new-plan">Adding a new plan</a></h2>
 <ol>
@@ -288,7 +296,7 @@ table, and move the file with the doc-move tool, all in one commit:</p>
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                             </a>
 
-                            <a rel="next prefetch" href="../plans/post-phase-0-roadmap.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                            <a rel="next prefetch" href="../plans/ws3-cosim-sdf-followup.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                             </a>
 
@@ -302,7 +310,7 @@ table, and move the file with the doc-move tool, all in one commit:</p>
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                     </a>
 
-                    <a rel="next prefetch" href="../plans/post-phase-0-roadmap.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                    <a rel="next prefetch" href="../plans/ws3-cosim-sdf-followup.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                     </a>
             </nav>

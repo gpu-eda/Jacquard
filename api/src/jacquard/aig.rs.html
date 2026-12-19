@@ -2219,7 +2219,7 @@
 <a href=#2219 id=2219 data-nosnippet>2219</a>        //   enable) AIG pins to primary outputs with synthetic names
 <a href=#2220 id=2220 data-nosnippet>2220</a>        //   `&lt;top-port&gt;__out` / `&lt;top-port&gt;__oe`, so the output VCD can
 <a href=#2221 id=2221 data-nosnippet>2221</a>        //   capture the pad's drive-out direction. (`in_c`/`in_s` stay
-<a href=#2222 id=2222 data-nosnippet>2222</a>        //   `Y = PAD`.) See docs/plans/gf180mcu-enablement.md.
+<a href=#2222 id=2222 data-nosnippet>2222</a>        //   `Y = PAD`.) See docs/plans/archive/gf180mcu-enablement.md.
 <a href=#2223 id=2223 data-nosnippet>2223</a>        </span><span class="kw">if </span><span class="kw">crate</span>::gf180mcu_pdk::is_io_pad_cell(cell_type) {
 <a href=#2224 id=2224 data-nosnippet>2224</a>            <span class="kw">let </span>output_pin_name = netlistdb.pinnames[pinid].<span class="number">1</span>.as_str();
 <a href=#2225 id=2225 data-nosnippet>2225</a>            <span class="macro">assert_eq!</span>(

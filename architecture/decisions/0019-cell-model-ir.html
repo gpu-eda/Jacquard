@@ -3,7 +3,7 @@
     <head>
         <!-- Book generated using mdBook -->
         <meta charset="UTF-8">
-        <title>0019 — Cell-model IR: a complete per-cell-type library descriptor (Proposed) - Jacquard Documentation</title>
+        <title>0019 — Cell-model IR: a complete per-cell-type library descriptor - Jacquard Documentation</title>
 
 
         <!-- Custom HTML head -->
@@ -36,10 +36,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-09d9ca23.js";
+            window.path_to_searchindex_js = "../../searchindex-c9330cec.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-3eff8d96.js"></script>
+        <script src="../../toc-96942001.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -179,9 +179,9 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="decision-0019--cell-model-ir-a-complete-per-cell-type-library-descriptor"><a class="header" href="#decision-0019--cell-model-ir-a-complete-per-cell-type-library-descriptor">Decision 0019 — Cell-model IR: a complete per-cell-type library descriptor</a></h1>
-<p><strong>Status:</strong> Proposed — all four design open questions resolved (see below);</p>
-<p><strong>Current architecture:</strong> <a href="../pdk-enablement.html">PDK enablement</a> and <a href="../timing-correctness.html">Timing correctness</a>.
-pending maintainer approval to start implementation (plan C1).</p>
+<p><strong>Status:</strong> Accepted (partial). Accepted 2026-12-18, after implementation in
+#132, #155 and #160. See <a href="#implementation-status">Implementation status</a>.</p>
+<p><strong>Current architecture:</strong> <a href="../pdk-enablement.html">PDK enablement</a> and <a href="../timing-correctness.html">Timing correctness</a>.</p>
 <h2 id="context"><a class="header" href="#context">Context</a></h2>
 <p>Everything Jacquard needs to know about a standard cell is a <strong>property
 of the cell type</strong> and comes from the <strong>same Liberty library</strong> — its pin
@@ -522,6 +522,20 @@ SG13G2 (D7a) is added in the same per-PDK fashion</strong> — but greenfield (n
 existing Rust to retire), so it doubles as the zero-per-PDK-Rust proof.</p>
 </li>
 </ul>
+<h2 id="implementation-status"><a class="header" href="#implementation-status">Implementation status</a></h2>
+<p>This section is the source of truth on what is built (reviewed 2026-12-18).
+The phase-by-phase record is <a href="../../plans/archive/cell-model-ir.html"><code>../plans/archive/cell-model-ir.md</code></a>.</p>
+<p><strong>Implemented:</strong></p>
+<ul>
+<li>The schema, the <code>liberty-to-cellir</code> converter and the <code>cell-decomp</code> crate (#132).</li>
+<li>Descriptors for the bundled PDKs, selected by netlist or by <code>--cell-descriptor</code> and <code>--corner</code>, embedded at build time (#132, #155).</li>
+<li>IHP SG13G2 onboarded with no per-PDK Rust (#155).</li>
+<li>The cutover: <code>PdkVariant</code> deleted, and timing read from the descriptor first (#160). The runtime <code>.lib</code> parse remains only behind <code>--liberty</code>, for libraries without a descriptor.</li>
+</ul>
+<p><strong>Not yet built:</strong> the seven follow-ups in the plan’s “Remaining follow-ups”,
+tracked in <a href="https://github.com/gpu-eda/Jacquard/issues/246">#246</a>. They include
+driving the remaining flops from descriptors, deleting the per-PDK classifiers
+and the <code>build.rs</code> pin tables, and an IHP sequential fixture.</p>
 <h2 id="relationship-to-other-adrs"><a class="header" href="#relationship-to-other-adrs">Relationship to other ADRs</a></h2>
 <ul>
 <li><strong>Orthogonal to <a href="0002-timing-ir.html">Decision 0002</a></strong> — the timing IR is

@@ -36,10 +36,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-09d9ca23.js";
+            window.path_to_searchindex_js = "../../searchindex-c9330cec.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-3eff8d96.js"></script>
+        <script src="../../toc-96942001.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -322,7 +322,7 @@ tracked as <a href="https://github.com/gpu-eda/Jacquard/issues/105">#105</a>. It
 supersedes the incremental 2026-06-05 note (whose “per-edge on every
 backend” framing the measurements below correct). It describes the
 steady-state design; the staging to reach it lives in
-<a href="../../plans/cosim-backend-portability.html"><code>docs/plans/cosim-backend-portability.md</code></a>.
+<a href="../../plans/archive/cosim-backend-portability.html"><code>docs/plans/archive/cosim-backend-portability.md</code></a>.
 It does <strong>not</strong> change the batch/scheduler model above — it factors <em>where</em>
 each part runs and along what seam.</p>
 <h3 id="the-evidence-measured-batch-utilisation-2026-06-07"><a class="header" href="#the-evidence-measured-batch-utilisation-2026-06-07">The evidence: measured batch utilisation (2026-06-07)</a></h3>
@@ -620,7 +620,7 @@ observe/drive halves (TDO sample, TCK/TMS/TDI drive via the usual
 <p>Per-backend: the interactive path is the CPU-side model plus <code>batch=1</code> of the
 GPU backend (the “per-edge fallback” of the 2026-06-19 amendment), so it works
 on any cosim backend once the host-side plumbing lands — no kernel work.
-Implementation staging: <a href="../../plans/jtag-debug-server.html"><code>docs/plans/jtag-debug-server.md</code></a>.</p>
+Implementation staging: <a href="../../plans/archive/jtag-debug-server.html"><code>docs/plans/archive/jtag-debug-server.md</code></a>.</p>
 <h2 id="amendment-2026-06-26-open-questions--cosim-timing-output"><a class="header" href="#amendment-2026-06-26-open-questions--cosim-timing-output">Amendment 2026-06-26: open questions — cosim timing output</a></h2>
 <p>Folded in from a now-deleted implementation-plan doc
 (<code>cosim-timing-support.md</code>) whose objective largely shipped. Open items
@@ -643,7 +643,7 @@ timestamps as the injection point).</li>
 model patterns and ring buffers).</li>
 <li><a href="../../plans/multi-clock-and-stimulus-architecture.html"><code>docs/plans/multi-clock-and-stimulus-architecture.md</code></a>
 — design-space doc for the multi-clock scheduler.</li>
-<li><a href="../../plans/cosim-backend-portability.html"><code>docs/plans/cosim-backend-portability.md</code></a>
+<li><a href="../../plans/archive/cosim-backend-portability.html"><code>docs/plans/archive/cosim-backend-portability.md</code></a>
 — implementation plan for backend portability (#105).</li>
 </ul>
 

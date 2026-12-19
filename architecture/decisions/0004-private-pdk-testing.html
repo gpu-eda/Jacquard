@@ -36,10 +36,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-09d9ca23.js";
+            window.path_to_searchindex_js = "../../searchindex-c9330cec.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-3eff8d96.js"></script>
+        <script src="../../toc-96942001.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -179,7 +179,7 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="decision-0004--private-pdk-testing-track"><a class="header" href="#decision-0004--private-pdk-testing-track">Decision 0004 — Private PDK testing track</a></h1>
-<p><strong>Status:</strong> Accepted (amended 2026-06-25).</p>
+<p><strong>Status:</strong> Accepted (partial; amended 2026-06-25). See <a href="#implementation-status">Implementation status</a>.</p>
 <p><strong>Current architecture:</strong> <a href="../pdk-enablement.html">PDK enablement</a>.</p>
 <blockquote>
 <p><strong>Amendment (2026-06-25):</strong> Phase 0 shipped (2026-05-02), so the
@@ -211,6 +211,19 @@ is not yet implemented.</p>
 <li>Fixture schema must be PDK-agnostic enough that structural assertions don’t implicitly leak cell-characterization data. Review process must check new fixtures against this rule before merge.</li>
 <li>Bugs found via private PDK testing are, where possible, distilled into minimal public reproducers. The private track is not a place to park unreviewable tests — every private test should ideally surface a public fixture once the bug’s essence is extracted.</li>
 <li>CI cost rises (licensed runners). Runs are nightly or pre-release rather than per-PR.</li>
+</ul>
+<h2 id="implementation-status"><a class="header" href="#implementation-status">Implementation status</a></h2>
+<p>This section is the source of truth on what is built (reviewed 2026-12-19).</p>
+<p><strong>Implemented:</strong></p>
+<ul>
+<li>The open-source GF180MCU path. The <code>opensta-to-ir</code> integration tests find the Liberty through <code>GF180MCU_LIBERTY_DIR</code> or the pinned volare install, and skip when neither is present.</li>
+</ul>
+<p><strong>Not yet built:</strong> <a href="https://github.com/gpu-eda/Jacquard/issues/260">#260</a>.</p>
+<ul>
+<li>The env-gated harness for commercial PDKs (<code>&lt;VENDOR&gt;_PDK_PATH</code>) and its “PDK not available” skip.</li>
+<li>The fixture rule, and the review step that checks new fixtures against it.</li>
+<li>CI on runners with licensed PDK access.</li>
+<li>The setup doc for licensed contributors.</li>
 </ul>
 <h2 id="links"><a class="header" href="#links">Links</a></h2>
 <ul>

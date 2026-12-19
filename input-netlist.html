@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-09d9ca23.js";
+            window.path_to_searchindex_js = "searchindex-c9330cec.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-3eff8d96.js"></script>
+        <script src="toc-96942001.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -185,24 +185,20 @@ graph onto a virtual manycore GPU processor (see
 <a href="architecture/decisions/0014-aig-as-simulation-ir.html">Decision 0014</a>). So the direct input to
 <code>jacquard sim</code> / <code>cosim</code> is a <strong>gate-level Verilog netlist</strong>: structural
 Verilog whose leaf cells are <code>aigpdk</code>, SKY130, or GF180MCU standard cells.</p>
-<p><strong>Behavioral RTL is the intended design input — via a synthesis step.</strong> You
-bring your RTL, synthesize it to a gate-level netlist (memory mapping +
-logic synthesis to <code>aigpdk.lib</code> cells), and Jacquard emulates the result at
-5–40×. Synthesis is currently a <strong>separate, documented step</strong> — see
-<a href="synthesis-flow.html">Synthesis Flow</a> — because synthesis <em>quality</em> directly sets
-Jacquard’s performance, so it’s a deliberate knob (open-source Yosys works;
-a commercial tool like DC gives better QoR).</p>
-<blockquote>
-<p><strong>Roadmap:</strong> an integrated <code>jacquard build design.v</code> on-ramp (Yosys via
-YoWASP, no manual synthesis) is planned — see
-<a href="architecture/decisions/0021-behavioral-rtl-support.html">Decision 0021</a> and
-<a href="https://github.com/gpu-eda/Jacquard/issues/162">#162</a>. Until then, synthesize
-first, then <code>sim</code>.</p>
-</blockquote>
-<p>Behavioral constructs (<code>always</code>, <code>if</code>/<code>case</code>, <code>reg</code>, parameters, <code>generate</code>,
-<code>function</code>/<code>task</code>, <code>#delay</code>) are <strong>not read by Jacquard directly</strong> — the
-synthesizer elaborates them away. If you feed raw behavioral RTL to <code>sim</code>, it
-will fail to parse; run it through synthesis first.</p>
+<p><strong>Behavioral RTL works directly, through a built-in synthesis step.</strong> Pass
+RTL to <code>jacquard sim</code> or <code>cosim</code> and it’s synthesized with an embedded Yosys
+(YoWASP) and cached, then emulated
+(<a href="architecture/decisions/0021-behavioral-rtl-support.html">Decision 0021</a>). The
+accepted language surface and its limits are in
+<a href="accepted-rtl.html">Accepted RTL</a>. Release binaries include this; a source build
+needs <code>--features synth</code>.</p>
+<p><strong>For the best performance, synthesize separately.</strong> Synthesis <em>quality</em>
+directly sets Jacquard’s speed, so the performance path is a deliberate,
+documented step: memory mapping plus logic synthesis to <code>aigpdk.lib</code> cells. See
+<a href="synthesis-flow.html">Synthesis Flow</a>. Open-source Yosys works; a commercial tool
+like DC gives better QoR.</p>
+<p>The rest of this page covers the gate-level netlist syntax, which is what
+Jacquard emulates in either case.</p>
 <h2 id="supported-netlist-syntax"><a class="header" href="#supported-netlist-syntax">Supported netlist syntax</a></h2>
 <p>The netlist parser (<code>sverilogparse</code>, consumed by <code>netlistdb</code>) accepts the
 structural subset a synthesizer emits:</p>

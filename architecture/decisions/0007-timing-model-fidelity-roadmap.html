@@ -3,7 +3,7 @@
     <head>
         <!-- Book generated using mdBook -->
         <meta charset="UTF-8">
-        <title>0007 — Timing model fidelity roadmap (Proposed) - Jacquard Documentation</title>
+        <title>0007 — Timing model fidelity roadmap - Jacquard Documentation</title>
 
 
         <!-- Custom HTML head -->
@@ -36,10 +36,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-09d9ca23.js";
+            window.path_to_searchindex_js = "../../searchindex-c9330cec.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-3eff8d96.js"></script>
+        <script src="../../toc-96942001.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -179,7 +179,9 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="decision-0007--timing-model-fidelity-roadmap"><a class="header" href="#decision-0007--timing-model-fidelity-roadmap">Decision 0007 — Timing model fidelity roadmap</a></h1>
-<p><strong>Status:</strong> Proposed. (Line references amended 2026-06-25.)</p>
+<p><strong>Status:</strong> Accepted (partial). Accepted in full 2026-12-18; Pillar B Stages 1+2
+are built. See <a href="#implementation-status">Implementation status</a>. (Line references
+amended 2026-06-25.)</p>
 <p><strong>Current architecture:</strong> <a href="../timing-correctness.html">Timing correctness</a>.</p>
 <blockquote>
 <p><strong>Amendment (2026-06-25):</strong> The roadmap is still Proposed/unbuilt, but
@@ -244,6 +246,21 @@ Treat the file:line citations as approximate; verify against current
 <li><strong>If a pillar’s measurement shows the accuracy gain is smaller than expected</strong>, descope it. Each pillar’s first stage is sized to deliver measurable improvement; if it doesn’t, later stages of that pillar are deferred or abandoned.</li>
 <li><strong>If the IR schema extensions cause downstream tooling friction</strong>, fall back to vendor-extension passthrough (<code>VendorExtension</code> in <code>timing_ir.fbs</code>) until the typed schema stabilises. Already supported.</li>
 <li><strong>OpenTimer integration was retired</strong> (Decision 0003 Superseded by the spike outcome). Pillar B did not need the documented fallback to manual clock-tree accumulation in <code>src/aig.rs</code> — OpenSTA’s per-pin arrival via <code>opensta-to-ir</code> covers the same ground without the per-pair CRPR credit (deferred to Stage 3 if measurement justifies it).</li>
+</ul>
+<h2 id="implementation-status"><a class="header" href="#implementation-status">Implementation status</a></h2>
+<p>This section is the source of truth on what is built (reviewed 2026-12-18).
+The design is accepted in full; the pillars are built in the order the
+sequencing constraint above sets.</p>
+<p><strong>Implemented:</strong> Pillar B Stages 1+2, per-DFF clock arrival from OpenSTA
+(<code>c403cc8</code> producer, <code>6767c3e</code> consumer).</p>
+<p><strong>Not yet built:</strong></p>
+<ul>
+<li>Pillar C Tier 1, per-receiver wire delay with rise/fall:
+<a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>. This is next.</li>
+<li>Pillar B Stage 3 (bucketed packing, CRPR): only if measurement shows the
+per-DFF baseline is too pessimistic.</li>
+<li>Pillar C Tiers 2–3 and Pillar A Stages 1–2: demand-driven, as sequenced above.
+Pillar A Stage 3 stays out of scope.</li>
 </ul>
 <h2 id="links"><a class="header" href="#links">Links</a></h2>
 <ul>

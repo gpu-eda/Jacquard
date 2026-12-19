@@ -36,10 +36,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-09d9ca23.js";
+            window.path_to_searchindex_js = "../../searchindex-c9330cec.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-3eff8d96.js"></script>
+        <script src="../../toc-96942001.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -179,7 +179,7 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="decision-0011--ram-port-mapping-schema-for-declarative-cell-metadata"><a class="header" href="#decision-0011--ram-port-mapping-schema-for-declarative-cell-metadata">Decision 0011 — RAM port-mapping schema for declarative cell metadata</a></h1>
-<p><strong>Status:</strong> Accepted (amended 2026-06-25).</p>
+<p><strong>Status:</strong> Accepted (partial; amended 2026-06-25). See <a href="#implementation-status">Implementation status</a>.</p>
 <p><strong>Current architecture:</strong> <a href="../pdk-enablement.html">PDK enablement</a>.</p>
 <blockquote>
 <p><strong>Amendment (2026-06-25):</strong> The “SRAM preload” consequence is now wired
@@ -358,6 +358,10 @@ consumers wider than 32 should split into multiple instances.</li>
 <code>$__RAMGEM_SYNC_</code> and <code>CF_SRAM_*</code> recognisers stay as fallback;
 manifest-declared RAMs supplement, don’t replace.</li>
 </ul>
+<h2 id="implementation-status"><a class="header" href="#implementation-status">Implementation status</a></h2>
+<p>This section is the source of truth on what is built (reviewed 2026-12-18).</p>
+<p><strong>Implemented:</strong> the v1.1 <code>[cells.NAME.ram]</code> schema, explicit-mode <code>RAMBlock</code> port wiring (PR #81), and <code>sram_init</code> ELF preload for a design with a single SRAM.</p>
+<p><strong>Not yet built:</strong> preloading designs with several SRAMs by virtual-address overlap, <a href="https://github.com/gpu-eda/Jacquard/issues/103">#103</a>.</p>
 <h2 id="links"><a class="header" href="#links">Links</a></h2>
 <ul>
 <li>Decision 0010 — Declarative cell metadata (the parent decision deferring

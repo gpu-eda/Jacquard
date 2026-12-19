@@ -36,10 +36,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-09d9ca23.js";
+            window.path_to_searchindex_js = "../../searchindex-c9330cec.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-3eff8d96.js"></script>
+        <script src="../../toc-96942001.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -194,7 +194,7 @@
 <li><strong>No bundling</strong> of OpenSTA (or any GPL tool) in Jacquard distribution artefacts (release tarballs, Homebrew formulae, Docker images that ship as Jacquard releases). If a packager wants to bundle, they take on GPL distribution obligations themselves.</li>
 <li><strong>Subprocess invocation of user-installed OpenSTA from the shipped runtime is permitted.</strong> <code>jacquard sim input.sdf</code> may keep its <code>opensta-to-ir</code> subprocess hook in shipped releases, provided OpenSTA is discovered on PATH rather than bundled.</li>
 </ol>
-<p><strong>Phase 3 reclassification.</strong> Native Rust SDF→IR converter is no longer release-gating. It remains a goal — for ergonomics (no OpenSTA install required) and for downstream commercial integrators whose legal teams treat any GPL touchpoint as risk — but ships when bandwidth allows, not as a release blocker. Roadmap consequences are tracked in <code>../plans/post-phase-0-roadmap.md</code> § Phase 3.</p>
+<p><strong>Phase 3 reclassification.</strong> Native Rust SDF→IR converter is no longer release-gating. It remains a goal — for ergonomics (no OpenSTA install required) and for downstream commercial integrators whose legal teams treat any GPL touchpoint as risk — but ships when bandwidth allows, not as a release blocker. Roadmap consequences are tracked in <code>docs/plans/archive/post-phase-0-roadmap.md</code> § Phase 3.</p>
 <p><strong>Corequisite — OpenSTA detection and version check (release-blocking).</strong> Relaxing the no-runtime-subprocess rule is conditional on the shipped runtime giving users a meaningful error when OpenSTA is missing or out-of-date. Today (<code>src/sim/setup.rs:248-264</code>), missing OpenSTA only emits a <code>warn!</code> and the simulation proceeds with no timing data loaded — acceptable during development, ships as a UX bug. Concretely, before first release we must:</p>
 <ol>
 <li>Hard-fail (not warn) when <code>--sdf</code> is requested and OpenSTA cannot be located.</li>
@@ -202,8 +202,8 @@
 <li>Warn-but-proceed if the detected version is newer than the latest tested version, naming the version in the warning.</li>
 <li>Document the OpenSTA dependency in <code>docs/synthesis-flow.md</code>.</li>
 </ol>
-<p>Tracked as <strong>WS-RH.1</strong> in <code>../plans/post-phase-0-roadmap.md</code> § Release hardening.</p>
-<p><strong>Code-comment cleanup follow-up.</strong> The <code>INTERIM per Decision 0006</code> / <code>Pre-release only</code> tags in <code>src/sim/setup.rs</code> (lines ~176, ~228, ~286) and <code>src/bin/jacquard.rs</code> (~187) describe a premise that no longer applies. Folded into WS-RH.1 (<code>../plans/post-phase-0-roadmap.md</code> § Release hardening) rather than spun out as a separate cleanup commit.</p>
+<p>Tracked as <strong>WS-RH.1</strong> in <code>docs/plans/archive/post-phase-0-roadmap.md</code> § Release hardening.</p>
+<p><strong>Code-comment cleanup follow-up.</strong> The <code>INTERIM per Decision 0006</code> / <code>Pre-release only</code> tags in <code>src/sim/setup.rs</code> (lines ~176, ~228, ~286) and <code>src/bin/jacquard.rs</code> (~187) describe a premise that no longer applies. Folded into WS-RH.1 (<code>docs/plans/archive/post-phase-0-roadmap.md</code> § Release hardening) rather than spun out as a separate cleanup commit.</p>
 <p>The original Context, Decision (Phase 0 + Phase 3), and Walk-back sections below are retained for historical record. Where they conflict with the bright lines above, the bright lines win.</p>
 <h2 id="context"><a class="header" href="#context">Context</a></h2>
 <p>Jacquard’s hand-rolled SDF parser (<code>src/sdf_parser.rs</code>) has accumulated reactive maintenance over time — empty <code>()</code> delays, <code>(COND …)</code> pin specs, escape handling, edge-qualified timing checks, TIMINGCHECK-stripping workarounds for OpenLane2 output. Each production failure has been a one-off patch. The timing-correctness review flagged this as issue #3, and a native Rust grammar-based replacement is the Phase 3 deliverable.</p>

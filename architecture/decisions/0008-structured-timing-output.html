@@ -36,10 +36,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-09d9ca23.js";
+            window.path_to_searchindex_js = "../../searchindex-c9330cec.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-3eff8d96.js"></script>
+        <script src="../../toc-96942001.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -179,7 +179,7 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="decision-0008--structured-timing-output-as-first-class-deliverable"><a class="header" href="#decision-0008--structured-timing-output-as-first-class-deliverable">Decision 0008 — Structured timing output as first-class deliverable</a></h1>
-<p><strong>Status:</strong> Accepted (amended 2026-06-25).</p>
+<p><strong>Status:</strong> Accepted (partial; amended 2026-06-25). See <a href="#implementation-status">Implementation status</a>.</p>
 <p><strong>Current architecture:</strong> <a href="../timing-correctness.html">Timing correctness</a>.</p>
 <blockquote>
 <p><strong>Amendment (2026-06-25):</strong> Two refinements to claims below.
@@ -300,6 +300,21 @@ Cost: trivial wrapper over (2)’s data.</li>
 </table>
 </div>
 <p>Items 1–4 are a single workstream, ~2 weeks total. They constitute the “Jacquard is now usable” bar. Items 5–7 are scheduled per user demand after that.</p>
+<h2 id="implementation-status"><a class="header" href="#implementation-status">Implementation status</a></h2>
+<p>This section is the source of truth on what is built (reviewed 2026-12-18).</p>
+<p><strong>Implemented:</strong></p>
+<ul>
+<li>Symbolic violation messages (<code>0432d9a</code>).</li>
+<li><code>--timing-report</code> JSON and <code>--timing-summary</code> for <code>sim</code> on Metal, CUDA and HIP (<code>58a7a04</code>, <code>44e70a0</code>, <code>24723b5</code>), with a sample report in <code>tests/timing_ir/sample_reports/</code>.</li>
+<li>Worst-slack ranking, as a fixed top-N computed from violation events.</li>
+</ul>
+<p><strong>Not yet built:</strong></p>
+<ul>
+<li><code>--timing-report</code> and <code>--timing-summary</code> for <code>cosim</code>: <a href="https://github.com/gpu-eda/Jacquard/issues/247">#247</a>.</li>
+<li>Near-miss tracking for runs with no violations, and the <code>--worst-slack-n</code> flag. Both need kernel changes.</li>
+<li>Per-signal activity in the report.</li>
+<li>Outputs 5–7 (<code>--arrival-histogram</code>, <code>--sta-cross-reference</code>, path back-trace). These are demand-driven.</li>
+</ul>
 <h2 id="links"><a class="header" href="#links">Links</a></h2>
 <ul>
 <li><code>../../why-jacquard.md</code> — positioning analysis and full output-interface design.</li>
