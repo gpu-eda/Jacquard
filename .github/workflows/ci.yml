@@ -107,6 +107,9 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
+    # The job takes about two minutes. A stalled `uv run` once held it for
+    # GitHub's six-hour default, and the merge queue with it.
+    timeout-minutes: 20
     permissions:
       contents: read
     # Each step runs one check from scripts/check.sh, which is where the checks
