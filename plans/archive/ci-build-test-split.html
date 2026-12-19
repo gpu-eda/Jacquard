@@ -36,7 +36,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-9f36ebe7.js";
+            window.path_to_searchindex_js = "../../searchindex-09d9ca23.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-3eff8d96.js"></script>
@@ -293,7 +293,8 @@ they stay as self-building jobs inside <code>test.yml</code>, not artifact consu
 <tr><th>Current job</th><th>New home</th><th>Notes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>test</code>, <code>synth-onramp</code>, <code>opensta-to-ir-tests</code>, <code>lint</code>, <code>benchmark</code>, <code>docs</code></td><td><code>test.yml</code> (self-building)</td><td>compile-in-place; no artifact</td></tr>
+<tr><td><code>test</code>, <code>synth-onramp</code>, <code>opensta-to-ir-tests</code>, <code>benchmark</code>, <code>docs</code></td><td><code>test.yml</code> (self-building)</td><td>compile-in-place; no artifact</td></tr>
+<tr><td><code>lint</code></td><td><code>ci.yml</code>, ahead of <code>build</code> (moved 2026-12-17 so lint fails before any GPU build)</td><td>compile-in-place; no artifact</td></tr>
 <tr><td><code>cosim-cpu</code></td><td><code>test.yml</code>, consumes <code>jacquard-cpu</code></td><td>now <code>--features synth</code></td></tr>
 <tr><td><code>metal</code>, <code>cuda</code>, <code>hip-on-nvidia</code></td><td><code>test.yml</code> (GitHub-hosted), consume GPU artifacts</td><td><strong>all</strong> onto <code>gpu_test_suite.sh</code></td></tr>
 <tr><td><code>cuda-blackwell</code></td><td>non-gating perf/coverage on self-hosted <code>nvidia1</code></td><td>keep artifact reuse; out of merge gate</td></tr>

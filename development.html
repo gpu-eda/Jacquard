@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-9f36ebe7.js";
+            window.path_to_searchindex_js = "searchindex-09d9ca23.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-3eff8d96.js"></script>
@@ -229,6 +229,52 @@ plausible-looking waveforms: it is the difference between “it ran” and “it
 right”.</p>
 <p>Benchmark designs (NVDLA, Rocket, Gemmini) live in <code>benchmarks/dataset/</code>, a
 submodule. NVDLA is the smallest and the usual first thing to try.</p>
+<h2 id="before-you-push"><a class="header" href="#before-you-push">Before you push</a></h2>
+<p>Run <code>scripts/check.sh</code>. It runs every check below and reports all the failures in
+one pass. The CI lint job calls the same script one check at a time, so a clean
+local run means a clean lint job.</p>
+<ul>
+<li><strong>versions</strong>: the first-party Rust crates all carry one version.</li>
+<li><strong>runner-images</strong>: no workflow uses the moving <code>ubuntu-latest</code> label. Why
+is under “Runner image” at the top of <code>.github/workflows/ci.yml</code>.</li>
+<li><strong>ruff</strong>: Python lint. Rules come from <code>[tool.ruff]</code> in the root
+<code>pyproject.toml</code>; a workspace member with its own table, such as
+<code>scripts/netlist_graph</code>, uses that instead.</li>
+<li><strong>actionlint</strong>: workflow lint, including shellcheck on every <code>run:</code> block.</li>
+<li><strong>rustfmt</strong>: formatting of <code>src/</code>, <code>crates/</code> and <code>benches/</code>. It deliberately
+skips the <code>vendor/eda-infra-rs</code> submodule, so a new top-level Rust source
+directory needs adding to the script.</li>
+<li><strong>doc-links</strong>: links in the book point at pages that actually render.</li>
+<li><strong>clippy</strong>: <code>cargo clippy --lib</code>. Errors fail it; warnings don’t.</li>
+<li><strong>gpu-build</strong>: type-checks the CLI with this machine’s GPU feature. CI’s Build
+jobs cover this, not the lint job.</li>
+</ul>
+<p><code>scripts/check.sh --quick</code> skips clippy and gpu-build, which are the slow ones,
+and <code>scripts/check.sh ruff rustfmt</code> runs just the checks you name. Run the full
+set before pushing anything that touches Rust.</p>
+<p>To run the quick checks on every push, enable the repo’s hooks once per clone:</p>
+<pre><code class="language-sh">git config core.hooksPath .githooks
+</code></pre>
+<p><code>.githooks/pre-push</code> then runs <code>scripts/check.sh --quick</code> and blocks the push if
+it fails. <code>git push --no-verify</code> skips it for one push.</p>
+<p>The gpu-build check exists because <code>cargo test --lib</code> and <code>cargo clippy --lib</code>
+don’t compile <code>src/bin/jacquard.rs</code>. That file only builds with a GPU feature, so
+a lib change can pass every local test and still break the CLI. Adding a field to
+a struct that the CLI builds with a full struct literal is the usual way it
+happens.</p>
+<p>Ruff, actionlint and shellcheck are pinned in the <code>lint</code> dependency group, which
+<code>dev</code> includes. When a lint rule fights a library’s convention, as it does for
+<code>from amaranth import *</code> in <code>designs/</code>, add an ignore rather than contorting the
+code.</p>
+<p>Checks only catch so much. A good PR also has:</p>
+<ul>
+<li><strong>Tests for the change</strong>, at the level the change lives: a unit test for a lib
+function, a <code>--check-with-cpu</code> run for a kernel change.</li>
+<li><strong>A self-review of the diff</strong> for duplicated logic, dead code, and leftover
+debugging before asking anyone else to read it.</li>
+<li><strong>Docs that still match the code.</strong> A changed flag or behavior means a changed
+doc page, <code>--help</code> string, or <code>CHANGELOG.md</code> entry in the same PR.</li>
+</ul>
 <h2 id="where-things-live"><a class="header" href="#where-things-live">Where things live</a></h2>
 <div class="table-wrapper">
 <table>
