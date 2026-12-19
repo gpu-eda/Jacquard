@@ -84,7 +84,7 @@ retired as the records are reframed to the immutable model.*
 | [0001](0001-opensta-as-oracle.md) | OpenSTA as the timing correctness oracle and sole STA path | Accepted (amended 2026-06-25; scope expanded 2026-05-01) |
 | [0002](0002-timing-ir.md) | Timing intermediate representation | Accepted (amended 2026-06-25) |
 | [0003](archive/0003-opentimer-primary-sta.md) | OpenTimer as in-process reference STA | Superseded (2026-05-01) — spike failed; OpenSTA subprocess only |
-| [0004](0004-private-pdk-testing.md) | Private PDK testing track | Accepted (amended 2026-06-25) |
+| [0004](0004-private-pdk-testing.md) | Private PDK testing track | Accepted (partial; amended 2026-06-25) |
 | [0005](0005-opensta-vendoring-and-corpus.md) | OpenSTA vendoring and test-corpus strategy | Accepted (amended 2026-06-25) |
 | [0006](0006-sdf-preprocessing-model.md) | SDF preprocessing model and interim-to-release cutover | Accepted (amended 2026-05-02) |
 | [0007](0007-timing-model-fidelity-roadmap.md) | Timing model fidelity roadmap | Accepted (partial; line refs amended 2026-06-25) |

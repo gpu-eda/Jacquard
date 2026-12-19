@@ -157,10 +157,11 @@ Decided but not yet built:
   consumes its descriptor's sequential roles today; the other built-ins still
   route some flip-flop and clock-gate variants through preserved hand-written
   pin-name matches. [Decision 0019](decisions/0019-cell-model-ir.md).
-- **The NDA-gated commercial-PDK testing track** — per-vendor `*_PDK_PATH`
-  environment variables, licensed-runner gating — described in the decision but
-  not implemented; only the open-source GF180MCU path ships.
-  [Decision 0004](decisions/0004-private-pdk-testing.md).
+- **The NDA-gated commercial-PDK testing track.** It uses per-vendor
+  `*_PDK_PATH` environment variables and runs only on licensed runners. Only the
+  open-source GF180MCU path ships.
+  [Decision 0004](decisions/0004-private-pdk-testing.md),
+  [#260](https://github.com/gpu-eda/Jacquard/issues/260).
 - **Multi-SRAM `sram_init` targeting** — matching ELF segments to more than one
   SRAM instance by virtual-address overlap. [Decision 0011](decisions/0011-ram-port-mapping-schema.md).
 - **Flat single-module functional-`.v` cross-checking** at descriptor-generation
