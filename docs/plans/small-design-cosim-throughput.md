@@ -359,7 +359,7 @@ about 37 µs/edge.
 
 Measured on the M4 Pro with the GPU otherwise idle, 100k edges, `--level-split 30`.
 Medians of three interleaved runs, which agreed within about 1%. Both builds use the
-deterministic partitioning proposed in Decision 0025
+deterministic partitioning of Decision 0025
 ([#127](https://github.com/gpu-eda/Jacquard/issues/127)), so all twelve runs had the
 same 12 + 1 partitions and the difference is Phase 1 alone
 ([#267](https://github.com/gpu-eda/Jacquard/pull/267)).
