@@ -164,16 +164,9 @@ The [breakdown](#where-an-edges-time-goes-2026-12-27) of the kernel without timi
 X work splits its 23.8 µs/edge into about 8 µs in the boomerang stage loop, about 7 µs
 in the three small kernels, and about 8 µs in the rest of the stage kernels. Steps:
 
-- **Compile out timing and X work when a run doesn't use it.** Build a kernel
-  variant without arrival tracking and X-propagation, and select it when both are
-  off for the whole design. On the C64 a prototype cut 33.2 µs/edge to 23.6 with
-  identical output ([Results](#hardware-profile-and-kernel-variants-2026-12-27)).
-  This comes first because it is the largest measured gain and leaves the
-  algorithm alone. Metal function constants are the likely mechanism. CUDA and
-  HIP share the same per-stage work and need their own measurement.
 - **Merge the small kernels into one dispatch.** After the last stage, one threadgroup
   runs the flash step, then `state_prep` and flash din for the next edge. A prototype
-  saved 1.8 µs/edge on top of the kernel variant, with identical output
+  took the C64 from 33.5 to 32.0 µs/edge, with identical output
   ([Results](#dispatch-cost-on-the-c64-2026-12-27)). It should use Phase 3's shared
   peripheral code.
 - **Cut the small kernels' own work.** About 5 µs/edge remains after merging.
@@ -190,9 +183,10 @@ in the three small kernels, and about 8 µs in the rest of the stage kernels. St
   only fewer.
 - **Single-threadgroup persistent kernel** as an opt-in for
   one-partition designs. Untested.
-
-The first two steps together measured 22.0 µs/edge on the C64, about 1/2800 of real
-time.
+- **Later: a kernel variant without timing and X work.** Cosim needs arrival tracking
+  and X-propagation, so the steps above keep both. A variant for runs with both off is
+  worth revisiting after them. A prototype took the C64 from 33.2 to 23.6 µs/edge with
+  identical output ([Results](#hardware-profile-and-kernel-variants-2026-12-27)).
 
 **Exit:** C64 edges/s against Phase 1, measured on a quiet machine;
 equivalence unchanged.
@@ -306,7 +300,7 @@ Each lands as a Proposed record before the code that implements it.
 |---|---|---|
 | Peripherals single-sourced in a portable C++ header; restricted Rust generates it later | 3 | Amends [Decision 0017](../architecture/decisions/0017-cosim-execution-model.md) Tier 3 |
 | Keep dependent dispatches on Metal; merge the small kernels; no multi-threadgroup persistent kernel | 4 | [Decision 0026](../architecture/decisions/0026-metal-cosim-dependent-dispatches.md), Accepted (partial) |
-| Selecting a kernel variant without timing and X work | 4 | New record |
+| Selecting a kernel variant without timing and X work, if revisited | 4 | New record |
 | Single-threadgroup persistent kernel, if built | 4 | New record |
 | Traces from checkpoints and replay; live consumers become GPU device models | 5 | New record; narrows [Decision 0022](../architecture/decisions/0022-flow-controlled-io.md)'s per-tap projection to a fallback |
 | Edge elision and negedge folding in the scheduler | 7 | Amends Decision 0017's scheduler section |
@@ -450,3 +444,6 @@ about 1.2 µs.
 The other 15.5 µs is outside the loop. The small kernels account for about 7 µs of it,
 from the skipped row above. The remaining 8 µs or so is the stage kernels' launch,
 global reads, SRAM access and writeout, which these runs don't separate.
+
+Timing and X work adds about 10 µs/edge to these figures. Which parts it lands in hasn't
+been measured, and neither has a run with X-propagation switched on.
