@@ -11,23 +11,23 @@ whole plan; check with him only at real decision points.
 |---|---|---|
 | #262 | the plan, the baseline, the grid-barrier spike, the Phase 4 profile | Rob (plan) |
 | #263 | Decision 0023, single-source peripherals | Rob (decision) |
-| #264 | Decision 0024, traces from checkpoints (stacked on #263) | Rob (decision). Add a sentence: restore checks a pin-keyed layout hash, not a script hash, because partitioning isn't deterministic |
-| #265 | Phase 3 step 1: QSPI model in `csrc/peripherals/qspi_memory.h` | after #263; code review clean; needs CUDA/HIP CI green |
-| #266 | Phase 5: checkpoint/restore | after #264; CUDA/HIP never compiled locally, needs CI green |
-| #267 | Phase 1: io_step skip, one encoder per batch, compute snapshot copy | code review clean; merge when CI green (code-only) |
+| #264 | Decision 0024, traces from checkpoints (stacked on #263) | Rob (decision) |
+| #265 | Phase 3 step 1: QSPI model in `csrc/peripherals/qspi_memory.h` | after #263; code review clean; CI green |
+| #266 | Phase 5: checkpoint/restore | after #264; CI green on every backend |
+| #268 | Decision 0025, deterministic partitioning (#127) | Rob (decision) |
+
+#263 and #264 fail the docs check only because they link to the plan. Merge #262
+first, then rebase them. #267 (Phase 1) merged on 2026-12-27.
 
 ## Next up
 
-1. After the macOS 27 + Xcode 27 upgrade: check `xcrun gpudebug` / `gpucapture`
-   exist, and re-measure the baseline and Phase 1 on a quiet machine (no other
-   GPU jobs; 3 runs per config, medians). Update the plan's Results.
-2. Phase 6 raster sink in the shared-header style, once #265 lands. The
+1. Phase 6 raster sink in the shared-header style, once #265 lands. The
    bring-up ROM (c64-tapeout branch `feat/bringup-rom`, commit `0c67373`, not
    pushed) gives colour by about edge 8.8k, plus an expected-frame JSON and a
    checker script.
-3. Phase 4: per-stage latency (barriers ~42%, shuffle gather ~47%), kernel
+2. Phase 4: per-stage latency (barriers ~42%, shuffle gather ~47%), kernel
    folding, and defaulting `--num-blocks` to at least the partition count.
-4. Phase 3 steps 2–3 (UART, bus trace), Phase 7 (edge elision), the Phase 5
+3. Phase 3 steps 2–3 (UART, bus trace), Phase 7 (edge elision), the Phase 5
    replay half.
 
 ## Gotchas
@@ -37,9 +37,10 @@ whole plan; check with him only at real decision points.
   needs `--level-split 30`. The July 31 run uses `sram512x8` macros the cell
   shim doesn't cover.
 - Concurrent GPU jobs on the machine skew timings by up to 30×.
-- Partitioning isn't deterministic (issue #127: mt-kahypar `LargeK`, unseeded), so
-  partition counts and depths change between runs. Fix it before the quiet-machine
-  re-measure, or record the partition shape alongside every timing.
+- Partitioning on `main` isn't deterministic until #268 merges. Until then,
+  record the partition shape beside every timing.
+- For before-and-after timings use `macos-runner-1` (M2, `~/jacquard-bench/bench.sh`).
+  It is also a live CI runner, so check for `Runner.Worker`.
 - c64-tapeout design gap: VIC screen and character fetches don't reach memory
   (its `rom-flash-integration.md` task 2). Tell Rob if that's not already known.
 - Agent worktrees under `.claude/worktrees/` can be removed once their PRs merge.
