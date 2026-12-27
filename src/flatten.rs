@@ -324,8 +324,8 @@ pub struct FlattenedScriptV1 {
     pub partition_x_capable: Vec<bool>,
 
     /// Offset into the state buffer where X-mask words begin.
-    /// Equal to `reg_io_state_size` (the X-mask mirrors the value section).
-    /// Only meaningful when `xprop_enabled == true`.
+    /// Equal to `reg_io_state_size` (the X-mask mirrors the value section), or 0
+    /// without `xprop_enabled`, which the kernels take to mean no X-mask.
     pub xprop_state_offset: u32,
 
     // === Timing Arrival Readback Fields ===
@@ -1570,7 +1570,7 @@ fn build_flattened_script_v1(
         // X-propagation fields
         xprop_enabled,
         partition_x_capable,
-        xprop_state_offset,
+        xprop_state_offset: if xprop_enabled { xprop_state_offset } else { 0 },
         // Timing arrival readback fields - enabled later via timed output
         // (cosim `--output-vcd` with timing data, or sim `--timed`)
         timing_arrivals_enabled: false,

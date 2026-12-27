@@ -278,6 +278,28 @@ void gpu_flash_model_step_hip(
   checkHipErrors(hipGetLastError());
 }
 
+// gpu_flash_model_step_skipping launcher: the step for this edge and the
+// `n_skipped` edges after it that aren't simulated (Decision 0028).
+extern "C"
+void gpu_flash_model_step_skipping_hip(
+  u32 *states,
+  u8 *flash_state,
+  const u8 *flash_model_params,
+  u8 *flash_data,
+  const u32 *cone,
+  u32 n_skipped
+  )
+{
+  hipLaunchKernelGGL(gpu_flash_model_step_skipping, dim3(1), dim3(1), 0, (hipStream_t)0,
+    states,
+    (FlashState *)flash_state,
+    (const FlashModelParamsAll *)flash_model_params,
+    flash_data,
+    cone,
+    n_skipped);
+  checkHipErrors(hipGetLastError());
+}
+
 // cosim_snapshot launcher (Stage B): device→device copy of the 2-slot state
 // into ring slot `edge_offset`. Default-stream ordered with the kernels; host
 // syncs once at end-of-batch. Mirrors kernel_v1.cu cosim_snapshot_cuda.

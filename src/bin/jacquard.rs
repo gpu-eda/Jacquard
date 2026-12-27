@@ -517,6 +517,12 @@ struct CosimArgs {
     )]
     checkpoint_every: Option<usize>,
 
+    /// Evaluate the whole design on every clock edge. By default, an edge that
+    /// can't change a flop is skipped when nothing samples it. Results are the
+    /// same either way; this is for debugging.
+    #[clap(long = "no-edge-skipping")]
+    no_edge_skipping: bool,
+
     /// Resume from a checkpoint directory written by --checkpoint-out. The
     /// run continues edge numbering and VCD timestamps from the checkpoint;
     /// --max-clock-edges is the absolute edge to stop at, not a count. The
@@ -2283,7 +2289,7 @@ fn cmd_jtag_openocd_config(args: JtagOpenocdConfigArgs) {
 #[allow(unused_variables)]
 fn cmd_cosim(args: CosimArgs) {
     {
-        use jacquard::sim::cosim::CosimOpts;
+        use jacquard::sim::cosim::{CosimOpts, EdgeSkipping};
         use jacquard::sim::setup;
         use jacquard::testbench::TestbenchConfig;
 
@@ -2443,6 +2449,11 @@ fn cmd_cosim(args: CosimArgs) {
             checkpoint_at: args.checkpoint_at.clone(),
             checkpoint_every: args.checkpoint_every,
             restore: args.restore.clone(),
+            edge_skipping: if args.no_edge_skipping {
+                EdgeSkipping::Off
+            } else {
+                EdgeSkipping::Auto
+            },
         };
 
         // Backend selection (priority metal > cuda > hip > cpu, mirroring the

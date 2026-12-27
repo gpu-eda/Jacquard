@@ -46,8 +46,20 @@ pub struct DFF {
     pub d_iv: usize,
     /// If the DFF is enabled, i.e., if the clock, S, or R is active.
     pub en_iv: usize,
+    /// `en_iv` without the async set and reset: the clock edge and any enable
+    /// gating it, or a latch's level enable. The only record of which it is.
+    pub clock_en_iv: usize,
     /// The Q pin output with invert.
     pub q: usize,
+}
+
+impl DFF {
+    /// Set every input together, so that none is left at 0, which means "never".
+    fn wire_inputs(&mut self, d_iv: usize, en_iv: usize, clock_en_iv: usize) {
+        self.d_iv = d_iv;
+        self.en_iv = en_iv;
+        self.clock_en_iv = clock_en_iv;
+    }
 }
 
 /// The flop whose output is an on-die divided clock.
@@ -599,15 +611,14 @@ impl AIG {
             seq.clear_preset.map(|cp| cp.dominance()),
             Some(cell_model_ir::Dominance::SetDominant)
         );
-        let (d_in, clken_iv) = if set_dominant {
+        let (d_in, en_iv) = if set_dominant {
             self.wire_dff_set_dominant_overlay(d_iv, clken_iv, reset_n, set_n)
         } else {
             self.wire_dff_reset_set_overlay(d_iv, clken_iv, reset_n, set_n)
         };
 
         let dff = self.dffs.entry(cellid).or_default();
-        dff.en_iv = clken_iv;
-        dff.d_iv = d_in;
+        dff.wire_inputs(d_in, en_iv, clken_iv);
     }
 
     /// Whether a cell's L3 [`Sequential`](cell_model_ir::Sequential) block can
@@ -2880,11 +2891,10 @@ impl AIG {
                 // i.e. R=0 → Q=0 (clear), S=0 → Q=1 (preset)
                 // Same active-low semantics as SKY130 RESET_B/SET_B and
                 // GF180 RN/SETN — shared overlay helper.
-                let (d_in, ap_clken_iv) =
+                let (d_in, en_iv) =
                     aig.wire_dff_reset_set_overlay(ap_d_iv, ap_clken_iv, ap_r_iv, ap_s_iv);
                 let dff = aig.dffs.entry(cellid).or_default();
-                dff.en_iv = ap_clken_iv;
-                dff.d_iv = d_in;
+                dff.wire_inputs(d_in, en_iv, ap_clken_iv);
                 assert_ne!(dff.q, 0);
             } else if Self::is_sky130_stdcell(celltype)
                 && crate::sky130_pdk::is_sequential_cell(extract_cell_type(celltype))
@@ -2937,12 +2947,11 @@ impl AIG {
 
                 // Apply async set/reset to D input and clock enable
                 // (shared overlay helper — same as AIGPDK DFFSR and GF180MCU).
-                let (d_in, ap_clken_iv) =
+                let (d_in, en_iv) =
                     aig.wire_dff_reset_set_overlay(ap_d_iv, ap_clken_iv, ap_r_iv, ap_s_iv);
 
                 let dff = aig.dffs.entry(cellid).or_default();
-                dff.en_iv = ap_clken_iv;
-                dff.d_iv = d_in;
+                dff.wire_inputs(d_in, en_iv, ap_clken_iv);
                 assert_ne!(dff.q, 0, "SKY130 DFF {} has no Q output built", cellid);
             } else if Self::is_gf180mcu_stdcell(celltype)
                 && crate::gf180mcu_pdk::is_sequential_cell(crate::gf180mcu::extract_cell_type(
@@ -3083,12 +3092,11 @@ impl AIG {
                 // DFFSR and sky130 SET_B/RESET_B):
                 //   d_in  = AND(OR(D, NOT SETN), RN)
                 //   clken = OR(posedge_clk, NOT RN, NOT SETN)
-                let (d_in, ap_clken_iv) =
+                let (d_in, en_iv) =
                     aig.wire_dff_reset_set_overlay(ap_d_iv, ap_clken_iv, ap_r_iv, ap_s_iv);
 
                 let dff = aig.dffs.entry(cellid).or_default();
-                dff.en_iv = ap_clken_iv;
-                dff.d_iv = d_in;
+                dff.wire_inputs(d_in, en_iv, ap_clken_iv);
                 assert_ne!(dff.q, 0, "GF180MCU DFF {cellid} has no Q output built");
             } else if let Some(seq) = cell_descriptor
                 .and_then(|d| d.cell(celltype))
@@ -4378,6 +4386,7 @@ mod xprop_tests {
                 d_iv: 3 << 1, // pin 3, no inversion
                 en_iv: 0,     // always enabled
                 q: 2,
+                ..Default::default()
             },
         );
 
@@ -4412,6 +4421,7 @@ mod xprop_tests {
                 d_iv: 5 << 1,
                 en_iv: 0,
                 q: 2,
+                ..Default::default()
             },
         );
         // DFF1: D=pin3, Q=pin4
@@ -4421,6 +4431,7 @@ mod xprop_tests {
                 d_iv: 3 << 1,
                 en_iv: 0,
                 q: 4,
+                ..Default::default()
             },
         );
 
@@ -4460,6 +4471,7 @@ mod xprop_tests {
                 d_iv: 1 << 1,
                 en_iv: 0,
                 q: 2,
+                ..Default::default()
             },
         );
         aig.dffs.insert(
@@ -4468,6 +4480,7 @@ mod xprop_tests {
                 d_iv: 3 << 1,
                 en_iv: 0,
                 q: 4,
+                ..Default::default()
             },
         );
 

@@ -84,6 +84,8 @@ pub struct CosimOpts {
     /// Checkpoint directory to resume from. The run continues edge numbering
     /// from the checkpoint's edge; `max_clock_edges` stays an absolute end.
     pub restore: Option<std::path::PathBuf>,
+    /// Whether to skip edges that change no flop (Decision 0028).
+    pub edge_skipping: EdgeSkipping,
 }
 
 /// Result of a co-simulation run.
@@ -698,6 +700,19 @@ pub(crate) struct GpioMapping {
     clock_domains: Vec<ClockDomainFlags>,
     /// Named input port → state bit position (for non-GPIO ports like por_l, resetb_h)
     named_input_bits: HashMap<String, u32>,
+}
+
+impl GpioMapping {
+    /// The clock domains whose pin a peripheral model drives, each with the
+    /// pin's state position.
+    fn model_driven_clocks<'a>(
+        &'a self,
+        model_driven_positions: &'a [u32],
+    ) -> impl Iterator<Item = (&'a ClockDomainFlags, u32)> {
+        (self.clock_domains.iter())
+            .filter_map(|d| Some((d, d.clock_input_pos?)))
+            .filter(|(_, pos)| model_driven_positions.contains(pos))
+    }
 }
 
 /// Set a single bit in a packed u32 state buffer.
@@ -1758,7 +1773,9 @@ impl MultiClockScheduler {
 
         // Per-domain clock + edge flags
         for (i, domain) in gpio_map.clock_domains.iter().enumerate() {
-            let (has_fall, has_rise) = tick.domain_edges[i];
+            // The schedule stops at the last domain that the config clocks.
+            let edges = tick.domain_edges.get(i).copied();
+            let (has_fall, has_rise) = edges.unwrap_or_default();
 
             // Set clock input. Falling and rising at the same scheduler tick
             // can't both be true for one domain (they're encoded as different
@@ -1830,6 +1847,24 @@ impl MultiClockScheduler {
 
         ops
     }
+}
+
+/// The clock inputs that never tick: the config doesn't schedule them, and no
+/// constant or peripheral model drives their pin.
+fn stopped_clocks<'a>(
+    gpio_map: &'a GpioMapping,
+    timings: &[ClockDomainTiming],
+    per_edge_ops: &[Vec<BitOp>],
+) -> Vec<&'a str> {
+    let driven = |pos: u32| per_edge_ops.iter().flatten().any(|op| op.position == pos);
+    let domains = gpio_map.clock_domains.iter().enumerate();
+    domains
+        .filter(|(i, d)| {
+            !timings.iter().any(|t| t.domain_index == *i)
+                && d.clock_input_pos.is_some_and(|pos| !driven(pos))
+        })
+        .map(|(_, d)| d.name.as_str())
+        .collect()
 }
 
 // ── CPU baseline for verification ────────────────────────────────────────────
@@ -2151,6 +2186,13 @@ trait CosimBackend {
         xmask_state_offset: u32,
         gcd_ps: u64,
     );
+    /// Skip the edges that `plan` allows in later `run_edges` calls, and
+    /// evaluate its cone in their place. Called at most once, after
+    /// `init_schedule`, and only when no per-edge consumer is active.
+    fn set_edge_skip_plan(&mut self, plan: EdgeSkipPlan);
+    /// Whether the backend found a Wishbone bus to trace, which it samples on
+    /// every edge.
+    fn traces_wishbone(&self) -> bool;
     /// Mutable view of one edge's ops (reset / model-driven / clock-edge
     /// patching). Zero-copy over shared memory on Metal. Takes `&mut self` so
     /// the seam enforces exclusive access at compile time, even though the
@@ -3223,6 +3265,59 @@ fn run_cosim_generic<B: CosimBackend>(
         )
     });
 
+    for clock in stopped_clocks(&gpio_map, &clock_timings, &per_edge_ops) {
+        clilog::warn!(
+            "Clock '{}' never ticks, so the flops it clocks never change. Add it to `clocks` \
+             in the config.",
+            clock
+        );
+    }
+
+    // ── Edges that change no flop (Decision 0028) ────────────────────────
+    let model_driven_clock = gpio_map.model_driven_clocks(&model_driven_positions).next();
+    let every_edge_reader = [
+        (opts.output_vcd.is_some(), "an output VCD"),
+        (opts.stimulus_vcd.is_some(), "a stimulus VCD"),
+        (
+            !config.effective_signal_streams().is_empty(),
+            "a signal stream",
+        ),
+        (n_uarts > 0, "a UART"),
+        (!bus_lanes.is_empty(), "a bus trace"),
+        (backend.traces_wishbone(), "a Wishbone trace"),
+    ]
+    .into_iter()
+    .find_map(|(active, name)| active.then_some(name));
+    let skip_plan = if opts.edge_skipping == EdgeSkipping::Off {
+        Err("skipping is turned off".to_string())
+    } else if let Some(reader) = every_edge_reader {
+        Err(format!("{reader} samples every edge"))
+    } else if let Some((clock, _)) = model_driven_clock {
+        Err(format!("a peripheral model drives clock {}", clock.name))
+    } else {
+        PeripheralPins::new(config, &gpio_map).and_then(|pins| {
+            EdgeSkipPlan::new(
+                aig,
+                netlistdb,
+                script,
+                &gpio_map,
+                &per_edge_ops,
+                &pins,
+                state_size,
+            )
+        })
+    };
+    match &skip_plan {
+        Ok(plan) => clilog::info!("Edge skipping: {}", plan.describe()),
+        Err(reason) => clilog::info!("Edge skipping: evaluating every edge, because {}", reason),
+    }
+    let skip_plan = skip_plan.ok();
+    #[cfg(test)]
+    let skip_plan = match opts.edge_skipping {
+        EdgeSkipping::WithoutPins => skip_plan.map(EdgeSkipPlan::without_pins),
+        _ => skip_plan,
+    };
+
     // ── Materialise the per-edge schedule ────────────────────────────────
     //
     // `init_schedule` builds the backend's native per-edge buffers once from
@@ -3234,6 +3329,9 @@ fn run_cosim_generic<B: CosimBackend>(
         script.xprop_state_offset,
         scheduler.gcd_ps,
     );
+    if let Some(plan) = &skip_plan {
+        backend.set_edge_skip_plan(plan.clone());
+    }
 
     // ── GPU Kernel Profiling (optional) ──────────────────────────────────
 
@@ -3494,6 +3592,7 @@ fn run_cosim_generic<B: CosimBackend>(
     let vcd_enabled =
         stimulus_vcd_state.is_some() || output_vcd_state.is_some() || !stream_taps.is_empty();
     if vcd_enabled {
+        assert!(skip_plan.is_none(), "a snapshot would miss skipped edges");
         backend.enable_vcd_ring();
     }
 
@@ -3622,27 +3721,19 @@ fn run_cosim_generic<B: CosimBackend>(
     // model-driven clock transitions and patches the edge flags in the
     // current tick's ops.
     let mut model_driven_clocks: Vec<ModelDrivenClockState> = Vec::new();
-    {
-        let model_pos_set: std::collections::HashSet<u32> =
-            model_driven_positions.iter().copied().collect();
-        for domain in &gpio_map.clock_domains {
-            if let Some(pos) = domain.clock_input_pos {
-                if model_pos_set.contains(&pos) {
-                    clilog::info!(
-                        "Clock domain `{}` is model-driven (pos={}); \
+    for (domain, pos) in gpio_map.model_driven_clocks(&model_driven_positions) {
+        clilog::info!(
+            "Clock domain `{}` is model-driven (pos={}); \
                          edge flags will track model transitions",
-                        domain.name,
-                        pos
-                    );
-                    model_driven_clocks.push(ModelDrivenClockState {
-                        clock_input_pos: pos,
-                        posedge_flag_positions: domain.posedge_flag_bits.clone(),
-                        negedge_flag_positions: domain.negedge_flag_bits.clone(),
-                        prev_value: 0,
-                    });
-                }
-            }
-        }
+            domain.name,
+            pos
+        );
+        model_driven_clocks.push(ModelDrivenClockState {
+            clock_input_pos: pos,
+            posedge_flag_positions: domain.posedge_flag_bits.clone(),
+            negedge_flag_positions: domain.negedge_flag_bits.clone(),
+            prev_value: 0,
+        });
     }
 
     // Track schedule position across batches
@@ -3694,6 +3785,7 @@ fn run_cosim_generic<B: CosimBackend>(
     // cosim-backend seam design (#105): edges run under batch=1 are the only
     // ones that need a true per-edge CPU↔GPU handover.
     let mut single_edge_batches: u64 = 0;
+    let mut skipped_edges: usize = 0;
     let mut max_batch_seen: usize = 0;
 
     // Per-tick tracing: run 1 tick at a time for first N ticks after reset
@@ -3915,6 +4007,8 @@ fn run_cosim_generic<B: CosimBackend>(
         let t_encode = std::time::Instant::now();
         let batch_done = backend.run_edges(batch, schedule_offset);
         let batch_schedule_start = schedule_offset;
+        let evaluated = evaluated_edges(skip_plan.as_ref(), schedule_offset, batch).count();
+        skipped_edges += batch - evaluated;
         schedule_offset = (schedule_offset + batch) % backend.edges_per_period();
         prof_batch_encode += t_encode.elapsed().as_nanos() as u64;
 
@@ -4652,6 +4746,11 @@ fn run_cosim_generic<B: CosimBackend>(
         max_batch_seen,
     );
 
+    println!(
+        "  Skipped edges:                 {}/{}",
+        skipped_edges, total_edges
+    );
+
     let sim_elapsed = sim_start.elapsed();
     clilog::finish!(timer_sim);
 
@@ -4664,6 +4763,7 @@ fn run_cosim_generic<B: CosimBackend>(
         let report = serde_json::json!({
             "backend": backend.backend_name(),
             "edges": edges_run,
+            "edges_skipped": skipped_edges,
             "wall_seconds": sim_elapsed.as_secs_f64(),
             "total_us_per_edge": per_edge(total_ns),
             "gpu_exec_us_per_edge": per_edge(prof_gpu_exec_ns),
@@ -5165,6 +5265,7 @@ struct CpuBackend {
     sram_xmask: UnsafeCell<Vec<u32>>,
     /// Per-edge schedule: one `Vec<BitOp>` per scheduler edge.
     schedule: Vec<Vec<BitOp>>,
+    edge_skip: Option<EdgeSkipPlan>,
     edges_per_period: usize,
     gcd_ps: u64,
     /// Words per state slot (`effective_state_size()`).
@@ -5423,6 +5524,7 @@ impl CosimBackend for CpuBackend {
             sram: UnsafeCell::new(sram),
             sram_xmask: UnsafeCell::new(sram_xmask),
             schedule: Vec::new(),
+            edge_skip: None,
             edges_per_period: 0,
             gcd_ps: 0,
             state_size,
@@ -5460,6 +5562,14 @@ impl CosimBackend for CpuBackend {
         self.schedule = per_edge_ops;
         self.gcd_ps = gcd_ps;
         self.xmask_state_offset = xmask_state_offset as usize;
+    }
+
+    fn set_edge_skip_plan(&mut self, plan: EdgeSkipPlan) {
+        self.edge_skip = Some(plan);
+    }
+
+    fn traces_wishbone(&self) -> bool {
+        false // This backend has no Wishbone trace.
     }
 
     #[inline]
@@ -5593,7 +5703,8 @@ impl CosimBackend for CpuBackend {
         let xmask_off = self.xmask_state_offset;
         let rio = self.reg_io_state_size;
 
-        for e in 0..batch {
+        let plan = self.edge_skip.as_ref();
+        for (e, skipped) in evaluated_edges(plan, schedule_offset, batch) {
             let sched_idx = (schedule_offset + e) % self.edges_per_period;
 
             // ── CPU state_prep (mirrors kernel_v1.metal `state_prep`) ──────
@@ -5669,23 +5780,30 @@ impl CosimBackend for CpuBackend {
             // dual step, reset handling). Runs after simulate (output fresh) on
             // every edge, mirroring the Metal `encode_flash_model_step` cadence
             // (before io_step / UART).
-            for inst in &self.flashes {
-                let read_out = |pos: u32| -> u32 {
-                    if pos == 0xFFFFFFFF {
-                        0
-                    } else {
-                        (state[state_size + (pos >> 5) as usize] >> (pos & 31)) & 1
-                    }
-                };
-                let clk = read_out(inst.clk_out_pos);
-                let csn = read_out(inst.csn_out_pos);
-                let mut d_out = 0u8;
-                for i in 0..4usize {
-                    d_out |= (read_out(inst.d_out_pos[i]) as u8) << i;
+            for step in 0..=skipped {
+                if step == 1 {
+                    // The edges after this one change no flop. The pins move
+                    // once, to follow the flops this one wrote (Decision 0028).
+                    self.edge_skip.as_ref().unwrap().eval_cone(state);
                 }
-                // SAFETY: sequential dispatch — the model is only stepped here.
-                let model = unsafe { &mut *inst.model.get() };
-                model.edge_step(clk != 0, csn != 0, d_out, self.flash_in_reset);
+                for inst in &self.flashes {
+                    let read_out = |pos: u32| -> u32 {
+                        if pos == 0xFFFFFFFF {
+                            0
+                        } else {
+                            (state[state_size + (pos >> 5) as usize] >> (pos & 31)) & 1
+                        }
+                    };
+                    let clk = read_out(inst.clk_out_pos);
+                    let csn = read_out(inst.csn_out_pos);
+                    let mut d_out = 0u8;
+                    for i in 0..4usize {
+                        d_out |= (read_out(inst.d_out_pos[i]) as u8) << i;
+                    }
+                    // SAFETY: sequential dispatch — the model is only stepped here.
+                    let model = unsafe { &mut *inst.model.get() };
+                    model.edge_step(clk != 0, csn != 0, d_out, self.flash_in_reset);
+                }
             }
 
             // ── UART-TX decoder (ported from gpu_io_step, kernel_v1.metal ──
@@ -5933,7 +6051,11 @@ pub fn run_cosim_cpu(
 }
 
 pub mod checkpoint;
+mod edge_skip;
 mod signal_stream;
+
+pub use edge_skip::EdgeSkipping;
+use edge_skip::{evaluated_edges, EdgeSkipPlan, PeripheralPins};
 
 #[cfg(feature = "metal")]
 mod metal;
@@ -6043,5 +6165,39 @@ mod scheduler_tests {
             assert_eq!(rising_ticks(&timings, 0), [1, 3], "offset {offset}");
             assert_eq!(rising_ticks(&timings, 1), [rising], "offset {offset}");
         }
+    }
+
+    /// A clock that the config leaves out never ticks, wherever it comes among
+    /// the domains. One that a constant or a model drives isn't reported.
+    #[test]
+    fn unscheduled_clocks_never_tick_and_are_reported() {
+        let domain = |i: u32| ClockDomainFlags {
+            clock_pinid: i as usize,
+            name: format!("clk{i}"),
+            posedge_flag_bits: vec![10 + i],
+            negedge_flag_bits: vec![20 + i],
+            clock_input_pos: Some(i),
+            clock_gpio: Some(i as usize),
+        };
+        let gpio_map = GpioMapping {
+            input_bits: HashMap::from([(9, 9)]),
+            output_bits: HashMap::new(),
+            clock_domains: (0..4).map(domain).collect(),
+            named_input_bits: HashMap::from([("clk3".to_string(), 3)]),
+        };
+        let timings = [timing(100, 0, 1)];
+        let scheduler = MultiClockScheduler::new(&timings);
+        let constants = HashMap::from([("clk3".to_string(), 0)]);
+        let ops: Vec<Vec<BitOp>> = (0..scheduler.schedule.len())
+            .map(|t| scheduler.build_edge_ops(t, &gpio_map, 9, 0, &HashMap::new(), &constants, &[]))
+            .collect();
+        let raised: std::collections::BTreeSet<u32> = ops
+            .iter()
+            .flatten()
+            .filter(|op| op.value != 0)
+            .map(|op| op.position)
+            .collect();
+        assert_eq!(Vec::from_iter(raised), [1, 11, 21]);
+        assert_eq!(stopped_clocks(&gpio_map, &timings, &ops), ["clk0", "clk2"]);
     }
 }

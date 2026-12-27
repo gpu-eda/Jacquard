@@ -20,12 +20,24 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Performance
 
+- **Cosim skips edges that change no flop.** In a design whose flops all use one clock
+  edge, cosim now evaluates only the logic behind the memory pins on the other one. It
+  works this out from the netlist, logs what it skips or why it can't, and gives the same
+  results. On the C64 tapeout on an M2 it takes a run from 99.1 to 59.2 µs per edge. Runs
+  with a VCD, signal stream, UART or bus trace still evaluate every edge.
+  `--no-edge-skipping` turns it off. See Decision 0028.
 - **Fewer, cheaper dispatches per cosim edge on Metal.** A batch now encodes all
   its dispatches into one compute encoder, skips `gpu_io_step` when no UART,
   Wishbone trace or bus trace is configured, and copies the per-edge VCD snapshot
   with a compute kernel instead of a blit. On the C64 tapeout on an M4 Pro this
   takes a run with the video tap from about 59 to 35 µs per edge, and one without
   a snapshot consumer from about 39 to 35. Output is byte-identical.
+
+### Fixed
+
+- **Clocks missing from `clocks[]` are reported.** Cosim now warns that such a clock never
+  ticks. Before, it said nothing, or stopped with an index error, depending on the order of
+  the clocks in the netlist.
 
 ### Changed
 

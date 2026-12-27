@@ -22,8 +22,9 @@ use netlistdb::NetlistDB;
 use ulib::{AsUPtr, Device};
 
 use super::{
-    build_bus_trace_params, build_wb_trace_params, run_cosim_generic, BitOp, BusTraceLane,
-    CosimBackend, CosimOpts, CosimResult, FlashDebug, GpioMapping, BATCH_SIZE, MAX_UARTS,
+    build_bus_trace_params, build_wb_trace_params, evaluated_edges, run_cosim_generic, BitOp,
+    BusTraceLane, CosimBackend, CosimOpts, CosimResult, EdgeSkipPlan, FlashDebug, GpioMapping,
+    BATCH_SIZE, MAX_UARTS,
 };
 // GPU peripheral `#[repr(C)]` IO structs + constants, lifted to the parent
 // module (gated to GPU builds) so Metal/CUDA/HIP share one ABI (Stage B B0).
@@ -164,6 +165,8 @@ struct MetalSimulator {
     gpu_apply_flash_din_pipeline: ComputePipelineState,
     /// Pipeline state for gpu_flash_model_step kernel.
     gpu_flash_model_step_pipeline: ComputePipelineState,
+    /// Pipeline state for gpu_flash_model_step_skipping kernel.
+    gpu_flash_model_step_skipping_pipeline: ComputePipelineState,
     /// Pipeline state for gpu_io_step kernel (UART + bus trace combined).
     gpu_io_step_pipeline: ComputePipelineState,
     /// Pipeline state for snapshot_copy (per-edge state → VCD ring slot).
@@ -236,6 +239,13 @@ impl MetalSimulator {
             .new_compute_pipeline_state_with_function(&flash_step_fn)
             .expect("Failed to create gpu_flash_model_step pipeline");
 
+        let flash_step_skipping_fn = library
+            .get_function("gpu_flash_model_step_skipping", None)
+            .expect("Failed to get gpu_flash_model_step_skipping function");
+        let gpu_flash_model_step_skipping_pipeline = device
+            .new_compute_pipeline_state_with_function(&flash_step_skipping_fn)
+            .expect("Failed to create gpu_flash_model_step_skipping pipeline");
+
         let io_step_fn = library
             .get_function("gpu_io_step", None)
             .expect("Failed to get gpu_io_step function");
@@ -287,6 +297,7 @@ impl MetalSimulator {
             state_prep_pipeline,
             gpu_apply_flash_din_pipeline,
             gpu_flash_model_step_pipeline,
+            gpu_flash_model_step_skipping_pipeline,
             gpu_io_step_pipeline,
             snapshot_copy_pipeline,
             params_buffers,
@@ -494,13 +505,21 @@ impl MetalSimulator {
         flash_state_buffer: &metal::Buffer,
         flash_model_params_buffer: &metal::Buffer,
         flash_data_buffer: &metal::Buffer,
+        skipped: Option<(&metal::Buffer, u32)>,
     ) {
-        encoder.set_compute_pipeline_state(&self.gpu_flash_model_step_pipeline);
+        let tpg = if let Some((cone_buffer, n_skipped)) = skipped {
+            encoder.set_compute_pipeline_state(&self.gpu_flash_model_step_skipping_pipeline);
+            encoder.set_buffer(4, Some(cone_buffer), 0);
+            encoder.set_bytes(5, 4, &n_skipped as *const u32 as *const _);
+            MTLSize::new(1, 1, 1)
+        } else {
+            encoder.set_compute_pipeline_state(&self.gpu_flash_model_step_pipeline);
+            MTLSize::new(256, 1, 1)
+        };
         encoder.set_buffer(0, Some(states_buffer), 0);
         encoder.set_buffer(1, Some(flash_state_buffer), 0);
         encoder.set_buffer(2, Some(flash_model_params_buffer), 0);
         encoder.set_buffer(3, Some(flash_data_buffer), 0);
-        let tpg = MTLSize::new(256, 1, 1);
         encoder.dispatch_thread_groups(MTLSize::new(1, 1, 1), tpg);
     }
 
@@ -572,6 +591,10 @@ impl MetalSimulator {
     ///      kernel touches no state.
     ///   6. snapshot_copy into the VCD ring, when the ring is enabled
     ///
+    /// Edges that change no flop encode nothing when `edge_skip` is set: the
+    /// edge before them steps the flash model for them too, in step 4
+    /// (Decision 0028).
+    ///
     /// Every dispatch of the batch goes into ONE compute encoder with the
     /// default serial dispatch type. A serial encoder runs each dispatch only
     /// after the previous one completes, and every buffer here is
@@ -623,6 +646,7 @@ impl MetalSimulator {
         sram_xmask_buffer: &metal::Buffer,
         timing_constraints_buffer: Option<&metal::Buffer>,
         vcd_ring_buffer: Option<&metal::Buffer>,
+        edge_skip: Option<&(EdgeSkipPlan, metal::Buffer)>,
     ) -> u64 {
         // Open the GPU capture window immediately before this batch's command
         // buffer is created, once the requested number of warm-up batches have
@@ -641,7 +665,8 @@ impl MetalSimulator {
         let snapshot_words = u32::try_from(snapshot_words).expect("snapshot exceeds u32 words");
 
         let encoder = cb.new_compute_command_encoder();
-        for edge_offset in 0..batch_size {
+        let plan = edge_skip.map(|(plan, _)| plan);
+        for (edge_offset, n_skipped) in evaluated_edges(plan, schedule_offset, batch_size) {
             let sched_idx = (schedule_offset + edge_offset) % edges_per_period;
             let (ref edge_params, ref edge_ops) = schedule_buffers.edge_buffers[sched_idx];
 
@@ -671,12 +696,15 @@ impl MetalSimulator {
             }
 
             // Flash model + io_step after this edge.
+            let skipped = (edge_skip.filter(|_| n_skipped > 0))
+                .map(|(_, cone_buffer)| (cone_buffer, n_skipped as u32));
             self.encode_flash_model_step(
                 encoder,
                 states_buffer,
                 flash_state_buffer,
                 flash_model_params_buffer,
                 flash_data_buffer,
+                skipped,
             );
             if io_step_active {
                 self.encode_io_step(
@@ -797,6 +825,7 @@ impl MetalSimulator {
                 flash_state_buffer,
                 flash_model_params_buffer,
                 flash_data_buffer,
+                None,
             );
             self.encode_io_step(
                 enc,
@@ -893,6 +922,7 @@ impl MetalSimulator {
                     flash_state_buffer,
                     flash_model_params_buffer,
                     flash_data_buffer,
+                    None,
                 );
             });
             cb3.commit();
@@ -1055,6 +1085,10 @@ struct MetalBackend {
     sim: MetalSimulator,
     /// Set once by `init_schedule`; `None` until then.
     schedule: Option<ScheduleBuffers>,
+    /// The edges to skip, and the plan's cone as a GPU buffer.
+    edge_skip: Option<(EdgeSkipPlan, metal::Buffer)>,
+    /// Whether the netlist has a Wishbone bus that `gpu_io_step` traces.
+    traces_wishbone: bool,
     state_size: usize,
     /// Logical SRAM length in words (`script.sram_storage_size`). The backing
     /// `sram_data_buffer` is allocated `max(1)`, so this can differ from / be
@@ -1729,15 +1763,18 @@ impl CosimBackend for MetalBackend {
         // Wishbone trace, or configured bus traces. With none of the three the
         // kernel is a no-op, so the batch path skips encoding it.
         // SAFETY: both params buffers were initialised by `build_io_buffers`.
-        let io_step_active = n_uarts > 0
-            || unsafe {
-                (*(wb_trace_params_buffer.contents() as *const WbTraceParams)).has_trace != 0
-                    || (*(bus_trace_params_buffer.contents() as *const BusTraceParamsAll)).n_buses
-                        != 0
-            };
+        let (traces_wishbone, traces_buses) = unsafe {
+            (
+                (*(wb_trace_params_buffer.contents() as *const WbTraceParams)).has_trace != 0,
+                (*(bus_trace_params_buffer.contents() as *const BusTraceParamsAll)).n_buses != 0,
+            )
+        };
+        let io_step_active = n_uarts > 0 || traces_wishbone || traces_buses;
         let backend = MetalBackend {
             sim: simulator,
             schedule: None,
+            edge_skip: None,
+            traces_wishbone,
             state_size,
             sram_len: script.sram_storage_size as usize,
             num_blocks,
@@ -1843,6 +1880,19 @@ impl CosimBackend for MetalBackend {
             edge_ops_lens,
             gcd_ps,
         });
+    }
+
+    fn set_edge_skip_plan(&mut self, plan: EdgeSkipPlan) {
+        let cone = self.sim.device.new_buffer_with_data(
+            plan.cone.as_ptr() as *const _,
+            std::mem::size_of_val(plan.cone.as_slice()) as u64,
+            MTLResourceOptions::StorageModeShared,
+        );
+        self.edge_skip = Some((plan, cone));
+    }
+
+    fn traces_wishbone(&self) -> bool {
+        self.traces_wishbone
     }
 
     #[inline]
@@ -2134,6 +2184,7 @@ impl CosimBackend for MetalBackend {
             &self.sram_xmask_buffer,
             self.timing_constraints_buffer.as_ref(),
             self.vcd_ring.as_ref(),
+            self.edge_skip.as_ref(),
         )
     }
 

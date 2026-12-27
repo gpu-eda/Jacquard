@@ -1,6 +1,6 @@
 # Decision 0028 — Cosim skips edges that change no flop
 
-**Status:** Accepted (partial)
+**Status:** Accepted
 
 **Current architecture:** [Cosim runtime](../cosim-runtime.md).
 
@@ -12,7 +12,26 @@ of the [small-design cosim throughput plan](../../plans/small-design-cosim-throu
 
 ## Implementation status
 
-Accepted 2026-12-27. Not built yet: cosim still evaluates every edge.
+Accepted 2026-12-27 and built on every backend. `src/sim/cosim/edge_skip.rs` decides
+which edges to skip, and `csrc/peripherals/output_cone.h` evaluates the logic behind the
+peripheral pins. `--no-edge-skipping` turns it off.
+
+Building it showed that some more runs must keep every edge:
+
+- **A peripheral model drives a clock**, as JTAG does. Its edges aren't in the schedule.
+- **A memory pin depends on another memory pin within one edge**, with no flop between.
+- **A memory's data can set or reset a flop directly.** The reset could come and go within
+  a skipped edge.
+- **Under `--xprop`, an asynchronous set or reset can be unknown.** A full idle edge would
+  make the flop unknown, and a skipped one wouldn't. Only resets driven entirely by the
+  schedule count as known. The C64 has flops that other flops reset, so it skips nothing
+  under `--xprop`.
+- **A memory pin shares its state bit with another output**, so it can't be written alone.
+
+Two details also differ. The second-to-last edge of a batch is evaluated in full as well,
+because the last one copies its outputs into the input slot that a checkpoint saves. And a
+full run can report a setup or hold violation on an idle edge, for a flop in asynchronous
+reset or one that shares a state word with an output. A run that skips the edge doesn't.
 
 ## Context
 

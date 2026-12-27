@@ -1138,3 +1138,19 @@ __global__ void gpu_flash_model_step(
   if (threadIdx.x != 0) return;
   jq_qspi_model_step_all(states, flash_state, params, flash_data);
 }
+
+// gpu_flash_model_step_skipping: gpu_flash_model_step for this edge and the
+// `n_skipped` edges after it, which change no flop and aren't simulated
+// (Decision 0028).
+__global__ void gpu_flash_model_step_skipping(
+  u32 *__restrict__ states,
+  FlashState *__restrict__ flash_state,
+  const FlashModelParamsAll *__restrict__ params,
+  u8 *__restrict__ flash_data,
+  const u32 *__restrict__ cone,
+  u32 n_skipped
+  )
+{
+  if (threadIdx.x != 0) return;
+  jq_qspi_model_step_skipping(states, flash_state, params, flash_data, cone, n_skipped);
+}
