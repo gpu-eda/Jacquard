@@ -9,12 +9,12 @@ whole plan; check with him only at real decision points.
 
 | PR | What | Merge rule |
 |---|---|---|
-| divided clocks | Decision 0027's code, `feat/divided-clock-edges` | CI green on every backend |
+| Decision 0028 | when cosim may skip an edge | Rob (decision) |
 
 #262 (the plan, Decision 0026), #263 (Decision 0023), #264 (Decision 0024), #265 (QSPI
 model in `csrc/peripherals/qspi_memory.h`), #266 (Phase 5: checkpoint and restore), #267
-(Phase 1), #268 (Decision 0025), #269 (plan changes) and #270 (Decision 0027) merged on
-2026-12-27.
+(Phase 1), #268 (Decision 0025), #269 (plan changes), #270 (Decision 0027) and #271 (its
+code) merged on 2026-12-27.
 
 ## Next up
 
@@ -29,8 +29,8 @@ model in `csrc/peripherals/qspi_memory.h`), #266 (Phase 5: checkpoint and restor
    after this. The prototypes are on the local branch `spike/kernel-variants` (not
    pushed), with the scripts that generate, check and time them.
 3. Phase 7, alongside Phase 4. Decision 0027 (divided clocks from their divider) is built.
-   Next, the Metal version of dropping falling-edge evaluations. The CPU
-   prototype is on the local branch `spike/skip-falling-edges` (not pushed). Then split
+   Next, Decision 0028 (skipping idle edges), once accepted. A Metal prototype is on the
+   local branch `spike/metal-skip-falling` (not pushed): 1.7× on the M2. Then split
    the `clk_pad` logic, 1,132 of 26,423 gates.
 4. Phase 3 steps 2–3 (UART, bus trace) and the Phase 5 replay half.
 
