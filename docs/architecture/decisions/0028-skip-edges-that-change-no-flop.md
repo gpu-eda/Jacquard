@@ -1,6 +1,6 @@
 # Decision 0028 — Cosim skips edges that change no flop
 
-**Status:** Proposed
+**Status:** Accepted (partial)
 
 **Current architecture:** [Cosim runtime](../cosim-runtime.md).
 
@@ -9,6 +9,10 @@ batch dispatch), [Decision 0027](0027-internal-clocks-from-design-state.md) (mov
 divided clocks off their parent's idle edge),
 [Decision 0026](0026-metal-cosim-dependent-dispatches.md) (fewer dispatches), and Phase 7
 of the [small-design cosim throughput plan](../../plans/small-design-cosim-throughput.md).
+
+## Implementation status
+
+Accepted 2026-12-27. Not built yet: cosim still evaluates every edge.
 
 ## Context
 

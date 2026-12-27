@@ -9,7 +9,7 @@ whole plan; check with him only at real decision points.
 
 | PR | What | Merge rule |
 |---|---|---|
-| Decision 0028 | when cosim may skip an edge | Rob (decision) |
+| #272 | Decision 0028, when cosim may skip an edge (accepted) | in the merge queue |
 
 #262 (the plan, Decision 0026), #263 (Decision 0023), #264 (Decision 0024), #265 (QSPI
 model in `csrc/peripherals/qspi_memory.h`), #266 (Phase 5: checkpoint and restore), #267
@@ -29,7 +29,7 @@ code) merged on 2026-12-27.
    after this. The prototypes are on the local branch `spike/kernel-variants` (not
    pushed), with the scripts that generate, check and time them.
 3. Phase 7, alongside Phase 4. Decision 0027 (divided clocks from their divider) is built.
-   Next, Decision 0028 (skipping idle edges), once accepted. A Metal prototype is on the
+   Next, build Decision 0028 (skipping idle edges). A Metal prototype is on the
    local branch `spike/metal-skip-falling` (not pushed): 1.7× on the M2. Then split
    the `clk_pad` logic, 1,132 of 26,423 gates.
 4. Phase 3 steps 2–3 (UART, bus trace) and the Phase 5 replay half.

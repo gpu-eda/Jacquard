@@ -291,7 +291,7 @@ shows what each one is for:
   answer one `clk_pad` cycle late. Evaluate only the cone of the peripheral-observed
   outputs, from the new flop values, before the flash step. On the C64 that is 57 AND
   gates. [Decision 0028](../architecture/decisions/0028-skip-edges-that-change-no-flop.md)
-  (Proposed) sets out when an edge may go. A Metal prototype takes the C64 from 99.1 to
+  sets out when an edge may go. A Metal prototype takes the C64 from 99.1 to
   58.5 µs per edge on an M2 ([Results](#dropping-falling-edges-2026-12-27)).
 - **Evaluate only the logic a clock domain needs.** When only `clk_pad` flops can
   change, run only the partitions that feed them. That is 1,132 of 26,423 gates. It needs
@@ -337,7 +337,7 @@ Each lands as a Proposed record before the code that implements it.
 | Single-threadgroup persistent kernel, if built | 4 | New record |
 | Traces from checkpoints and replay; live consumers become GPU device models | 5 | New record; narrows [Decision 0022](../architecture/decisions/0022-flow-controlled-io.md)'s per-tap projection to a fallback |
 | Clocks made inside the design come from design state, not the scheduler | 7 | [Decision 0027](../architecture/decisions/0027-internal-clocks-from-design-state.md), Accepted |
-| Dropping evaluations on edges no flop uses | 7 | [Decision 0028](../architecture/decisions/0028-skip-edges-that-change-no-flop.md), Proposed |
+| Dropping evaluations on edges no flop uses | 7 | [Decision 0028](../architecture/decisions/0028-skip-edges-that-change-no-flop.md), Accepted (partial) |
 
 Phase 1 and the raster sink's config need no decision record.
 
