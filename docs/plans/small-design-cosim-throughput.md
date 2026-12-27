@@ -273,4 +273,32 @@ Phase 1 and the raster sink's config need no decision record.
 
 ## Results
 
-Filled in as phases land.
+### Phase 0 baseline (2026-12-27)
+
+`main` at `23b63aae`, Metal, M4 Pro. Netlist: the C64's post-fix post-CTS run
+(`RUN_2026-07-16_05-38-58/35-openroad-resizertimingpostcts`), which boots KERNAL.
+100k edges per run, `--level-split 30`. That netlist doesn't map at the
+Makefile's default `--level-split 40`, which was tuned for the older `final/`
+netlist.
+
+The design partitions into 14 partitions in major stage 0 and 1 in stage 1, with
+a 1282-word state buffer, so the per-edge snapshot is 10 KB. Each edge is 6
+compute dispatches, plus the blit when a snapshot consumer is on.
+
+| Configuration | µs/edge (wall) | µs/edge (GPU) | edges/s | Real time |
+|---|---|---|---|---|
+| No snapshot consumer | 37.4 | 35.8 | 26.7k | 1/4800 |
+| Video tap (`signal_streams`) | 55.1 | 48.6 | 18.1k | 1/7100 |
+
+The video tap costs 17.7 µs/edge: 12.7 µs of GPU time for the blit and about
+5 µs of CPU walking the snapshots. The GPU is 96% busy without the tap, and CPU
+encode is 3.7% of wall, so batch pipelining is worth at most a few percent.
+
+`--num-blocks` sweep (no tap): 20, 32, 64 and 128 blocks all land at 37.2–37.5
+µs/edge, and 16 at 39.2. Eight blocks jumps to 277 µs/edge, with the same 14
+partitions now sharing blocks.
+
+`--level-split` sweep (no tap): 30 is best. 25 (partitions `[5, 3]`) gives 39.4
+and 35 (`[8, 1]`) gives 38.6. A three-stage split `20,40` (`[7, 4, 1]`) jumps to
+927 µs/edge. Both cliffs are far larger than the extra work explains and are
+worth understanding before Phase 4 sizes its threadgroups.
