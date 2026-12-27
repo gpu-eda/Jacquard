@@ -59,38 +59,13 @@ pub mod spiflash_ffi {
         pub fn spiflash_get_posedge_count(flash: *mut SpiFlashModel) -> u32;
         pub fn spiflash_get_negedge_count(flash: *mut SpiFlashModel) -> u32;
         pub fn spiflash_set_verbose(flash: *mut SpiFlashModel, verbose: c_int);
-        pub fn spiflash_save(flash: *const SpiFlashModel, out: *mut SpiFlashSnapshot);
-        pub fn spiflash_restore(flash: *mut SpiFlashModel, snapshot: *const SpiFlashSnapshot);
+        pub(crate) fn spiflash_set_state(
+            flash: *mut SpiFlashModel,
+            state: *const crate::sim::cosim::FlashState,
+        );
         pub fn spiflash_data_len(flash: *const SpiFlashModel) -> usize;
         pub fn spiflash_data(flash: *mut SpiFlashModel) -> *mut u8;
     }
-
-    /// Dynamic state of the C++ model, mirroring `SpiFlashSnapshot` in
-    /// `csrc/spiflash_model.h` (Decision 0024 checkpoints). The C++ side
-    /// `static_assert`s the same size.
-    #[repr(C)]
-    #[derive(Clone, Copy, Default)]
-    pub struct SpiFlashSnapshot {
-        pub bit_count: i32,
-        pub byte_count: i32,
-        pub data_width: u32,
-        pub addr: u32,
-        pub qpi: u32,
-        pub curr_byte: u8,
-        pub command: u8,
-        pub out_buffer: u8,
-        pub p_clk_o: u8,
-        pub p_csn_o: u8,
-        pub p_d_o: u8,
-        pub p_d_i: u8,
-        pub prev_clk_o: u8,
-        pub prev_csn_o: u8,
-        pub _pad: [u8; 3],
-        pub posedge_count: u32,
-        pub negedge_count: u32,
-        pub step_count: u32,
-    }
-    const _: () = assert!(std::mem::size_of::<SpiFlashSnapshot>() == 44);
 }
 
 // ── Safe wrapper around the C++ SPI flash model ──────────────────────────────
@@ -211,32 +186,11 @@ impl CppSpiFlash {
         }
     }
 
-    /// The model's dynamic state as raw bytes (checkpoint save). The backing
-    /// store is separate: see [`CppSpiFlash::data`].
-    pub fn save_state(&self) -> Vec<u8> {
-        let mut snap = spiflash_ffi::SpiFlashSnapshot::default();
-        unsafe { spiflash_ffi::spiflash_save(self.ptr, &mut snap) };
-        let size = std::mem::size_of::<spiflash_ffi::SpiFlashSnapshot>();
-        // SAFETY: `SpiFlashSnapshot` is `repr(C)` plain data with explicit
-        // padding, zeroed by the C++ side before filling.
-        unsafe { std::slice::from_raw_parts(&snap as *const _ as *const u8, size) }.to_vec()
-    }
-
-    /// Restore the dynamic state saved by [`CppSpiFlash::save_state`].
-    /// Returns `Err` with the expected length if `bytes` is the wrong size.
-    pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), usize> {
-        let size = std::mem::size_of::<spiflash_ffi::SpiFlashSnapshot>();
-        if bytes.len() != size {
-            return Err(size);
-        }
-        let mut snap = spiflash_ffi::SpiFlashSnapshot::default();
-        // SAFETY: the length matches and every bit pattern is a valid value
-        // for the snapshot's integer fields.
-        unsafe {
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), &mut snap as *mut _ as *mut u8, size);
-            spiflash_ffi::spiflash_restore(self.ptr, &snap);
-        }
-        Ok(())
+    /// Overwrite the model's state (checkpoint restore).
+    pub(crate) fn set_state(&mut self, state: &crate::sim::cosim::FlashState) {
+        // SAFETY: both pointers are valid, and the layout is asserted on both
+        // sides of the FFI.
+        unsafe { spiflash_ffi::spiflash_set_state(self.ptr, state) }
     }
 
     /// The backing store (firmware or RAM contents).

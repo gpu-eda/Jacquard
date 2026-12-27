@@ -107,6 +107,11 @@ void spiflash_get_state(const SpiFlashModel* flash, FlashState* out) {
     *out = flash->s;
 }
 
+void spiflash_set_state(SpiFlashModel* flash, const FlashState* in) {
+    if (!flash || !in) return;
+    flash->s = *in;
+}
+
 void spiflash_set_verbose(SpiFlashModel* flash, int verbose) {
     if (flash) flash->verbose = (verbose != 0);
 }
@@ -154,53 +159,6 @@ uint32_t spiflash_get_posedge_count(SpiFlashModel* flash) {
 uint32_t spiflash_get_negedge_count(SpiFlashModel* flash) {
     if (!flash) return 0;
     return flash->negedge_count;
-}
-
-static_assert(sizeof(SpiFlashSnapshot) == 44,
-              "SpiFlashSnapshot layout must match testbench.rs");
-
-void spiflash_save(const SpiFlashModel* flash, SpiFlashSnapshot* out) {
-    if (!flash || !out) return;
-    std::memset(out, 0, sizeof(*out));
-    out->bit_count = flash->s.bit_count;
-    out->byte_count = flash->s.byte_count;
-    out->data_width = flash->s.data_width;
-    out->addr = flash->s.addr;
-    out->qpi = flash->s.qpi;
-    out->curr_byte = flash->s.curr_byte;
-    out->command = flash->s.command;
-    out->out_buffer = flash->s.out_buffer;
-    out->p_clk_o = flash->p_clk_o ? 1 : 0;
-    out->p_csn_o = flash->p_csn_o ? 1 : 0;
-    out->p_d_o = flash->p_d_o;
-    out->p_d_i = flash->p_d_i;
-    out->prev_clk_o = flash->prev_clk_o ? 1 : 0;
-    out->prev_csn_o = flash->prev_csn_o ? 1 : 0;
-    out->posedge_count = flash->posedge_count;
-    out->negedge_count = flash->negedge_count;
-    out->step_count = flash->step_count;
-}
-
-void spiflash_restore(SpiFlashModel* flash, const SpiFlashSnapshot* in) {
-    if (!flash || !in) return;
-    flash->s.bit_count = in->bit_count;
-    flash->s.byte_count = in->byte_count;
-    flash->s.data_width = in->data_width;
-    flash->s.addr = in->addr;
-    flash->s.qpi = in->qpi;
-    flash->s.curr_byte = in->curr_byte;
-    flash->s.command = in->command;
-    flash->s.out_buffer = in->out_buffer;
-    flash->sn = flash->s;
-    flash->p_clk_o = in->p_clk_o != 0;
-    flash->p_csn_o = in->p_csn_o != 0;
-    flash->p_d_o = in->p_d_o;
-    flash->p_d_i = in->p_d_i;
-    flash->prev_clk_o = in->prev_clk_o != 0;
-    flash->prev_csn_o = in->prev_csn_o != 0;
-    flash->posedge_count = in->posedge_count;
-    flash->negedge_count = in->negedge_count;
-    flash->step_count = in->step_count;
 }
 
 size_t spiflash_data_len(const SpiFlashModel* flash) {

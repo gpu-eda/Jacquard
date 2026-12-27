@@ -175,8 +175,8 @@ without a CPU read after every edge.
 
 A checkpoint saves the whole simulation state between two batches, and a later
 run restores it and carries on as if it had never stopped. The user guide is
-[Cosim Checkpoints](../checkpoints.md). The design is Decision 0024, proposed in
-[#264](https://github.com/gpu-eda/Jacquard/pull/264).
+[Cosim Checkpoints](../checkpoints.md). The design is
+[Decision 0024](decisions/0024-traces-from-checkpoints.md).
 
 Checkpoints are taken at batch boundaries only. When one is due, the batch is
 clipped to end on that edge, so nothing is captured mid-batch. The capture runs
@@ -195,8 +195,8 @@ The state comes from three places:
   `CosimBackend::save_checkpoint`: each GPU peripheral's state struct and
   backing store, the ring buffers with their write heads, and the host-side ring
   read cursors. A backend names and lays out its own blobs, so a checkpoint
-  restores only on the backend that wrote it. CpuBackend saves its
-  `CppSpiFlash` oracles through the C++ model's snapshot calls.
+  restores only on the backend that wrote it. CpuBackend saves the
+  `FlashState` of each host model, the same struct the GPU kernels use.
 - **The CPU models** save JSON through `PeripheralModel::save_state`. The default
   returns `None`, and a run that registers a model without support refuses to
   checkpoint or restore.
@@ -267,7 +267,7 @@ Decided but not yet built:
 - **Waveforms by replay from checkpoints** — periodic checkpoints plus a log of
   CPU-model overrides, and a VCD for a window produced by restoring the nearest
   checkpoint and re-running it. Checkpoint and restore are built; replay isn't.
-  Decision 0024, proposed in [#264](https://github.com/gpu-eda/Jacquard/pull/264).
+  [Decision 0024](decisions/0024-traces-from-checkpoints.md).
 - **Min-heap scheduler** to remove the one-million-tick cap.
   [Multi-clock and stimulus architecture](../plans/multi-clock-and-stimulus-architecture.md).
 
