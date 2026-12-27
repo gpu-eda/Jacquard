@@ -69,8 +69,8 @@ schedule it:
 
 ## Phases
 
-Phases 1, 2, 3 and 5 are independent and can run in parallel. Phase 4 needs
-Phase 2's spike results and Phase 3's shared header. Phase 6 needs Phase 3.
+Phases 1, 2, 3 and 5 are independent and can run in parallel. Phase 4's kernel
+folding needs Phase 3's shared header, and Phase 6 needs Phase 3.
 
 ### Phase 0 — baseline
 
@@ -88,8 +88,9 @@ Code-only changes with no decision to make:
 
 - **Skip `gpu_io_step` when no UART or bus trace is configured.**
 - **One compute encoder per batch.** A compute encoder with the default serial
-  dispatch type orders its dispatches, so the per-edge encoder churn may go
-  without changing any kernel. Phase 2's spike measures what it's worth.
+  dispatch type orders its dispatches, so the per-edge encoder churn can go
+  without changing any kernel. The Phase 2 spike found the GPU-side cost
+  unchanged, so this is worth only the CPU encode time it saves.
 - **Encode batch k+1 while batch k runs** when no CPU-side model is registered.
   The C64 has none: both QSPI memories run on the GPU.
 - **Split the snapshot cost** into the GPU blit and the CPU walk in the perf
@@ -100,7 +101,7 @@ Code-only changes with no decision to make:
 **Exit:** C64 edges/s with and without the snapshot consumer, against Phase 0.
 Cross-backend VCD equivalence still byte-identical.
 
-### Phase 2 — persistent-kernel spike
+### Phase 2 — persistent-kernel spike (done)
 
 Microbenchmark on the M4 Pro: cost per dependent dispatch as separate encoders
 versus one encoder; a software grid barrier on device atomics across 1–40
@@ -109,15 +110,16 @@ and a single-threadgroup loop with `threadgroup_barrier` only. Spike doc and cod
 under `architecture/decisions/spikes/`.
 
 **Exit:** numbers good enough to choose between multi-threadgroup persistent,
-single-threadgroup persistent, or staying with dispatches. That choice is the
-Phase 4 decision record.
+single-threadgroup persistent, or staying with dispatches. Done: see
+[the spike](../architecture/decisions/spikes/metal-grid-barrier.md) and Phase 4.
 
 ### Phase 3 — single-source peripherals
 
 The QSPI flash model is hand-written three times
 ([#243](https://github.com/gpu-eda/Jacquard/issues/243)), and bug #222 was the
-same bug in all three. The persistent kernel makes this a blocker, because its
-peripherals must be functions called between barriers, not separate dispatches.
+same bug in all three. Phase 4's kernel folding makes this a blocker, because
+the peripherals must be functions called from the stage kernels, not separate
+dispatches.
 
 The approach, from a December 2026 survey of single-source GPU tools: one
 portable C++ header per peripheral, included by the Metal kernel, the shared
@@ -142,20 +144,41 @@ because one source can no longer catch a bug shared by all copies.
 **Exit:** one source for each GPU peripheral; all backends byte-identical; the
 differential test in CI.
 
-### Phase 4 — persistent kernel
+### Phase 4 — the simulation kernel's own cost
 
-Replace the ~7 dispatches per edge with one dispatch per batch that loops over
-edges, with the peripherals from Phase 3 inlined between barriers. The variant
-follows the Phase 2 decision:
+The Phase 2 spike ([Metal grid barrier](../architecture/decisions/spikes/metal-grid-barrier.md))
+measured a dependent dispatch at about 1 µs on the M4 Pro, whether or not it opens
+a new encoder. The C64's 6 dispatches per edge therefore cost about 6 µs of its
+37.4 µs. The other ~30 µs is kernel execution, mostly `simulate_v1_stage`, and that
+is now the target.
 
-- **Multi-threadgroup persistent.** One threadgroup per core synced by a device
-  atomic grid barrier, with a watchdog that falls back to today's path.
-- **Single-threadgroup persistent.** One threadgroup owns every partition and
-  syncs with `threadgroup_barrier` only. It uses one core instead of 20, so it
-  wins only when sync dominates compute.
+A multi-threadgroup persistent kernel is not worth building. Its grid barrier
+costs 0.7–0.8 µs at 20–40 threadgroups, saving only 1–2 µs per edge, and it
+relies on undocumented fence behaviour and a co-residency limit. A
+single-threadgroup persistent kernel replaces each boundary with a ~31 ns
+`threadgroup_barrier`, but serialises the partitions onto one core. It pays off
+only for designs that fit in one or two partitions; the C64 has 15.
 
-**Exit:** C64 edges/s against Phase 1; equivalence unchanged; the fallback path
-tested.
+The leading hypothesis for the ~30 µs is script bandwidth. The C64's flattened
+script is 498,176 u32 words (about 2 MB), and every edge streams each
+partition's script from device memory: about 130 KB per threadgroup across 14
+threadgroups in stage 0. Steps:
+
+- **Profile `simulate_v1_stage`** on the C64 with Metal's GPU counters to confirm
+  or kill the bandwidth hypothesis, and explain the baseline's `--num-blocks 8`
+  and three-stage cliffs.
+- **If bandwidth-bound,** shrink what each edge reads: compact the per-stage
+  `xora`/`xorb`/`orb` flag words, keep reused script sections in threadgroup
+  memory, and spread the stream over more threadgroups with smaller partitions.
+- **Fold the small kernels into the stage kernels.** `state_prep` and
+  `gpu_apply_flash_din` can run at the head of stage 0, and the flash step and
+  `gpu_io_step` at the tail of the last stage. That removes up to 4 of the 6
+  dependent dispatches and needs Phase 3's callable peripherals.
+- **Single-threadgroup persistent kernel** as an opt-in for one- and
+  two-partition designs.
+
+**Exit:** a profile that accounts for the ~30 µs; C64 edges/s against Phase 1;
+equivalence unchanged.
 
 ### Phase 5 — traces from checkpoints, not per-edge snapshots
 
@@ -220,8 +243,8 @@ Requirements:
 - **Golden frames.** The per-frame CRC lets a test assert frame N's checksum
   without storing images. It's computed sequentially by the one thread closing the
   frame, so it's identical on every backend.
-- **No extra dispatch.** It runs in the existing observe kernel, and inside the
-  persistent kernel after Phase 4.
+- **No extra dispatch.** It runs in the existing observe kernel, and is folded
+  into the last stage kernel after Phase 4.
 - **Single source.** Written in the Phase 3 header from the start.
 - **Plural config** (`raster_sinks`), resolving nets through the same
   `resolve_to_state_pos` path the signal-stream tap uses.
@@ -265,7 +288,7 @@ Each lands as a Proposed record before the code that implements it.
 | Decision | Phase | Form |
 |---|---|---|
 | Peripherals single-sourced in a portable C++ header; restricted Rust generates it later | 3 | Amends [Decision 0017](../architecture/decisions/0017-cosim-execution-model.md) Tier 3 |
-| Persistent kernel variant and its fallback | 4 | New record, after the Phase 2 spike |
+| Single-threadgroup persistent kernel, if built | 4 | New record |
 | Traces from checkpoints and replay; live consumers become GPU device models | 5 | New record; narrows [Decision 0022](../architecture/decisions/0022-flow-controlled-io.md)'s per-tap projection to a fallback |
 | Edge elision and negedge folding in the scheduler | 7 | Amends Decision 0017's scheduler section |
 
