@@ -149,17 +149,17 @@ differential test in CI.
 
 The Phase 2 spike ([Metal grid barrier](../architecture/decisions/spikes/metal-grid-barrier.md))
 measured a dependent dispatch at about 1 µs on the M4 Pro, whether or not it opens
-a new encoder. After Phase 1 the C64 has 5 dispatches per edge, which therefore
-cost about 5 µs of its 33.2 µs. The other ~28 µs is kernel execution, mostly
-`simulate_v1_stage`, and that is now the target.
+a new encoder. After Phase 1 the C64 has 5 dispatches per edge, which at that rate
+cost about 4.7 µs of its 33.9 µs. Most of the rest is `simulate_v1_stage`, and that is
+now the target.
 
 A multi-threadgroup persistent kernel is not worth building
 ([Decision 0026](../architecture/decisions/0026-metal-cosim-dependent-dispatches.md)). Its grid barrier
-costs 0.7–0.8 µs at 20–40 threadgroups, saving only about 1 µs per edge, and it
+costs 0.70–0.81 µs at 13 threadgroups, saving at most about 1.2 µs per edge, and it
 relies on undocumented fence behaviour and a co-residency limit. A
-single-threadgroup persistent kernel replaces each boundary with a ~31 ns
+single-threadgroup persistent kernel replaces each boundary with a ~32 ns
 `threadgroup_barrier`, but serialises the partitions onto one core. It pays off
-only for designs that fit in one or two partitions. The C64 has 13.
+only for designs that fit in one partition. The C64 has 13.
 
 Script bandwidth was the first hypothesis for that time, and the profile in
 [Results](#results) killed it. The time
@@ -183,13 +183,13 @@ the shuffle gather. Steps:
 - **Fold the small kernels into the stage kernels.** `state_prep` and
   `gpu_apply_flash_din` can run at the head of stage 0, and the flash step and
   `gpu_io_step` at the tail of the last stage. On the C64, where Phase 1 already
-  skips `gpu_io_step`, that removes 3 of the 5 dependent dispatches, about 3 µs. It
-  needs Phase 3's callable peripherals.
-- **Single-threadgroup persistent kernel** as an opt-in for one- and
-  two-partition designs.
+  skips `gpu_io_step`, that removes 3 of the 5 dependent dispatches and saves an
+  estimated 2.6–7 µs ([Results](#dispatch-cost-on-the-c64-2026-12-27)). It needs
+  Phase 3's callable peripherals.
+- **Single-threadgroup persistent kernel** as an opt-in for
+  one-partition designs. Untested.
 
-Taking about 3 µs for folded dispatches off the variant's 23.6 µs/edge puts the
-C64 at an estimated 20–21 µs/edge. Getting below that means cutting the remaining
+The variant and folding together put the C64 at an estimated 17–22 µs/edge. Getting below that means cutting the remaining
 per-stage latency.
 
 **Exit:** C64 edges/s against Phase 1, measured on a quiet machine;
@@ -423,3 +423,23 @@ spilling is not the main cost, because the last variant spills nothing and is
 slightly slower. All four variants wrote byte-identical output VCDs over 20k
 edges. That covers the top-level outputs of one design. The full cosim fixtures
 have not run on the variants.
+
+### Dispatch cost on the C64 (2026-12-27)
+
+These runs timed the C64 with its three small dispatches skipped: `state_prep`,
+`gpu_apply_flash_din` and `gpu_flash_model_step`. The simulation results are wrong
+without them, so the runs give timing only. M4 Pro, macOS 27.3, no snapshot consumer,
+50k edges, median of three interleaved runs:
+
+| Configuration | Current kernel (µs/edge) | No timing or X work (µs/edge) |
+|---|---|---|
+| 64 blocks, the default | 33.9 | 24.2 |
+| 64 blocks, small dispatches skipped | 26.5 | 17.0 |
+| 20 blocks | 33.8 | 23.9 |
+| 13 blocks, one per partition | 33.5 | 23.9 |
+
+Skipping the small dispatches saves about 7 µs. That is the most folding can save,
+because the folded work still has to run. The launches alone account for about 2.6 µs,
+from the 0.87 µs per single-threadgroup dispatch in
+[the spike](../architecture/decisions/spikes/metal-grid-barrier.md). Fewer blocks made
+no clear difference: the gaps are about the size of the spread between runs.

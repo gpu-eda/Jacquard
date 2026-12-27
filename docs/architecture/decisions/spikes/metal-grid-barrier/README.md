@@ -44,11 +44,13 @@ GPU time from the command buffer's `GPUStartTime`/`GPUEndTime`, except the
 | `TG_ITERS` | `1000000` | loop count in part 3 |
 | `MSL_DEFAULT_VERSION` | unset | if set, compile with the default MSL version instead of 3.2 |
 
-The stale-read reproduction from the spike doc is:
+The part 2 tables in the spike doc, including the stale reads, come from:
 
 ```bash
 for k in grid_loop_v0 grid_loop_v0_fence grid_loop_v0_coherent; do
-  GRID_KERNEL=$k PARTS=2 GRID_VARIANT=8 GRID_NS=2,20,40 \
-    /tmp/claude/mgb-target/release/metal-grid-barrier
+  for v in 7 8; do
+    GRID_KERNEL=$k PARTS=2 GRID_VARIANT=$v GRID_NS=1,2,8,13,20,40,64,128,240,248 \
+      /tmp/claude/mgb-target/release/metal-grid-barrier
+  done
 done
 ```
