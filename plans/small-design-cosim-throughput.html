@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-2fdd79ec.js";
+            window.path_to_searchindex_js = "../searchindex-c9aaa186.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-a4ca1b58.js"></script>
+        <script src="../toc-8855019c.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -422,18 +422,27 @@ shows what each one is for:</p>
 </tbody>
 </table>
 </div>
+<p>The table describes the chip. Cosim today puts <code>clk32</code>’s edges half a <code>clk_pad</code> cycle
+late, on falling edges, so only one evaluation in four changes no flop.</p>
 <ul>
+<li><strong>Take <code>clk32</code> from its divider first.</strong> <a href="../architecture/decisions/0027-internal-clocks-from-design-state.html">Decision 0027</a>
+derives a divided clock’s edges from the divider flop. It corrects how
+signals cross between the two clocks, and it frees both falling edges.</li>
 <li><strong>Drop the falling-edge evaluations.</strong> No flop uses a falling edge and neither clock
 feeds logic. The evaluation can’t simply be skipped, though. A rising-edge
 evaluation computes outputs from the flop values before the edge, so it is the falling
 one that shows the flash model its new SCK, CSN and data. Without it the flash would
 answer one <code>clk_pad</code> cycle late. Evaluate only the cone of the peripheral-observed
-outputs, from the new flop values, before the flash step. On the C64 that is a few
-dozen gates.</li>
+outputs, from the new flop values, before the flash step. On the C64 that is 57 AND
+gates. A CPU-backend prototype matched a full run over 60,000 edges, with <code>clk32</code> as it
+is today and with its phase corrected (<a href="#dropping-falling-edges-2026-12-27">Results</a>).</li>
 <li><strong>Evaluate only the logic a clock domain needs.</strong> When only <code>clk_pad</code> flops can
 change, run only the partitions that feed them. That is 1,132 of 26,423 gates. It needs
-the partitioner to keep the two domains apart, which is the island idea (MC.1 and MC.4)
-of the <a href="multi-clock-and-stimulus-architecture.html">multi-clock plan</a>.</li>
+the partitioner to group logic by the clock or enable of the flops it feeds, and the
+GPU to choose the group from the divider’s state on each edge. This is the part of the
+<a href="multi-clock-and-stimulus-architecture.html">multi-clock plan</a>’s island idea that a design
+with one external clock needs, and it is planned here. Phase 8 extends it to ordinary
+clock enables.</li>
 <li><strong>Fall back when a run observes more.</strong> An output VCD, a trace or a bus monitor sees
 the settled outputs on every edge, so such a run keeps every evaluation unless its
 nets are in the evaluated cone. Timing arrivals and X-masks must match too.</li>
@@ -468,7 +477,8 @@ netlists for depth and major-stage count against post-PnR.</li>
 <tr><td>Selecting a kernel variant without timing and X work, if revisited</td><td>4</td><td>New record</td></tr>
 <tr><td>Single-threadgroup persistent kernel, if built</td><td>4</td><td>New record</td></tr>
 <tr><td>Traces from checkpoints and replay; live consumers become GPU device models</td><td>5</td><td>New record; narrows <a href="../architecture/decisions/0022-flow-controlled-io.html">Decision 0022</a>’s per-tap projection to a fallback</td></tr>
-<tr><td>Edge elision and negedge folding in the scheduler</td><td>7</td><td>Amends Decision 0017’s scheduler section</td></tr>
+<tr><td>Clocks made inside the design come from design state, not the scheduler</td><td>7</td><td><a href="../architecture/decisions/0027-internal-clocks-from-design-state.html">Decision 0027</a>, Accepted (partial)</td></tr>
+<tr><td>Dropping evaluations on edges no flop uses</td><td>7</td><td>Amends Decision 0017’s scheduler section</td></tr>
 </tbody>
 </table>
 </div>
@@ -640,6 +650,24 @@ the netlist the timings above use. No simulation was run.</p>
 divider flop and the PSRAM controller, which also produces the flash pins. SCK and
 SIO[1:3] come straight from flops. The two chip selects and SIO[0] pass through up to 6
 levels of logic, 17 to 23 gates each.</p>
+<h3 id="dropping-falling-edges-2026-12-27"><a class="header" href="#dropping-falling-edges-2026-12-27">Dropping falling edges (2026-12-27)</a></h3>
+<p>A prototype on the CPU backend replaces each falling-edge evaluation with the cone of the
+flash and PSRAM pins: 57 AND gates fed by 19 flops. Over 60,000 edges of the C64 it was
+compared with a run that evaluates every edge. The whole output state and the SRAMs were
+compared on every rising edge, and the memory pins and the data they return on every edge.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>clk32</code> placement</th><th>Edges that change no flop</th><th>Mismatches with the cone</th><th>Mismatches with no cone</th></tr>
+</thead>
+<tbody>
+<tr><td>As cosim places it today</td><td>1 in 4</td><td>0</td><td>51,461</td></tr>
+<tr><td>Rising with <code>clk_pad</code>, by <code>phase_offset_ps</code></td><td>2 in 4</td><td>0</td><td>50,281</td></tr>
+</tbody>
+</table>
+</div>
+<p>This checks behaviour only. No GPU version exists, so there is no timing, and the
+prototype doesn’t handle X-propagation or arrivals.</p>
 
                     </main>
 

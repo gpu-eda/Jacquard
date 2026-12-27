@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-2fdd79ec.js";
+            window.path_to_searchindex_js = "searchindex-c9aaa186.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-a4ca1b58.js"></script>
+        <script src="toc-8855019c.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -7596,6 +7596,7 @@ retired as the records are reframed to the immutable model.</em></p>
 <tr><td><a href="#decision-0024--cosim-traces-from-checkpoints-and-replay">0024</a></td><td>Cosim traces from checkpoints and replay</td><td>Accepted (partial)</td></tr>
 <tr><td><a href="#decision-0025--deterministic-partitioning">0025</a></td><td>Deterministic partitioning</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">0026</a></td><td>Metal cosim keeps per-stage dispatches</td><td>Accepted (partial)</td></tr>
+<tr><td><a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">0027</a></td><td>Clocks made inside the design come from design state</td><td>Accepted (partial)</td></tr>
 </tbody>
 </table>
 </div>
@@ -11778,9 +11779,92 @@ per dispatch as one encoder each.</li>
 <a href="#small-design-cosim-throughput">throughput plan</a>.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="decision-0027--clocks-made-inside-the-design-come-from-design-state"><a class="header" href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027 — Clocks made inside the design come from design state</a></h1>
+<p><strong>Status:</strong> Accepted (partial)</p>
+<p><strong>Current architecture:</strong> <a href="#cosim-runtime">Cosim runtime</a> and
+<a href="#simulation-engine">Simulation engine</a>.</p>
+<p><strong>Relates to:</strong> <a href="#decision-0017--cosim-execution-model">Decision 0017</a> (the edge scheduler, which
+keeps external clocks), <a href="#decision-0012--reproducible-cdc-jitter-injection-for-multi-clock-cosim">Decision 0012</a> (per-domain
+jitter), the <a href="#multi-clock-and-stimulus-architecture--exploratory-roadmap">multi-clock plan</a>,
+and Phase 7 of the
+<a href="#small-design-cosim-throughput">small-design cosim throughput plan</a>.</p>
+<h2 id="implementation-status-17"><a class="header" href="#implementation-status-17">Implementation status</a></h2>
+<p>Accepted 2026-12-27. Not built yet: cosim still drives divided clocks from the scheduler.</p>
+<h2 id="context-24"><a class="header" href="#context-24">Context</a></h2>
+<p>Cosim cuts an on-die clock divider out of the clock path and drives the divided clock
+from the scheduler, as a domain with its own period
+(<a href="https://github.com/gpu-eda/Jacquard/issues/185">#185</a>). The scheduler knows the ratio
+but not the divider’s phase, which depends on when the divider leaves reset.</p>
+<p>A <a href="#spike--which-edge-does-a-divided-clock-land-on">spike</a> showed the effect. The divided clock rises half
+a parent cycle late, and for some reset lengths it rises when the real divider falls. A
+configured phase offset corrects only one reset length, and an offset of a divided
+half-period or more stops the clock from rising at all.</p>
+<p>The late edge also costs speed. On the C64 it puts work on a <code>clk_pad</code> edge that would
+otherwise change no flop, so one evaluation in four can be dropped instead of two.</p>
+<h2 id="decision-23"><a class="header" href="#decision-23">Decision</a></h2>
+<p><strong>External clocks belong to the scheduler. A clock made inside the design is a function
+of the design’s state.</strong></p>
+<p>For a divided clock whose net is driven by a flop, the edges come from that flop. The AIG
+already gives each flop an enable <code>en</code>, which covers its clock edge and its asynchronous
+set and reset, and a next value <code>d</code>. With <code>q</code> the current output:</p>
+<ul>
+<li>the divided clock <strong>rises</strong> when <code>en AND d AND NOT q</code>;</li>
+<li>the divided clock <strong>falls</strong> when <code>en AND NOT d AND q</code>.</li>
+</ul>
+<p>These replace the two scheduler flags of the divided domain. A flop on either edge uses
+the matching one, so designs that act on the falling edge keep working. Because <code>en</code> and
+<code>d</code> include reset, a reset that clears a high divider produces the falling edge that it
+does on the chip.</p>
+<p>A crossing between the two clocks samples the value from before the shared edge. That is
+what a chip does when it meets hold timing, which is the behaviour a placed netlist’s
+sign-off assumes. It differs from a zero-delay RTL simulation, which samples the new
+value.</p>
+<p>A divided clock whose net is not driven by a flop, such as a ÷3 that combines two flops
+through a gate, stays on the scheduler. Cosim warns that its phase may be wrong.</p>
+<p>The scheduler also stops losing edges that fall before a domain’s phase offset. That bug
+affects external clocks too.</p>
+<h2 id="consequences-24"><a class="header" href="#consequences-24">Consequences</a></h2>
+<ul>
+<li><strong>Results change for every design with a divided clock</strong>, wherever signals cross
+between it and its parent. The <code>tests/derived_clock</code> golden changes.</li>
+<li><strong>The parent’s falling edge is dropped only when nothing uses it.</strong> A flop on the
+divided clock’s falling edge runs on a parent rising edge, for a divider built from a
+rising-edge flop. A design with flops on the parent’s own falling edge keeps every
+evaluation. That is checked per design.</li>
+<li><strong>One domain, two rates.</strong> The C64’s <code>clk32</code> becomes <code>clk_pad</code> with an enable. Whether
+its 6,057 flops can change on a given edge is known on the GPU, from the divider’s
+state, instead of from the schedule. The same test serves ordinary clock enables.</li>
+<li><strong>Configuration gets simpler.</strong> The divide ratio of a flop-driven clock no longer sets
+its edges. <code>net</code>, <code>derived_from</code> and <code>divide_by</code> stay accepted. A <code>phase_offset_ps</code> on
+such a clock is an error, because it can’t be honoured.</li>
+<li><strong>Jitter follows the parent.</strong> A divided clock has no domain of its own to jitter,
+which matches a clock made from its parent on the same die.</li>
+<li><strong>An unreset divider under <code>--xprop</code></strong> starts unknown, and so would its clock. Cosim
+refuses that combination unless <code>reg_init</code> gives the divider a value.</li>
+<li><strong>More logic on enables.</strong> Each divided clock adds a few gates, and its flops’ enables
+gain the divider’s depth.</li>
+</ul>
+<h2 id="test-1"><a class="header" href="#test-1">Test</a></h2>
+<p>The spike’s design joins the cosim fixtures on every backend: crossings in both
+directions, flops on both divided edges, two reset lengths, and a reset while the
+divider is high. The expected values come from Icarus with a delay on the data flops, not
+from Jacquard. A second fixture uses the parent’s falling edge.</p>
+<h2 id="alternatives-rejected-4"><a class="header" href="#alternatives-rejected-4">Alternatives rejected</a></h2>
+<ul>
+<li><strong>A better default phase.</strong> Aligning the divided clock to its parent’s rising edge fixes
+the half cycle. It still picks the wrong edge for half of all reset lengths.</li>
+<li><strong>Reading the divider from the CPU to correct the schedule.</strong> It costs a round trip per
+edge or a wrong first batch, and a mid-run reset would need it again.</li>
+<li><strong>The min-heap scheduler (MC.2).</strong> It removes the lost-edge bug, but it would still
+guess the phase.</li>
+<li><strong>Matching zero-delay RTL simulation.</strong> The order in which a divider and its flops
+update there is an artefact of the event queue. Cosim runs synthesised and placed
+netlists, where hold timing decides it.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0003--opentimer-as-in-process-reference-sta"><a class="header" href="#decision-0003--opentimer-as-in-process-reference-sta">Decision 0003 — OpenTimer as in-process reference STA</a></h1>
 <p><strong>Status:</strong> Superseded (2026-05-01). Spike (<code>../spikes/opentimer-sky130.md</code>) failed Q2 — OpenTimer’s input pipeline cannot handle real OpenROAD-flow <code>.v</code>/<code>.spef</code> for SKY130 designs with bus ports. Fallback is OpenSTA subprocess validation only (Decision 0001); a future ADR may revisit libreda-sta or an in-house walker if an in-process reference is wanted later.</p>
-<h2 id="context-24"><a class="header" href="#context-24">Context</a></h2>
+<h2 id="context-25"><a class="header" href="#context-25">Context</a></h2>
 <p>Jacquard needs an in-process reference STA path to:</p>
 <ul>
 <li>Validate SDF-derived timing against an independent computation at load time and on demand (requirement R2 in <code>timing-correctness.md</code>).</li>
@@ -11794,7 +11878,7 @@ per dispatch as one encoder each.</li>
 <li><strong>Tatum</strong> (MIT, C++). Analysis engine only; does not parse Liberty/SDF/Verilog. Using Tatum would require supplying our own parsers, so it does not solve the problem directly.</li>
 <li><strong>In-house Rust walker.</strong> Author-shared blind spots with Jacquard’s main pipeline reduce the independence benefit.</li>
 </ul>
-<h2 id="decision-23"><a class="header" href="#decision-23">Decision</a></h2>
+<h2 id="decision-24"><a class="header" href="#decision-24">Decision</a></h2>
 <p><strong>Subject to the spike’s success</strong>, OpenTimer becomes Jacquard’s in-process reference STA, integrated via C++ FFI (<code>bindgen</code> or equivalent).</p>
 <ul>
 <li>Linked directly; MIT licence satisfies <code>project-scope.md</code>.</li>
@@ -11802,7 +11886,7 @@ per dispatch as one encoder each.</li>
 <li>Emits timing IR (per Decision 0002) so its output is directly diffable against Jacquard’s SDF-derived IR.</li>
 </ul>
 <p>Spike criteria in <code>../spikes/opentimer-sky130.md</code>. On spike failure, fallback is to drop the in-process reference entirely and rely on OpenSTA subprocess validation (Decision 0001). This weakens per-PR feedback on timing correctness but is not fatal.</p>
-<h2 id="consequences-24"><a class="header" href="#consequences-24">Consequences</a></h2>
+<h2 id="consequences-25"><a class="header" href="#consequences-25">Consequences</a></h2>
 <ul>
 <li>C++ FFI dependency; <code>bindgen</code>-generated bindings; build complexity rises modestly.</li>
 <li>Direct linking preserves permissive licensing (MIT).</li>
@@ -11976,7 +12060,7 @@ it’s the surrounding ecosystem that doesn’t.</p>
 <p>Q3 (cross-check vs OpenSTA) and Q4 (correlation with Jacquard’s
 <code>timing-analysis</code>) both depend on OpenTimer producing arrivals. With Q2
 unable to produce a single path, they’re moot for this spike.</p>
-<h3 id="decision-24"><a class="header" href="#decision-24">Decision</a></h3>
+<h3 id="decision-25"><a class="header" href="#decision-25">Decision</a></h3>
 <p><strong>Decision 0003 → Superseded.</strong> Per the spike’s decision matrix
 (“Fail on any → Decision 0003 → Superseded. Fall back to OpenSTA-subprocess-only
 validation”), the right move is to retire the in-process-OpenTimer plan
@@ -12712,6 +12796,57 @@ launch cost.</li>
 also lets iterations overlap, so the per-barrier figure is approximate.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="spike--which-edge-does-a-divided-clock-land-on"><a class="header" href="#spike--which-edge-does-a-divided-clock-land-on">Spike — which edge does a divided clock land on?</a></h1>
+<p><strong>Status:</strong> Executed 2026-12-27 on the CPU backend and Icarus Verilog.
+<strong>Answer:</strong> cosim puts a divided clock’s edges half a parent cycle late, and on the
+wrong parent edge for some reset lengths. A phase offset can correct one reset length
+at a time, and a large enough offset stops the clock altogether.</p>
+<p>The design and testbench are in <code>divided-clock-edges/</code> next to this doc. <code>run.sh</code>
+prints the reference tables.</p>
+<h2 id="question-1"><a class="header" href="#question-1">Question</a></h2>
+<p>Cosim cuts an on-die divider out of the clock path and schedules the divided clock as a
+separate domain (<a href="https://github.com/gpu-eda/Jacquard/issues/185">#185</a>). Does a signal
+crossing between the two clocks get sampled as it would be on the chip?</p>
+<p><code>tests/derived_clock</code> can’t tell. It checks that a counter on the divided clock runs at
+half rate, and nothing in it crosses between the clocks.</p>
+<h2 id="method-1"><a class="header" href="#method-1">Method</a></h2>
+<p>A 2-bit counter <code>fast</code> runs on <code>clk</code>. <code>slow</code> samples it on the rising edge of <code>clkdiv</code>,
+which is <code>clk</code> divided by 2, and <code>back</code> samples <code>slow</code> on <code>clk</code>. Each case was run after 4 and after 5 reset
+cycles, because the divider’s phase follows its reset.</p>
+<p>Icarus gives two references. With no flop delay, the divider’s output changes before
+the flops it clocks sample, so <code>slow</code> takes the <em>new</em> value of <code>fast</code>. With 500 ps on
+the data flops and none on the divider, <code>slow</code> takes the <em>old</em> value. The second is what
+a chip does when it meets hold timing between the two clocks.</p>
+<h2 id="results-1"><a class="header" href="#results-1">Results</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Cosim setup</th><th>4 reset cycles</th><th>5 reset cycles</th></tr>
+</thead>
+<tbody>
+<tr><td>No phase offset (today’s default)</td><td>half a <code>clk</code> cycle late</td><td>half a <code>clk</code> cycle late, after <code>clkdiv</code> <em>falls</em></td></tr>
+<tr><td>Offset of 1 <code>clk</code> half-period</td><td>on <code>clkdiv</code> falling</td><td>matches the delayed reference</td></tr>
+<tr><td>Offset of 3 <code>clk</code> half-periods</td><td><code>clkdiv</code> domain never rises</td><td><code>clkdiv</code> domain never rises</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li><strong>Late.</strong> <code>MultiClockScheduler</code> starts every domain with a falling edge at time zero.
+A ÷2 domain therefore rises on its parent’s falling edge. With 4 reset cycles, that
+gives <code>slow</code> the values of the zero-delay reference.</li>
+<li><strong>Wrong edge.</strong> The schedule is fixed before the run, and the divider’s phase depends
+on when it leaves reset. The two agree only by chance.</li>
+<li><strong>Never rises.</strong> <code>MultiClockScheduler::new</code> skips ticks before a domain’s offset. The
+schedule repeats, so a skipped edge is lost in every period, not only the first.</li>
+</ul>
+<p>The committed design also samples on the falling edge of <code>clkdiv</code> and resets the
+divider while its output is high. Those two were run only in Icarus. The reset produces a falling edge.</p>
+<h2 id="the-c64"><a class="header" href="#the-c64">The C64</a></h2>
+<p><code>clk32</code> is <code>clk_pad</code> divided by 2, declared with <code>create_generated_clock</code> and no timing
+exception between the two, so its sign-off assumes the old value is sampled. The divider
+drives only its own clock tree, so the wrong-edge case doesn’t arise. The half-cycle
+offset does, at every crossing between the <code>clk_pad</code> and <code>clk32</code> flops.</p>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="spike--architecture-documentation-redesign"><a class="header" href="#spike--architecture-documentation-redesign">Spike — Architecture documentation redesign</a></h1>
 <p><strong>Status:</strong> adopted. The foundation landed in #227 (2026-07-21) and the
 migration in #232 (2026-10-20). The body below is the proposal as explored;
@@ -13425,6 +13560,11 @@ slow island has no edges in the window.</li>
 <li>Treat the boundary as a small mailbox (source-island outputs read by
 destination-island reads) rather than a global state vector.</li>
 </ul>
+<p>Islands here are the domains of clocks that come from outside the design. A clock
+divided on the die is its parent with an enable
+(<a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027</a>). Skipping its logic on the edges it doesn’t use is Phase 7 of the
+<a href="#small-design-cosim-throughput">small-design cosim throughput plan</a>, not part of this
+plan.</p>
 <p>This is essentially <strong>functional partitioning</strong> for parallel discrete-event
 simulation, but the GPU dataflow model gets <em>more</em> benefit than a CPU sim
 because batched dataflow is exactly what a fast island’s run-ahead window
@@ -13554,6 +13694,11 @@ partition each island’s script across GPU blocks independently.</p>
 point on every edge of either side; MC.1’s metadata identifies these so the
 runtime knows when batching can extend.</p>
 <h3 id="mc5--record-and-replay-with-divergence-detection"><a class="header" href="#mc5--record-and-replay-with-divergence-detection">MC.5 — Record-and-replay with divergence detection</a></h3>
+<p>Checkpoints and the log of CPU-model overrides are
+<a href="#decision-0024--cosim-traces-from-checkpoints-and-replay">Decision 0024</a>, planned as
+Phase 5 of the <a href="#small-design-cosim-throughput">small-design cosim throughput plan</a>.
+This phase adds what a regression run needs on top: comparing a run’s outputs with a
+recording.</p>
 <p>Add <code>--record-stimulus</code> to cosim that emits a complete tick-by-tick input
 VCD and a per-tick output checksum. Add <code>--replay-stimulus</code> to sim (or a
 new mode) that consumes the VCD, runs at line-rate, and verifies the
@@ -13697,7 +13842,7 @@ ships moves its present-tense description into the area docs
 <a href="#simulation-engine">simulation engine</a>).</p>
 <h2 id="where-the-c64-run-stands"><a class="header" href="#where-the-c64-run-stands">Where the C64 run stands</a></h2>
 <p>Measured on the M4 Pro on 2026-12-27, after Phase 1 and with deterministic
-partitioning. Details are in <a href="#results-1">Results</a>.</p>
+partitioning. Details are in <a href="#results-2">Results</a>.</p>
 <ul>
 <li><strong>Per-edge wall:</strong> 33.5 µs per scheduler edge without a snapshot consumer, about
 29.9k edges/s, and 34.6 µs with the video tap.</li>
@@ -13926,18 +14071,27 @@ shows what each one is for:</p>
 </tbody>
 </table>
 </div>
+<p>The table describes the chip. Cosim today puts <code>clk32</code>’s edges half a <code>clk_pad</code> cycle
+late, on falling edges, so only one evaluation in four changes no flop.</p>
 <ul>
+<li><strong>Take <code>clk32</code> from its divider first.</strong> <a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027</a>
+derives a divided clock’s edges from the divider flop. It corrects how
+signals cross between the two clocks, and it frees both falling edges.</li>
 <li><strong>Drop the falling-edge evaluations.</strong> No flop uses a falling edge and neither clock
 feeds logic. The evaluation can’t simply be skipped, though. A rising-edge
 evaluation computes outputs from the flop values before the edge, so it is the falling
 one that shows the flash model its new SCK, CSN and data. Without it the flash would
 answer one <code>clk_pad</code> cycle late. Evaluate only the cone of the peripheral-observed
-outputs, from the new flop values, before the flash step. On the C64 that is a few
-dozen gates.</li>
+outputs, from the new flop values, before the flash step. On the C64 that is 57 AND
+gates. A CPU-backend prototype matched a full run over 60,000 edges, with <code>clk32</code> as it
+is today and with its phase corrected (<a href="#dropping-falling-edges-2026-12-27">Results</a>).</li>
 <li><strong>Evaluate only the logic a clock domain needs.</strong> When only <code>clk_pad</code> flops can
 change, run only the partitions that feed them. That is 1,132 of 26,423 gates. It needs
-the partitioner to keep the two domains apart, which is the island idea (MC.1 and MC.4)
-of the <a href="#multi-clock-and-stimulus-architecture--exploratory-roadmap">multi-clock plan</a>.</li>
+the partitioner to group logic by the clock or enable of the flops it feeds, and the
+GPU to choose the group from the divider’s state on each edge. This is the part of the
+<a href="#multi-clock-and-stimulus-architecture--exploratory-roadmap">multi-clock plan</a>’s island idea that a design
+with one external clock needs, and it is planned here. Phase 8 extends it to ordinary
+clock enables.</li>
 <li><strong>Fall back when a run observes more.</strong> An output VCD, a trace or a bus monitor sees
 the settled outputs on every edge, so such a run keeps every evaluation unless its
 nets are in the evaluated cone. Timing arrivals and X-masks must match too.</li>
@@ -13972,12 +14126,13 @@ netlists for depth and major-stage count against post-PnR.</li>
 <tr><td>Selecting a kernel variant without timing and X work, if revisited</td><td>4</td><td>New record</td></tr>
 <tr><td>Single-threadgroup persistent kernel, if built</td><td>4</td><td>New record</td></tr>
 <tr><td>Traces from checkpoints and replay; live consumers become GPU device models</td><td>5</td><td>New record; narrows <a href="#decision-0022--flow-controlled-external-io-across-the-batch-boundary">Decision 0022</a>’s per-tap projection to a fallback</td></tr>
-<tr><td>Edge elision and negedge folding in the scheduler</td><td>7</td><td>Amends Decision 0017’s scheduler section</td></tr>
+<tr><td>Clocks made inside the design come from design state, not the scheduler</td><td>7</td><td><a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027</a>, Accepted (partial)</td></tr>
+<tr><td>Dropping evaluations on edges no flop uses</td><td>7</td><td>Amends Decision 0017’s scheduler section</td></tr>
 </tbody>
 </table>
 </div>
 <p>Phase 1 and the raster sink’s config need no decision record.</p>
-<h2 id="results-1"><a class="header" href="#results-1">Results</a></h2>
+<h2 id="results-2"><a class="header" href="#results-2">Results</a></h2>
 <h3 id="phase-0-baseline-2026-12-27"><a class="header" href="#phase-0-baseline-2026-12-27">Phase 0 baseline (2026-12-27)</a></h3>
 <p><code>main</code> at <code>23b63aae</code>, Metal, M4 Pro. Netlist: the C64’s post-fix post-CTS run
 (<code>RUN_2026-07-16_05-38-58/35-openroad-resizertimingpostcts</code>), which boots KERNAL.
@@ -14144,6 +14299,24 @@ the netlist the timings above use. No simulation was run.</p>
 divider flop and the PSRAM controller, which also produces the flash pins. SCK and
 SIO[1:3] come straight from flops. The two chip selects and SIO[0] pass through up to 6
 levels of logic, 17 to 23 gates each.</p>
+<h3 id="dropping-falling-edges-2026-12-27"><a class="header" href="#dropping-falling-edges-2026-12-27">Dropping falling edges (2026-12-27)</a></h3>
+<p>A prototype on the CPU backend replaces each falling-edge evaluation with the cone of the
+flash and PSRAM pins: 57 AND gates fed by 19 flops. Over 60,000 edges of the C64 it was
+compared with a run that evaluates every edge. The whole output state and the SRAMs were
+compared on every rising edge, and the memory pins and the data they return on every edge.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>clk32</code> placement</th><th>Edges that change no flop</th><th>Mismatches with the cone</th><th>Mismatches with no cone</th></tr>
+</thead>
+<tbody>
+<tr><td>As cosim places it today</td><td>1 in 4</td><td>0</td><td>51,461</td></tr>
+<tr><td>Rising with <code>clk_pad</code>, by <code>phase_offset_ps</code></td><td>2 in 4</td><td>0</td><td>50,281</td></tr>
+</tbody>
+</table>
+</div>
+<p>This checks behaviour only. No GPU version exists, so there is no timing, and the
+prototype doesn’t handle X-propagation or arrivals.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="plan-config-driven-ahbapb-bus-transaction-tracing"><a class="header" href="#plan-config-driven-ahbapb-bus-transaction-tracing">Plan: Config-driven AHB/APB bus transaction tracing</a></h1>
 <h2 id="goal-2"><a class="header" href="#goal-2">Goal</a></h2>

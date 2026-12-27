@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-2fdd79ec.js";
+            window.path_to_searchindex_js = "../searchindex-c9aaa186.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-a4ca1b58.js"></script>
+        <script src="../toc-8855019c.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -246,6 +246,11 @@ slow island has no edges in the window.</li>
 <li>Treat the boundary as a small mailbox (source-island outputs read by
 destination-island reads) rather than a global state vector.</li>
 </ul>
+<p>Islands here are the domains of clocks that come from outside the design. A clock
+divided on the die is its parent with an enable
+(<a href="../architecture/decisions/0027-internal-clocks-from-design-state.html">Decision 0027</a>). Skipping its logic on the edges it doesn’t use is Phase 7 of the
+<a href="small-design-cosim-throughput.html">small-design cosim throughput plan</a>, not part of this
+plan.</p>
 <p>This is essentially <strong>functional partitioning</strong> for parallel discrete-event
 simulation, but the GPU dataflow model gets <em>more</em> benefit than a CPU sim
 because batched dataflow is exactly what a fast island’s run-ahead window
@@ -375,6 +380,11 @@ partition each island’s script across GPU blocks independently.</p>
 point on every edge of either side; MC.1’s metadata identifies these so the
 runtime knows when batching can extend.</p>
 <h3 id="mc5--record-and-replay-with-divergence-detection"><a class="header" href="#mc5--record-and-replay-with-divergence-detection">MC.5 — Record-and-replay with divergence detection</a></h3>
+<p>Checkpoints and the log of CPU-model overrides are
+<a href="../architecture/decisions/0024-traces-from-checkpoints.html">Decision 0024</a>, planned as
+Phase 5 of the <a href="small-design-cosim-throughput.html">small-design cosim throughput plan</a>.
+This phase adds what a regression run needs on top: comparing a run’s outputs with a
+recording.</p>
 <p>Add <code>--record-stimulus</code> to cosim that emits a complete tick-by-tick input
 VCD and a per-tick output checksum. Add <code>--replay-stimulus</code> to sim (or a
 new mode) that consumes the VCD, runs at line-rate, and verifies the
