@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-2fa3d9bc.js";
+            window.path_to_searchindex_js = "searchindex-24f59bd6.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-16af8146.js"></script>
+        <script src="toc-8d6f91d8.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -3283,6 +3283,109 @@ unaffected; folding it onto this general mechanism is a planned
 follow-up.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="raster-sinks-video-from-a-design"><a class="header" href="#raster-sinks-video-from-a-design">Raster sinks: video from a design</a></h1>
+<p>A raster sink turns a design’s pixel outputs into video frames while <code>jacquard cosim</code> runs.
+It sends the frames over a UNIX socket, writes a checksum for each one to a log, or both.
+The frames are assembled on the GPU, so a run with a raster sink keeps
+<a href="#skipped-edges">skipping edges</a> and doesn’t copy the design’s
+state to the CPU on every edge.</p>
+<p>Raster sinks only observe. They never drive the design.</p>
+<h2 id="configuring-a-sink"><a class="header" href="#configuring-a-sink">Configuring a sink</a></h2>
+<p>Add <code>raster_sinks</code> to <code>sim_config.json</code>. A run can have up to four.</p>
+<pre><code class="language-json">"raster_sinks": [
+    {
+        "name": "video",
+        "strobe": "video.pixel_enable",
+        "hsync": "hsync",
+        "vsync": "vsync",
+        "data": ["colour[0]", "colour[1]", "colour[2]", "colour[3]"],
+        "max_width": 520,
+        "max_height": 320,
+        "socket": "/tmp/video.sock",
+        "frame_log": "build/frames.jsonl"
+    }
+]
+</code></pre>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Field</th><th>Required</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>name</code></td><td>yes</td><td>Label in messages and in the frame log.</td></tr>
+<tr><td><code>strobe</code></td><td>yes</td><td>Net that rises once per pixel. The sink samples the other nets on that edge.</td></tr>
+<tr><td><code>hsync</code>, <code>vsync</code></td><td>yes</td><td>Nets that go active at the start of each line and each frame.</td></tr>
+<tr><td><code>hsync_active_low</code>, <code>vsync_active_low</code></td><td>no</td><td>Set to <code>true</code> for sync signals that are active at 0.</td></tr>
+<tr><td><code>data</code></td><td>yes</td><td>The pixel’s bits, least significant first. 1 to 8 nets.</td></tr>
+<tr><td><code>max_width</code>, <code>max_height</code></td><td>yes</td><td>Most pixels per line and lines per frame, with blanking included.</td></tr>
+<tr><td><code>min_pixels</code></td><td>no</td><td>Frames with fewer pixels are discarded. The default is half of <code>max_width * max_height</code>, and the minimum is 128.</td></tr>
+<tr><td><code>socket</code></td><td>no</td><td>UNIX socket to listen on.</td></tr>
+<tr><td><code>frame_log</code></td><td>no</td><td>File for one JSON line per frame.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Net names resolve as they do for <a href="#in-design-signal-tracing---trace-signals"><code>--trace-signals</code></a>. A net that doesn’t
+resolve stops the run. A data net that’s tied to a constant keeps its place in the pixel.</p>
+<h2 id="what-a-frame-contains"><a class="header" href="#what-a-frame-contains">What a frame contains</a></h2>
+<p>A frame runs from one rising <code>vsync</code> to the next, and a line from one rising <code>hsync</code> to the
+next. The frame therefore includes blanking, and its first column is the first pixel of
+<code>hsync</code>. Its width is that of its longest line, and shorter lines are filled with 0. If
+<code>vsync</code> rises partway through a line, that line is split between two frames, which makes each
+frame one row taller.</p>
+<ul>
+<li>Pixels before the first <code>vsync</code> are ignored, because their place in the frame isn’t known.
+A run that starts while <code>vsync</code> is active waits for the next one.</li>
+<li>Pixels outside <code>max_width</code> × <code>max_height</code> are left out and counted in <code>dropped</code>.</li>
+<li>Frames with fewer than <code>min_pixels</code> are left out and counted at the end of the run. Sync
+signals are often noise until the design has programmed its video chip.</li>
+<li>With <code>--xprop</code>, an unknown bit has its two-state value.</li>
+</ul>
+<h2 id="watching-live"><a class="header" href="#watching-live">Watching live</a></h2>
+<p><code>scripts/raster_view.py</code> shows the frames in a window. It needs only Python’s standard
+library, with tkinter for the window. Start it before or after cosim.</p>
+<pre><code class="language-bash">python3 scripts/raster_view.py /tmp/video.sock
+python3 scripts/raster_view.py /tmp/video.sock --headless       # print a line per frame
+python3 scripts/raster_view.py /tmp/video.sock --ppm-dir out/   # save each frame
+</code></pre>
+<p>Colours are shades of grey unless you pass <code>--palette c64</code>, which uses a pixel’s low 4 bits.</p>
+<p>Cosim never waits for the viewer during a run. If a frame finishes while the viewer is still
+reading the last one, it’s left out of the socket, and the frame numbers show the gap. The
+frame log has every frame.</p>
+<h2 id="socket-format"><a class="header" href="#socket-format">Socket format</a></h2>
+<p>Cosim listens on <code>socket</code> and serves one client at a time. Each frame is a 40-byte header and
+then its pixels. All numbers are little-endian.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Offset</th><th>Type</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td>0</td><td>4 bytes</td><td><code>JQRF</code></td></tr>
+<tr><td>4</td><td>u32</td><td>Frame number, from 0</td></tr>
+<tr><td>8</td><td>u64</td><td>Scheduler edge that ended the frame</td></tr>
+<tr><td>16</td><td>u32</td><td>Width</td></tr>
+<tr><td>20</td><td>u32</td><td>Height</td></tr>
+<tr><td>24</td><td>u32</td><td>Bits per pixel</td></tr>
+<tr><td>28</td><td>u32</td><td>Pixels dropped</td></tr>
+<tr><td>32</td><td>u32</td><td>CRC-32 of the pixels</td></tr>
+<tr><td>36</td><td>u32</td><td>Bytes of pixels that follow, <code>width * height</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>A pixel is one byte, and rows follow each other without padding.</p>
+<h2 id="testing-against-known-frames"><a class="header" href="#testing-against-known-frames">Testing against known frames</a></h2>
+<p>The frame log has one line per frame:</p>
+<pre><code class="language-json">{"crc32":"f06497b2","dropped":0,"end_edge":1806,"frame":0,"height":12,"sink":"video","width":24}
+</code></pre>
+<p><code>crc32</code> is the common CRC-32, as in Python’s <code>zlib.crc32</code>, over the same bytes as the
+socket’s pixels. It’s the same on every backend, so a test can check frames without storing
+images. <code>tests/raster_sink/</code> is a worked example.</p>
+<h2 id="checkpoints"><a class="header" href="#checkpoints">Checkpoints</a></h2>
+<p>A <a href="#cosim-checkpoints">checkpoint</a> includes the unfinished frame, and a restored run continues it.
+The run must sample the same nets, as it must for traced nets. If only a sink’s sizes,
+polarities or name differ, the sinks wait for the next <code>vsync</code> and count frames from 0. The
+frame log starts afresh on each run.</p>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="cosim-perf-report---cosim-perf-json"><a class="header" href="#cosim-perf-report---cosim-perf-json">Cosim Perf Report (<code>--cosim-perf-json</code>)</a></h1>
 <h2 id="overview-4"><a class="header" href="#overview-4">Overview</a></h2>
 <p><code>jacquard cosim</code> reports a per-edge timing breakdown of the co-simulation
@@ -3396,7 +3499,7 @@ you care about pays for the boot once. Every later run starts from the
 checkpoint.</p>
 <p>The design is <a href="#decision-0024--cosim-traces-from-checkpoints-and-replay">Decision 0024</a>. How the runtime captures
 and restores state is under “Checkpoints” in
-<a href="#checkpoints">Cosim runtime</a>.</p>
+<a href="#checkpoints-1">Cosim runtime</a>.</p>
 <h2 id="taking-a-checkpoint"><a class="header" href="#taking-a-checkpoint">Taking a checkpoint</a></h2>
 <pre><code class="language-sh">jacquard cosim design.v --config sim_config.json \
     --max-clock-edges 100000 \
@@ -3492,7 +3595,8 @@ resumed run uses the same <code>--trace-signals</code> list as the run that wrot
 checkpoint. Tracing other nets from an existing checkpoint is what the replay half of
 Decision 0024 needs, and it isn’t built.</p>
 <p>Signal-stream taps keep running after a restore, but an <code>every</code> tap restarts its
-counter, so its sampling phase can differ from an uninterrupted run.</p>
+counter, so its sampling phase can differ from an uninterrupted run. A
+<a href="#checkpoints">raster sink</a> continues its unfinished frame.</p>
 <p>The events JSON (<code>output_events</code>), the UART output summary and the bus-trace CSV
 cover only the edges the current run simulated.</p>
 <div style="break-before: page; page-break-before: always;"></div>
@@ -6797,9 +6901,9 @@ that justifies the fixed size, are in <a href="#decision-0017--cosim-execution-m
 <h2 id="skipped-edges"><a class="header" href="#skipped-edges">Skipped edges</a></h2>
 <p>In a design whose flops all use the rising edge, half of the scheduler edges change no
 flop. Cosim finds those edges at startup and doesn’t evaluate the design for them. The
-memory models still need the pins that settle on such an edge, so the memory kernel of the
-edge before evaluates the logic behind those pins from the new flop values, then steps
-each model once more. On the C64 that logic is 57 AND gates out of 26,423.</p>
+memory models and raster sinks still need the pins that settle on such an edge. The kernel
+<code>gpu_model_step</code> of the edge before evaluates the logic behind those pins from the new flop
+values, then steps each model once more. On the C64 that logic is 57 AND gates out of 26,423.</p>
 <p><code>src/sim/cosim/edge_skip.rs</code> holds the rules and builds the logic as a flat list of gates.
 <code>csrc/peripherals/output_cone.h</code> evaluates it on every backend. The first edge and the last
 two edges of a batch are always evaluated, so the state between batches, checkpoints
@@ -6851,12 +6955,17 @@ structs live in <code>csrc/peripherals/qspi_memory.h</code>, a portable C++ head
 <code>csrc/spiflash_model.cc</code> all include. <code>csrc/peripherals/jq_portable.h</code> maps Metal
 address spaces and function qualifiers onto macros (<code>JQ_DEVICE</code>, <code>JQ_CONSTANT</code>,
 <code>JQ_THREAD</code>, <code>JQ_FN</code>). The kernels <code>gpu_apply_flash_din</code> and
-<code>gpu_flash_model_step</code> only bind buffers and call <code>jq_qspi_apply_din_all</code> and
-<code>jq_qspi_model_step_all</code>. The CPU backend steps each memory through
+<code>gpu_model_step</code> only bind buffers and call <code>jq_qspi_apply_din_all</code> and
+<code>jq_model_step</code>, which steps every memory with <code>jq_qspi_model_step_all</code>. The CPU backend steps each memory through
 <code>CppSpiFlash::edge_step</code>, which runs the same <code>jq_qspi_edge_step</code>. The header
 <code>static_assert</code>s the size and every field offset of each shared struct, and the
 <code>#[repr(C)]</code> mirrors in <code>src/sim/cosim/mod.rs</code> assert the same numbers. The
 approach is <a href="#decision-0023--single-source-gpu-peripherals-in-a-portable-c-header">Decision 0023</a>.</p>
+<p><a href="#raster-sinks-video-from-a-design">Raster sinks</a> follow the same pattern. <code>csrc/peripherals/raster_sink.h</code>
+assembles frames from a design’s pixel outputs into a ring of eight buffers per sink, and
+<code>src/sim/cosim/raster_sink.rs</code> hands finished frames to a socket and a log between batches.
+<code>gpu_model_step</code> runs the memories and the sinks in one dispatch, from
+<code>csrc/peripherals/model_step.h</code>.</p>
 <p>With one source, cross-backend equivalence can’t catch a bug in the QSPI model.
 <code>src/testbench/qspi_differential.rs</code> checks it instead: it drives the host build
 and a protocol-level reference written separately in Rust with the same
@@ -6888,7 +6997,7 @@ needed. This is the only channel out of the batch today, and it is the GPU→CPU
 half of the <a href="#implementation-status-3">flow-controlled I/O work</a>. When VCD output
 is on, a separate per-edge snapshot ring lets a batch stay larger than one edge
 without a CPU read after every edge.</p>
-<h2 id="checkpoints"><a class="header" href="#checkpoints">Checkpoints</a></h2>
+<h2 id="checkpoints-1"><a class="header" href="#checkpoints-1">Checkpoints</a></h2>
 <p>A checkpoint saves the whole simulation state between two batches, and a later
 run restores it and carries on as if it had never stopped. The user guide is
 <a href="#cosim-checkpoints">Cosim Checkpoints</a>. The design is
@@ -6896,7 +7005,7 @@ run restores it and carries on as if it had never stopped. The user guide is
 <p>Checkpoints are taken at batch boundaries only. When one is due, the batch is
 clipped to end on that edge, so nothing is captured mid-batch. The capture runs
 after the ring drains, so no decoded UART byte or bus beat is in flight.</p>
-<p>The state comes from three places:</p>
+<p>The state comes from four places:</p>
 <ul>
 <li><strong>The design state and SRAM</strong> are saved by the orchestration through
 <code>checkpoint::DesignLayout</code>, keyed by the AIG pins in the script’s <code>input_map</code>
@@ -6911,6 +7020,8 @@ backing store, the ring buffers with their write heads, and the host-side ring
 read cursors. A backend names and lays out its own blobs, so a checkpoint
 restores only on the backend that wrote it. CpuBackend saves the
 <code>FlashState</code> of each host model, the same struct the GPU kernels use.</li>
+<li><strong>Raster sinks</strong> save their state and frame ring through <code>RasterSinks::save</code>, along with
+their config. A run whose sinks differ still restores, and its sinks start afresh.</li>
 <li><strong>The CPU models</strong> save JSON through <code>PeripheralModel::save_state</code>. The default
 returns <code>None</code>, and a run that registers a model without support refuses to
 checkpoint or restore.</li>
@@ -6961,7 +7072,7 @@ visibility must set <code>is_active()</code> and pay the single-edge dispatch.</
 <h2 id="implementation-status-3"><a class="header" href="#implementation-status-3">Implementation status</a></h2>
 <p>Built and in use: batch dispatch, the multi-clock scheduler, all four backends
 with cross-backend equivalence, the CPU and GPU peripheral tiers (1 and 2), plural
-configs, the interactive JTAG server, checkpoint and restore, and skipped edges. These are the sections above without a
+configs, the interactive JTAG server, checkpoint and restore, skipped edges, and raster sinks. These are the sections above without a
 “not yet.”</p>
 <p>Decided but not yet built:</p>
 <ul>
@@ -14140,7 +14251,7 @@ models 5%.</li>
 </ul>
 <p>Each edge is 5 dependent dispatches on the C64: <code>state_prep</code>,
 <code>gpu_apply_flash_din</code>, two major stages of <code>simulate_v1_stage</code>, and
-<code>gpu_flash_model_step</code>. <code>gpu_io_step</code> runs only when a UART or bus trace is
+<code>gpu_model_step</code>. <code>gpu_io_step</code> runs only when a UART or bus trace is
 configured.</p>
 <p>The C64 post-CTS netlist has 6.2k flops, all positive-edge (<code>dffq</code>/<code>dffrnq</code>),
 and no negative-edge flops or latches.</p>
@@ -14338,6 +14449,23 @@ part of the merged small-kernel dispatch after Phase 4.</li>
 the colour-index bit order the July run left open.</p>
 <p><strong>Exit:</strong> the C64 renders frames with no snapshot ring enabled; frame CRCs match
 across CPU and Metal; a golden-frame test in CI on a small fixture.</p>
+<p><strong>Built (2026-12-27)</strong>, with these departures. The guide is
+<a href="#raster-sinks-video-from-a-design">Raster sinks</a>.</p>
+<ul>
+<li>The outputs are a socket and a JSONL log of checksums. There’s no PNG output, which
+would have added a dependency. <code>scripts/raster_view.py</code> shows or saves the frames.</li>
+<li>The CPU computes the CRC-32 when it reads a finished frame. It’s the same value, without
+a long loop on one GPU thread.</li>
+<li>Each sink has a ring of eight frames in place of two, because one batch can finish more
+than one small frame. Frames with too few pixels are counted and discarded in place of
+being sent as <code>unstable</code>.</li>
+<li>It runs in the memory kernel in place of the observe kernel, because that’s the one that
+steps models for skipped edges. A run with a raster sink therefore still skips them.</li>
+</ul>
+<p>On the C64 with the bring-up ROM, three frames in a row match the ROM’s expected picture at
+every pixel checked: 64,000 in the display window and 450 in the border bands. The colour
+index bits are therefore in the order <code>chip_core.sv</code> gives. A PAL frame takes 2,515,968
+scheduler edges.</p>
 <h3 id="phase-7--fewer-edges-tier-1"><a class="header" href="#phase-7--fewer-edges-tier-1">Phase 7 — fewer edges (Tier 1)</a></h3>
 <p>This runs alongside Phase 4, because it removes whole evaluations rather than
 trimming one. The C64 makes four evaluations per <code>clk32</code> cycle, one for each <code>clk_pad</code>

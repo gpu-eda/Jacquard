@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-2fa3d9bc.js";
+            window.path_to_searchindex_js = "../searchindex-24f59bd6.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-16af8146.js"></script>
+        <script src="../toc-8d6f91d8.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -331,9 +331,9 @@ that justifies the fixed size, are in <a href="decisions/0017-cosim-execution-mo
 <h2 id="skipped-edges"><a class="header" href="#skipped-edges">Skipped edges</a></h2>
 <p>In a design whose flops all use the rising edge, half of the scheduler edges change no
 flop. Cosim finds those edges at startup and doesn’t evaluate the design for them. The
-memory models still need the pins that settle on such an edge, so the memory kernel of the
-edge before evaluates the logic behind those pins from the new flop values, then steps
-each model once more. On the C64 that logic is 57 AND gates out of 26,423.</p>
+memory models and raster sinks still need the pins that settle on such an edge. The kernel
+<code>gpu_model_step</code> of the edge before evaluates the logic behind those pins from the new flop
+values, then steps each model once more. On the C64 that logic is 57 AND gates out of 26,423.</p>
 <p><code>src/sim/cosim/edge_skip.rs</code> holds the rules and builds the logic as a flat list of gates.
 <code>csrc/peripherals/output_cone.h</code> evaluates it on every backend. The first edge and the last
 two edges of a batch are always evaluated, so the state between batches, checkpoints
@@ -385,12 +385,17 @@ structs live in <code>csrc/peripherals/qspi_memory.h</code>, a portable C++ head
 <code>csrc/spiflash_model.cc</code> all include. <code>csrc/peripherals/jq_portable.h</code> maps Metal
 address spaces and function qualifiers onto macros (<code>JQ_DEVICE</code>, <code>JQ_CONSTANT</code>,
 <code>JQ_THREAD</code>, <code>JQ_FN</code>). The kernels <code>gpu_apply_flash_din</code> and
-<code>gpu_flash_model_step</code> only bind buffers and call <code>jq_qspi_apply_din_all</code> and
-<code>jq_qspi_model_step_all</code>. The CPU backend steps each memory through
+<code>gpu_model_step</code> only bind buffers and call <code>jq_qspi_apply_din_all</code> and
+<code>jq_model_step</code>, which steps every memory with <code>jq_qspi_model_step_all</code>. The CPU backend steps each memory through
 <code>CppSpiFlash::edge_step</code>, which runs the same <code>jq_qspi_edge_step</code>. The header
 <code>static_assert</code>s the size and every field offset of each shared struct, and the
 <code>#[repr(C)]</code> mirrors in <code>src/sim/cosim/mod.rs</code> assert the same numbers. The
 approach is <a href="decisions/0023-single-source-peripherals.html">Decision 0023</a>.</p>
+<p><a href="../raster-sinks.html">Raster sinks</a> follow the same pattern. <code>csrc/peripherals/raster_sink.h</code>
+assembles frames from a design’s pixel outputs into a ring of eight buffers per sink, and
+<code>src/sim/cosim/raster_sink.rs</code> hands finished frames to a socket and a log between batches.
+<code>gpu_model_step</code> runs the memories and the sinks in one dispatch, from
+<code>csrc/peripherals/model_step.h</code>.</p>
 <p>With one source, cross-backend equivalence can’t catch a bug in the QSPI model.
 <code>src/testbench/qspi_differential.rs</code> checks it instead: it drives the host build
 and a protocol-level reference written separately in Rust with the same
@@ -430,7 +435,7 @@ run restores it and carries on as if it had never stopped. The user guide is
 <p>Checkpoints are taken at batch boundaries only. When one is due, the batch is
 clipped to end on that edge, so nothing is captured mid-batch. The capture runs
 after the ring drains, so no decoded UART byte or bus beat is in flight.</p>
-<p>The state comes from three places:</p>
+<p>The state comes from four places:</p>
 <ul>
 <li><strong>The design state and SRAM</strong> are saved by the orchestration through
 <code>checkpoint::DesignLayout</code>, keyed by the AIG pins in the script’s <code>input_map</code>
@@ -445,6 +450,8 @@ backing store, the ring buffers with their write heads, and the host-side ring
 read cursors. A backend names and lays out its own blobs, so a checkpoint
 restores only on the backend that wrote it. CpuBackend saves the
 <code>FlashState</code> of each host model, the same struct the GPU kernels use.</li>
+<li><strong>Raster sinks</strong> save their state and frame ring through <code>RasterSinks::save</code>, along with
+their config. A run whose sinks differ still restores, and its sinks start afresh.</li>
 <li><strong>The CPU models</strong> save JSON through <code>PeripheralModel::save_state</code>. The default
 returns <code>None</code>, and a run that registers a model without support refuses to
 checkpoint or restore.</li>
@@ -495,7 +502,7 @@ visibility must set <code>is_active()</code> and pay the single-edge dispatch.</
 <h2 id="implementation-status"><a class="header" href="#implementation-status">Implementation status</a></h2>
 <p>Built and in use: batch dispatch, the multi-clock scheduler, all four backends
 with cross-backend equivalence, the CPU and GPU peripheral tiers (1 and 2), plural
-configs, the interactive JTAG server, checkpoint and restore, and skipped edges. These are the sections above without a
+configs, the interactive JTAG server, checkpoint and restore, skipped edges, and raster sinks. These are the sections above without a
 “not yet.”</p>
 <p>Decided but not yet built:</p>
 <ul>

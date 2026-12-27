@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-2fa3d9bc.js";
+            window.path_to_searchindex_js = "../searchindex-24f59bd6.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-16af8146.js"></script>
+        <script src="../toc-8d6f91d8.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -207,7 +207,7 @@ models 5%.</li>
 </ul>
 <p>Each edge is 5 dependent dispatches on the C64: <code>state_prep</code>,
 <code>gpu_apply_flash_din</code>, two major stages of <code>simulate_v1_stage</code>, and
-<code>gpu_flash_model_step</code>. <code>gpu_io_step</code> runs only when a UART or bus trace is
+<code>gpu_model_step</code>. <code>gpu_io_step</code> runs only when a UART or bus trace is
 configured.</p>
 <p>The C64 post-CTS netlist has 6.2k flops, all positive-edge (<code>dffq</code>/<code>dffrnq</code>),
 and no negative-edge flops or latches.</p>
@@ -405,6 +405,23 @@ part of the merged small-kernel dispatch after Phase 4.</li>
 the colour-index bit order the July run left open.</p>
 <p><strong>Exit:</strong> the C64 renders frames with no snapshot ring enabled; frame CRCs match
 across CPU and Metal; a golden-frame test in CI on a small fixture.</p>
+<p><strong>Built (2026-12-27)</strong>, with these departures. The guide is
+<a href="../raster-sinks.html">Raster sinks</a>.</p>
+<ul>
+<li>The outputs are a socket and a JSONL log of checksums. There’s no PNG output, which
+would have added a dependency. <code>scripts/raster_view.py</code> shows or saves the frames.</li>
+<li>The CPU computes the CRC-32 when it reads a finished frame. It’s the same value, without
+a long loop on one GPU thread.</li>
+<li>Each sink has a ring of eight frames in place of two, because one batch can finish more
+than one small frame. Frames with too few pixels are counted and discarded in place of
+being sent as <code>unstable</code>.</li>
+<li>It runs in the memory kernel in place of the observe kernel, because that’s the one that
+steps models for skipped edges. A run with a raster sink therefore still skips them.</li>
+</ul>
+<p>On the C64 with the bring-up ROM, three frames in a row match the ROM’s expected picture at
+every pixel checked: 64,000 in the display window and 450 in the border bands. The colour
+index bits are therefore in the order <code>chip_core.sv</code> gives. A PAL frame takes 2,515,968
+scheduler edges.</p>
 <h3 id="phase-7--fewer-edges-tier-1"><a class="header" href="#phase-7--fewer-edges-tier-1">Phase 7 — fewer edges (Tier 1)</a></h3>
 <p>This runs alongside Phase 4, because it removes whole evaluations rather than
 trimming one. The C64 makes four evaluations per <code>clk32</code> cycle, one for each <code>clk_pad</code>

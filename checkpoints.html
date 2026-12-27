@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-2fa3d9bc.js";
+            window.path_to_searchindex_js = "searchindex-24f59bd6.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-16af8146.js"></script>
+        <script src="toc-8d6f91d8.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -281,7 +281,8 @@ resumed run uses the same <code>--trace-signals</code> list as the run that wrot
 checkpoint. Tracing other nets from an existing checkpoint is what the replay half of
 Decision 0024 needs, and it isn’t built.</p>
 <p>Signal-stream taps keep running after a restore, but an <code>every</code> tap restarts its
-counter, so its sampling phase can differ from an uninterrupted run.</p>
+counter, so its sampling phase can differ from an uninterrupted run. A
+<a href="raster-sinks.html#checkpoints">raster sink</a> continues its unfinished frame.</p>
 <p>The events JSON (<code>output_events</code>), the UART output summary and the bus-trace CSV
 cover only the edges the current run simulated.</p>
 
