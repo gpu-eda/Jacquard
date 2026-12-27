@@ -189,12 +189,17 @@ memory, and it costs the same as a `mem_threadgroup` barrier at 256 threads. A
 
 ## Conclusions for a persistent cosim kernel
 
-**The 3 µs per encoder boundary in Jacquard's current cosim isn't a boundary
-cost.** A dependent dispatch costs 0.94–0.98 µs of GPU time at 20–40
+**The 3 µs per encoder boundary in the cosim this spike started from isn't a
+boundary cost.** A dependent dispatch costs 0.94–0.98 µs of GPU time at 20–40
 threadgroups, and the encoder adds nothing. Seven of them come to about 7 µs of
-the 21.7 µs per edge. We infer that the other ~15 µs is the kernels' own
-execution: script fetch, state loads and stores, and the serial single-threadgroup
-helper kernels. We didn't profile that here.
+the 21.7 µs per edge. We infer that the other ~15 µs is the kernels' own execution.
+
+Later profiles of the C64 tapeout support that. `simulate_v1_stage` takes about
+90% of GPU time there, and script bandwidth isn't the limit. The time is latency
+within each boomerang stage, plus arrival-time and X-propagation work that runs
+even when both features are off. The numbers are in the
+[throughput plan](../../../plans/small-design-cosim-throughput.md#results). The
+159-cell design itself hasn't been profiled.
 
 **A multi-threadgroup persistent kernel buys almost nothing on M4 Pro.** The
 best correct grid barrier at N = 20–40 is 0.70 µs with an all-atomic payload, or

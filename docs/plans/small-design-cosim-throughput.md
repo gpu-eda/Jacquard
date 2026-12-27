@@ -19,7 +19,8 @@ ships moves its present-tense description into the area docs
 
 Numbers marked *measured* come from the C64 cosim session of 2026-07-16 (the
 c64-tapeout handoff `c64-cosim-video-tap/2026-07-16_23-55`). Numbers marked
-*estimate* are not measured yet. Phase 0 replaces both with a fresh baseline.
+*estimate* are not measured yet. This section is the starting point. Current
+numbers are in [Results](#results).
 
 - **Per-edge wall:** 56 µs per scheduler edge, about 17.9k edges/s (*measured*).
 - **Edges per C64 cycle:** `clk_pad` is 64 MHz and an on-die ÷2 divider makes the
@@ -31,16 +32,16 @@ c64-tapeout handoff `c64-cosim-video-tap/2026-07-16_23-55`). Numbers marked
   memory models about 15% (*measured*). The per-edge full-state snapshot that the
   VCD and the video tap ride on was about 44% of wall (*measured*).
 - **Fixed overhead floor:** a 159-cell QSPI fixture runs at 21.7 µs/edge
-  (*measured*). That cost is almost all dispatch structure, not logic, so at
-  least a third of the C64's 56 µs is overhead (*estimate*).
+  (*measured*). The Phase 2 spike puts about 7 µs of that down to dependent
+  dispatches.
 
-What the code does per edge. `encode_and_commit_gpu_batch`
-(`src/sim/cosim/metal.rs`) opens a separate compute encoder for `state_prep`,
+What the code did per edge before Phase 1. `encode_and_commit_gpu_batch`
+(`src/sim/cosim/metal.rs`) opened a separate compute encoder for `state_prep`,
 `gpu_apply_flash_din`, each major stage of `simulate_v1_stage`,
 `gpu_flash_model_step` and `gpu_io_step`, plus a blit of the whole state buffer
-when the snapshot ring is on. That's about 7 serially dependent GPU jobs per edge
-and about 7000 per `BATCH_SIZE = 1024` batch. `gpu_io_step` is encoded on every
-edge whether or not any UART or bus trace is configured.
+when the snapshot ring was on. That was about 7 serially dependent GPU jobs per edge
+and about 7000 per `BATCH_SIZE = 1024` batch. `gpu_io_step` was encoded on
+every edge whether or not any UART or bus trace was configured.
 
 The C64 post-CTS netlist has 6.2k flops, all positive-edge (`dffq`/`dffrnq`),
 and no negative-edge flops or latches.
@@ -82,13 +83,13 @@ count, major stages and `state_size`.
 **Exit:** a committed baseline table in this plan that every later phase is
 measured against.
 
-**Deterministic partitioning.** mt-kahypar runs with the `LargeK` preset and no
+**Deterministic partitioning.** The Phase 0 baseline ran mt-kahypar with the `LargeK` preset and no
 seed ([#127](https://github.com/gpu-eda/Jacquard/issues/127)), so partition counts
-and boomerang depths change between runs of the same design. That moves the
-critical path and therefore µs/edge, so benchmarks can't be compared run to
-run. Try the `Deterministic` preset with a fixed seed, with a quality and
-performance sweep across the benchmark designs, before the later phases are
-measured.
+and boomerang depths changed between runs of the same design. That moves the
+critical path and therefore µs/edge.
+[#268](https://github.com/gpu-eda/Jacquard/pull/268) fixes it with the
+`Deterministic` preset and an ordered merge, and later phases are measured with
+that fix.
 
 ### Phase 1 — dispatch overhead (Tier 0)
 
@@ -156,18 +157,18 @@ differential test in CI.
 
 The Phase 2 spike ([Metal grid barrier](../architecture/decisions/spikes/metal-grid-barrier.md))
 measured a dependent dispatch at about 1 µs on the M4 Pro, whether or not it opens
-a new encoder. The C64's 6 dispatches per edge therefore cost about 6 µs of its
-37.4 µs. The other ~30 µs is kernel execution, mostly `simulate_v1_stage`, and that
-is now the target.
+a new encoder. After Phase 1 the C64 has 5 dispatches per edge, which therefore
+cost about 5 µs of its 33.2 µs. The other ~28 µs is kernel execution, mostly
+`simulate_v1_stage`, and that is now the target.
 
 A multi-threadgroup persistent kernel is not worth building. Its grid barrier
 costs 0.7–0.8 µs at 20–40 threadgroups, saving only 1–2 µs per edge, and it
 relies on undocumented fence behaviour and a co-residency limit. A
 single-threadgroup persistent kernel replaces each boundary with a ~31 ns
 `threadgroup_barrier`, but serialises the partitions onto one core. It pays off
-only for designs that fit in one or two partitions; the C64 has 15.
+only for designs that fit in one or two partitions. The C64 has 13.
 
-Script bandwidth was the first hypothesis for the ~30 µs, and the profile in
+Script bandwidth was the first hypothesis for that time, and the profile in
 [Results](#results) killed it. The time
 is about 2 µs per boomerang stage on the critical path, spent on barriers and
 the shuffle gather. Steps:
@@ -188,13 +189,14 @@ the shuffle gather. Steps:
   only fewer.
 - **Fold the small kernels into the stage kernels.** `state_prep` and
   `gpu_apply_flash_din` can run at the head of stage 0, and the flash step and
-  `gpu_io_step` at the tail of the last stage. That removes up to 4 of the 6
-  dependent dispatches, about 4–6 µs, and needs Phase 3's callable peripherals.
+  `gpu_io_step` at the tail of the last stage. On the C64, where Phase 1 already
+  skips `gpu_io_step`, that removes 3 of the 5 dependent dispatches, about 3 µs. It
+  needs Phase 3's callable peripherals.
 - **Single-threadgroup persistent kernel** as an opt-in for one- and
   two-partition designs.
 
-Taking 4–6 µs for folded dispatches off the variant's 23.6 µs/edge puts the C64
-at an estimated 18–20 µs/edge. Getting below that means cutting the remaining
+Taking about 3 µs for folded dispatches off the variant's 23.6 µs/edge puts the
+C64 at an estimated 20–21 µs/edge. Getting below that means cutting the remaining
 per-stage latency.
 
 **Exit:** C64 edges/s against Phase 1, measured on a quiet machine;
@@ -341,7 +343,7 @@ The first `--num-blocks` and `--level-split` sweeps showed two cliffs, 277 µs/e
 at 8 blocks and 927 µs/edge for a three-stage split. Neither reproduced. Other
 GPU jobs were running on the machine at the time, and repeated runs of identical
 configurations varied between 39 and 289 µs/edge under that interference.
-Partitioning also isn't deterministic run to run. Measurements need a quiet
+Partitioning also wasn't deterministic run to run. Measurements need a quiet
 machine, three runs per configuration, and medians.
 
 Re-measured, the cost is linear: about 12 µs plus 2.0 µs per boomerang stage on
