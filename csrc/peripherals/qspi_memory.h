@@ -33,6 +33,7 @@
 #define JQ_PERIPHERALS_QSPI_MEMORY_H
 
 #include "jq_portable.h"
+#include "output_cone.h"
 
 // Max QSPI memory instances in one cosim (mirror MAX_QSPI_MEMS in
 // src/sim/cosim/mod.rs).
@@ -391,6 +392,25 @@ JQ_FN void jq_qspi_model_step_all(
         struct FlashState s = flash_state[f];
         jq_qspi_edge_step(&s, clk, csn, d_out, fm, flash_data + fm->data_offset);
         jq_qspi_store(&flash_state[f], &s);
+    }
+}
+
+// Step every memory for one evaluated edge and the `n_skipped` edges after it,
+// which change no flop (Decision 0028). The pins move once, when the logic
+// behind them sees the flop values that the evaluated edge wrote.
+JQ_FN void jq_qspi_model_step_skipping(
+    JQ_DEVICE uint32_t* states,
+    JQ_DEVICE struct FlashState* flash_state,
+    JQ_CONSTANT const struct FlashModelParamsAll* params,
+    JQ_DEVICE uint8_t* flash_data,
+    JQ_CONSTANT const uint32_t* cone,
+    uint32_t n_skipped
+) {
+    jq_qspi_model_step_all(states, flash_state, params, flash_data);
+    if (n_skipped == 0u) return;
+    jq_output_cone_eval(states, cone);
+    for (uint32_t i = 0; i < n_skipped; i++) {
+        jq_qspi_model_step_all(states, flash_state, params, flash_data);
     }
 }
 

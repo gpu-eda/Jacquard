@@ -207,6 +207,28 @@ void gpu_flash_model_step_cuda(
   checkCudaErrors(cudaGetLastError());
 }
 
+// gpu_flash_model_step_skipping launcher: the step for this edge and the
+// `n_skipped` edges after it that aren't simulated (Decision 0028).
+extern "C"
+void gpu_flash_model_step_skipping_cuda(
+  u32 *states,
+  u8 *flash_state,
+  const u8 *flash_model_params,
+  u8 *flash_data,
+  const u32 *cone,
+  u32 n_skipped
+  )
+{
+  gpu_flash_model_step_skipping<<<1, 1>>>(
+    states,
+    (FlashState *)flash_state,
+    (const FlashModelParamsAll *)flash_model_params,
+    flash_data,
+    cone,
+    n_skipped);
+  checkCudaErrors(cudaGetLastError());
+}
+
 // cosim_snapshot launcher (Stage B): device→device copy of the 2-slot state
 // (`two_slot_words` = 2*state_size u32s) into ring slot `edge_offset`, so each
 // batched edge's [input|output] snapshot survives the next edge overwriting

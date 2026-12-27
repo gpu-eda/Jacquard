@@ -776,6 +776,20 @@ kernel void gpu_flash_model_step(
     jq_qspi_model_step_all(states, flash_state, &params, flash_data);
 }
 
+// gpu_flash_model_step_skipping: gpu_flash_model_step for this edge and the
+// `n_skipped` edges after it, which change no flop and aren't simulated
+// (Decision 0028). Dispatched with one thread.
+kernel void gpu_flash_model_step_skipping(
+    device u32* states [[buffer(0)]],
+    device FlashState* flash_state [[buffer(1)]],
+    constant FlashModelParamsAll& params [[buffer(2)]],
+    device uchar* flash_data [[buffer(3)]],
+    constant u32* cone [[buffer(4)]],
+    constant u32& n_skipped [[buffer(5)]]
+) {
+    jq_qspi_model_step_skipping(states, flash_state, &params, flash_data, cone, n_skipped);
+}
+
 // ── UART Decoder State + Channel (ADR 0013: multi-instance) ─────────────────
 
 #define MAX_UARTS 4

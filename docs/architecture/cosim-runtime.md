@@ -86,6 +86,24 @@ per-edge coupling. This is the `force_single_edge` path; it is correct but slow,
 and it is the exception, not the norm. The why, and the measured batch-utilisation
 that justifies the fixed size, are in [Decision 0017](decisions/0017-cosim-execution-model.md).
 
+## Skipped edges
+
+In a design whose flops all use the rising edge, half of the scheduler edges change no
+flop. Cosim finds those edges at startup and doesn't evaluate the design for them. The
+memory models still need the pins that settle on such an edge, so the memory kernel of the
+edge before evaluates the logic behind those pins from the new flop values, then steps
+each model once more. On the C64 that logic is 57 AND gates out of 26,423.
+
+`src/sim/cosim/edge_skip.rs` holds the rules and builds the logic as a flat list of gates.
+`csrc/peripherals/output_cone.h` evaluates it on every backend. The first edge and the last
+two edges of a batch are always evaluated, so the state between batches, checkpoints
+included, is the same as without skipping. Skipped edges count as edges everywhere.
+
+Cosim evaluates every edge when a VCD, signal stream, UART or bus trace reads them all, or
+when the design breaks one of the rules. The startup log gives the reason, and
+`--no-edge-skipping` turns skipping off. The rules are in
+[Decision 0028](decisions/0028-skip-edges-that-change-no-flop.md).
+
 ## Backends
 
 One orchestration driver runs above a `CosimBackend` trait; each backend owns the
@@ -238,6 +256,8 @@ rising when that flop is updating from 0 to 1, falling from 1 to 0. Its flops ar
 gated by those edges on the parent's tick. A declared net that no flop drives falls back
 to a scheduler domain, and cosim warns that its phase may be wrong.
 
+A clock that the config leaves out never ticks, and cosim warns about it.
+
 ## Constraints
 
 - Synchronous logic only, inherited from the simulation engine.
@@ -251,7 +271,7 @@ to a scheduler domain, and cosim warns that its phase may be wrong.
 
 Built and in use: batch dispatch, the multi-clock scheduler, all four backends
 with cross-backend equivalence, the CPU and GPU peripheral tiers (1 and 2), plural
-configs, the interactive JTAG server, and checkpoint and restore. These are the sections above without a
+configs, the interactive JTAG server, checkpoint and restore, and skipped edges. These are the sections above without a
 "not yet."
 
 Decided but not yet built:
@@ -294,3 +314,5 @@ Scheduling for the larger items lives in
   the future of the batch boundary).
 - [Decision 0026](decisions/0026-metal-cosim-dependent-dispatches.md) — Metal keeps
   dependent dispatches rather than a persistent kernel.
+- [Decision 0028](decisions/0028-skip-edges-that-change-no-flop.md) — when cosim may skip
+  an edge.

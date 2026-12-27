@@ -52,6 +52,7 @@ fn main() {
     cc::Build::new()
         .cpp(true)
         .file("csrc/spiflash_model.cc")
+        .file("csrc/output_cone.cc")
         .include("csrc")
         .compile("spiflash_model");
 

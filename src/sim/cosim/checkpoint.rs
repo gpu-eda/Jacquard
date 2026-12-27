@@ -851,7 +851,14 @@ pub(super) fn design_hash(layout: &DesignLayout, aig: &AIG) -> String {
     }
     // Destructured without `..`, so a new field can't be left out unnoticed.
     h.usize(aig.dffs.len());
-    for (&cell, &DFF { d_iv, en_iv, q }) in &aig.dffs {
+    for (&cell, dff) in &aig.dffs {
+        // `clock_en_iv` is left out: it is a part of `en_iv`.
+        let &DFF {
+            d_iv,
+            en_iv,
+            clock_en_iv: _,
+            q,
+        } = dff;
         for v in [cell, d_iv, en_iv, q] {
             h.usize(v);
         }
@@ -962,10 +969,7 @@ pub(super) fn check_supported(
             m.name()
         )));
     }
-    if let Some(d) = gpio_map.clock_domains.iter().find(|d| {
-        d.clock_input_pos
-            .is_some_and(|p| model_driven_positions.contains(&p))
-    }) {
+    if let Some((d, _)) = gpio_map.model_driven_clocks(model_driven_positions).next() {
         return Err(CheckpointError::Unsupported(format!(
             "clock domain `{}` is driven by a CPU model; its edge flags are patched \
              in place and can't be checkpointed",
@@ -1204,7 +1208,16 @@ mod tests {
                 ..Default::default()
             };
             let (d_iv, en_iv, q) = (4 << 1, 2 << 1, 3);
-            aig.dffs.insert(7, DFF { d_iv, en_iv, q });
+            let clock_en_iv = en_iv;
+            aig.dffs.insert(
+                7,
+                DFF {
+                    d_iv,
+                    en_iv,
+                    clock_en_iv,
+                    q,
+                },
+            );
             aig.srams.insert(9, RAMBlock::default());
             edit(&mut aig);
             design_hash(&layout, &aig)

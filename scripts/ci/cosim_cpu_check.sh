@@ -123,6 +123,35 @@ resume_vcd() {
     fi
 }
 
+# Edge skipping (Decision 0028) must not change a run. Checkpoint it several
+# times with skipping on and off: flops, SRAM and peripheral state must match.
+# `want` is `skips`, or the reason the log must give for evaluating every edge.
+skip_equiv() {
+    local label="$1" want="$2" edges="$3" every="$4"; shift 4
+    local d="$OUT/$label" ok=1 mode flag
+    mkdir -p "$d"
+    total=$((total + 1))
+    for mode in on off; do
+        flag=(); [ "$mode" = on ] || flag=(--no-edge-skipping)
+        "$BIN" cosim "$@" ${flag[@]+"${flag[@]}"} --max-clock-edges "$edges" \
+            --checkpoint-out "$d/$mode/{edge}" --checkpoint-every "$every" \
+            >"$d/$mode.log" 2>&1 || ok=0
+    done
+    if [ "$want" = skips ]; then
+        grep -qE "Skipped edges: +[1-9]" "$d/on.log" || ok=0
+    else
+        grep -q "evaluating every edge, because .*$want" "$d/on.log" || ok=0
+    fi
+    grep -qE "Skipped edges: +0/" "$d/off.log" || ok=0
+    if [ "$ok" = 1 ] && [ -n "$(ls "$d/on")" ] && diff -r "$d/on" "$d/off" >"$d/diff.log" 2>&1; then
+        pass "$label"
+    else
+        fail "$label"
+        grep -h "Edge skipping\|Skipped edges" "$d"/*.log >&2 || true
+        head -5 "$d/diff.log" >&2 || true
+    fi
+}
+
 # --- xprop_cosim: xprop / 2state / reg-init variants (peripheral-free) ----
 # `all` and `logic` run these; `flash`/`qspi` skip straight to their fixture.
 if [ "$SCOPE" = all ] || [ "$SCOPE" = logic ]; then
@@ -301,6 +330,36 @@ if [ "$SCOPE" = all ] || [ "$SCOPE" = qspi ]; then
         --config tests/qspi_ro_qpi/sim_config.json --top-module qspi_psram_dut \
         --max-clock-edges 200 --output-vcd "$OUT/qspi_ro_qpi.vcd" || true
     content_check qspi_ro_qpi_content tests/qspi_ro_qpi/check.py "$OUT/qspi_ro_qpi.vcd"
+fi
+
+# --- edge skipping on and off (Decision 0028) — `all` + `qspi` scopes ------
+if [ "$SCOPE" = all ] || [ "$SCOPE" = qspi ]; then
+    for x in "" --xprop; do
+        skip_equiv "skip_qspi_psram${x#-}" skips 200 37 tests/qspi_psram/qspi_psram_dut_synth.gv \
+            --config tests/qspi_psram/sim_config.json --top-module qspi_psram_dut $x
+        skip_equiv "skip_qspi_shared_bus${x#-}" skips 2000 333 \
+            tests/qspi_shared_bus/shared_bus_dut_synth.gv \
+            --config tests/qspi_shared_bus/sim_config.json --top-module shared_bus_dut $x
+    done
+    skip_equiv skip_qspi_ro_qpi skips 200 37 tests/qspi_psram/qspi_psram_dut_synth.gv \
+        --config tests/qspi_ro_qpi/sim_config.json --top-module qspi_psram_dut
+fi
+if [ "$SCOPE" = all ]; then
+    skip_equiv skip_multi_mem skips 800 101 tests/multi_mem_cosim/multi_mem_dut_synth.gv \
+        --config tests/multi_mem_cosim/sim_config.json --top-module multi_mem_dut
+    skip_equiv skip_derived_clock skips 40 13 tests/derived_clock/div2_clock_dut_synth.gv \
+        --config tests/derived_clock/sim_config.json --top-module div2_clock_dut
+    skip_equiv skip_xprop skips 40 13 tests/xprop_cosim/xprop_demo_synth.gv \
+        --config tests/xprop_cosim/sim_config.json --top-module xprop_demo --xprop
+    skip_equiv skip_not_crossing "" 64 13 tests/derived_clock_crossing/dut_synth.gv \
+        --config tests/derived_clock_crossing/sim_config.json \
+        --top-module derived_clock_crossing
+    skip_equiv skip_not_uart "a UART samples every edge" 3000 1001 \
+        tests/dual_uart/dual_uart_synth.gv \
+        --config tests/dual_uart/sim_config.json --top-module dual_uart_top
+    skip_equiv skip_not_apb "a bus trace samples every edge" 200 67 \
+        tests/apb_trace/apb_trace_synth.gv \
+        --config tests/apb_trace/sim_config.json --top-module apb_trace
 fi
 
 # --- checkpoint/resume equivalence (Decision 0024) — `all` scope ---------

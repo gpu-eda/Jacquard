@@ -75,6 +75,7 @@ and the CPU walks every slot after the batch. The report splits the two halves:
 {
   "backend": "metal",
   "edges": 500000,
+  "edges_skipped": 0,
   "wall_seconds": 40.1,
   "total_us_per_edge": 74.24,
   "gpu_exec_us_per_edge": 65.85,
@@ -95,6 +96,10 @@ and the CPU walks every slot after the batch. The report splits the two halves:
 `total_us_per_edge` sums the CPU categories: encode, spin, UART drain, taps,
 stimulus VCD and output VCD. `snapshot_drain_us_per_edge` overlaps the last
 three and is not added to the total.
+
+`edges_skipped` is the part of `edges` that changed no flop and wasn't evaluated in full
+(see [skipped edges](architecture/cosim-runtime.md#skipped-edges)). The per-edge times
+divide by all of `edges`.
 
 This is a report format, not a stable contract — it may gain fields.
 

@@ -284,15 +284,15 @@ shows what each one is for:
   derives a divided clock's edges from the divider flop. `clk32` now rises with
   `clk_pad` as in the table, which leaves both falling edges free to drop. Before, only
   one evaluation in four changed no flop.
-- **Drop the falling-edge evaluations.** No flop uses a falling edge and neither clock
+- **Drop the falling-edge evaluations.** Done, on every backend; see
+  [Results](#skipping-idle-edges-2026-12-27). No flop uses a falling edge and neither clock
   feeds logic. The evaluation can't simply be skipped, though. A rising-edge
   evaluation computes outputs from the flop values before the edge, so it is the falling
   one that shows the flash model its new SCK, CSN and data. Without it the flash would
   answer one `clk_pad` cycle late. Evaluate only the cone of the peripheral-observed
   outputs, from the new flop values, before the flash step. On the C64 that is 57 AND
   gates. [Decision 0028](../architecture/decisions/0028-skip-edges-that-change-no-flop.md)
-  sets out when an edge may go. A Metal prototype takes the C64 from 99.1 to
-  58.5 µs per edge on an M2 ([Results](#dropping-falling-edges-2026-12-27)).
+  sets out when an edge may go, and lists where the code departed from it.
 - **Evaluate only the logic a clock domain needs.** When only `clk_pad` flops can
   change, run only the partitions that feed them. That is 1,132 of 26,423 gates. It needs
   the partitioner to group logic by the clock or enable of the flops it feeds, and the
@@ -306,8 +306,8 @@ shows what each one is for:
 
 Dropping the falling edges leaves two evaluations per `clk32` cycle, and splitting the
 domains leaves one full and one small. The gains are bounded by 2× and 4×, ignoring
-dispatch cost and the added cones. The prototype gets 1.7× from the first. The second
-isn't measured.
+dispatch cost and the added cones. The first gives 1.7× on an M2. The second isn't
+measured.
 
 **Exit:** two evaluations per `clk32` cycle, then one full and one small; flop state
 and flash traffic identical to a run with every edge; equivalence unchanged on designs
@@ -525,3 +525,16 @@ Dropping the edges with no cone failed at 823.
 Neither prototype handles X-propagation, UARTs, bus traces or a snapshot consumer. The M4
 Pro isn't measured yet. The code is on the local branch `spike/metal-skip-falling` (not
 pushed).
+
+### Skipping idle edges (2026-12-27)
+
+The code for Decision 0028, on the C64. Over 60,000 edges it skips 29,905, and all seven
+checkpoints are identical to those of a run with `--no-edge-skipping`.
+
+| M2 (`macos-runner-1`), 60,000 edges, 3 runs each | µs per edge |
+|---|---|
+| `--no-edge-skipping` | 99.1 |
+| Default | 59.1–59.2 |
+
+Under `--xprop` the C64 skips nothing, because some of its flops are reset by other flops
+and that reset could be unknown. The M4 Pro isn't measured yet.
