@@ -1,0 +1,657 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Small-design cosim throughput - Jacquard Documentation</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="../favicon-5e44e8e6.svg">
+        <link rel="stylesheet" href="../css/variables-8adf115d.css">
+        <link rel="stylesheet" href="../css/general-2459343d.css">
+        <link rel="stylesheet" href="../css/chrome-ae938929.css">
+        <link rel="stylesheet" href="../css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="../fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="../highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="../tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+        <link rel="stylesheet" href="../theme/version-picker-0393021e.css">
+        <link rel="stylesheet" href="../theme/d2-diagrams-d5432d61.css">
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "../";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "../searchindex-b39b13a9.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="../toc-bb3e1136.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="../toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Jacquard Documentation</h1>
+
+                    <div class="right-buttons">
+                        <a href="../print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/gpu-eda/Jacquard" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="small-design-cosim-throughput"><a class="header" href="#small-design-cosim-throughput">Small-design cosim throughput</a></h1>
+<p><strong>Status:</strong> Active.</p>
+<p><strong>Goal:</strong> run small, latency-bound designs through <code>jacquard cosim</code> as close to
+real time as the architecture allows, starting on Metal. The benchmark is the C64
+tapeout (<code>~/Code/Retro/c64-tapeout</code>), a 58.7k-AIG-node post-PnR GF180 netlist, on
+an M4 Pro with 20 GPU cores. Most of the work is engine work that isn’t
+C64-specific.</p>
+<p>This plan holds the ordering and the exit criteria. It does not hold the design.
+Each phase that makes a choice lands a Proposed decision record before its code
+(see <a href="#decisions-this-plan-needs">Decisions this plan needs</a>), and each phase that
+ships moves its present-tense description into the area docs
+(<a href="../architecture/cosim-runtime.html">cosim runtime</a>,
+<a href="../architecture/simulation-engine.html">simulation engine</a>).</p>
+<h2 id="where-the-c64-run-stands"><a class="header" href="#where-the-c64-run-stands">Where the C64 run stands</a></h2>
+<p>Measured on the M4 Pro on 2026-12-27, after Phase 1 and with deterministic
+partitioning. Details are in <a href="#results">Results</a>.</p>
+<ul>
+<li><strong>Per-edge wall:</strong> 33.5 µs per scheduler edge without a snapshot consumer, about
+29.9k edges/s, and 34.6 µs with the video tap.</li>
+<li><strong>Edges per C64 cycle:</strong> <code>clk_pad</code> is 64 MHz and an on-die ÷2 divider makes the
+32 MHz <code>clk32</code>, so one C64 system cycle is 4 scheduler edges.</li>
+<li><strong>Real time:</strong> 128M edges/s. Today’s rate is about 7.5k C64 system cycles/s, or
+1/4300 of real time. A cold KERNAL boot of about 1.5M CPU cycles takes about
+1.8 hours at that rate (<em>estimate</em>).</li>
+<li><strong>GPU time split:</strong> <code>simulate_v1_stage</code> 90%, <code>state_prep</code> 5%, the QSPI memory
+models 5%.</li>
+</ul>
+<p>Each edge is 5 dependent dispatches on the C64: <code>state_prep</code>,
+<code>gpu_apply_flash_din</code>, two major stages of <code>simulate_v1_stage</code>, and
+<code>gpu_flash_model_step</code>. <code>gpu_io_step</code> runs only when a UART or bus trace is
+configured.</p>
+<p>The C64 post-CTS netlist has 6.2k flops, all positive-edge (<code>dffq</code>/<code>dffrnq</code>),
+and no negative-edge flops or latches.</p>
+<p><code>cosim</code> defaults to <code>--num-blocks 64</code> (<code>src/bin/jacquard.rs</code>). The docs’ advice
+to pass <code>1</code> for Metal applies to <code>sim</code>’s positional argument, not cosim.</p>
+<h2 id="the-ceiling"><a class="header" href="#the-ceiling">The ceiling</a></h2>
+<p>Real time needs one C64 cycle per 31 ns. Even fully fused, each cycle pays at
+least one GPU-wide sync per major stage, and that sync is microseconds. The best
+plausible gate-level result on Metal is 2–5 µs per C64 cycle, about 0.6–1.5% of
+real time (<em>estimate</em>). At that rate a PAL frame takes about 2 s and a cold boot
+2–4 minutes. The boomerang engine is built for throughput on wide designs; a
+59k-node design is latency-bound instead.</p>
+<p>Approaching 1× needs a different abstraction level, and this plan doesn’t
+schedule it:</p>
+<ul>
+<li><strong>Word-level RTL simulation on the CPU cores</strong>, such as Verilator on a
+<code>ghdl --synth</code> Verilog export of the original RTL. Unmeasured.</li>
+<li><strong>Fast-forward hybrid.</strong> Run at RTL speed to the point of interest, then load
+that state into the post-PnR netlist by flop-name mapping and continue
+gate-level in Jacquard. Phase 5’s checkpoint format is the natural landing
+point for that state.</li>
+</ul>
+<h2 id="phases"><a class="header" href="#phases">Phases</a></h2>
+<p>Phases 1, 2, 3 and 5 are independent and can run in parallel. Phase 4’s merged
+kernel should use Phase 3’s shared header, and Phase 6 needs Phase 3.</p>
+<h3 id="phase-0--baseline"><a class="header" href="#phase-0--baseline">Phase 0 — baseline</a></h3>
+<p>Build <code>main</code> with <code>--features metal</code> and run the C64 from the post-fix post-CTS
+netlist with <code>--cosim-perf-json</code>, once with the video tap and once without any
+snapshot consumer. Record edges/s, the GPU-time split, and the C64’s partition
+count, major stages and <code>state_size</code>.</p>
+<p><strong>Exit:</strong> a committed baseline table in this plan that every later phase is
+measured against.</p>
+<p><strong>Deterministic partitioning (done).</strong> The Phase 0 baseline ran mt-kahypar with the <code>LargeK</code> preset and no
+seed (<a href="https://github.com/gpu-eda/Jacquard/issues/127">#127</a>), so partition counts
+and boomerang depths changed between runs of the same design. That moves the
+critical path and therefore µs/edge.
+<a href="https://github.com/gpu-eda/Jacquard/pull/268">#268</a> fixed it with the
+<code>Deterministic</code> preset and an ordered merge, so a given design and options now
+always partition the same way.</p>
+<h3 id="phase-1--dispatch-overhead-tier-0"><a class="header" href="#phase-1--dispatch-overhead-tier-0">Phase 1 — dispatch overhead (Tier 0)</a></h3>
+<p>Code-only changes with no decision to make:</p>
+<ul>
+<li><strong>Skip <code>gpu_io_step</code> when no UART or bus trace is configured.</strong></li>
+<li><strong>One compute encoder per batch.</strong> A compute encoder with the default serial
+dispatch type orders its dispatches, so the per-edge encoder churn can go
+without changing any kernel. The Phase 2 spike found the GPU-side cost
+unchanged, so this is worth only the CPU encode time it saves.</li>
+<li><strong>Encode batch k+1 while batch k runs</strong> when no CPU-side model is registered.
+The C64 has none: both QSPI memories run on the GPU.</li>
+<li><strong>Split the snapshot cost</strong> into the GPU blit and the CPU walk in the perf
+report, so Phase 5 knows which half it’s removing.</li>
+<li><strong>Sweep <code>--num-blocks</code> (20, 40, 64, 128) and <code>--level-split</code></strong> on the C64.
+Each extra major stage adds a serial GPU job per edge.</li>
+</ul>
+<p><strong>Exit:</strong> C64 edges/s with and without the snapshot consumer, against Phase 0.
+Cross-backend VCD equivalence still byte-identical.</p>
+<h3 id="phase-2--persistent-kernel-spike-done"><a class="header" href="#phase-2--persistent-kernel-spike-done">Phase 2 — persistent-kernel spike (done)</a></h3>
+<p>Microbenchmark on the M4 Pro: cost per dependent dispatch as separate encoders
+versus one encoder; a software grid barrier on device atomics across 1–40
+threadgroups, including the threadgroup count where co-residency stops holding;
+and a single-threadgroup loop with <code>threadgroup_barrier</code> only. Spike doc and code
+under <code>architecture/decisions/spikes/</code>.</p>
+<p><strong>Exit:</strong> numbers good enough to choose between multi-threadgroup persistent,
+single-threadgroup persistent, or staying with dispatches. Done: see
+<a href="../architecture/decisions/spikes/metal-grid-barrier.html">the spike</a> and Phase 4.</p>
+<h3 id="phase-3--single-source-peripherals"><a class="header" href="#phase-3--single-source-peripherals">Phase 3 — single-source peripherals</a></h3>
+<p>The QSPI flash model is hand-written three times
+(<a href="https://github.com/gpu-eda/Jacquard/issues/243">#243</a>), and bug #222 was the
+same bug in all three. Phase 4’s merged kernel makes this a blocker, because
+the peripherals must be functions called from one kernel, not separate dispatches.</p>
+<p>The approach, from a December 2026 survey of single-source GPU tools: one
+portable C++ header per peripheral, included by the Metal kernel, the shared
+CUDA/HIP <code>*_impl.cuh</code>, and the host C++ model. A small macro layer covers address
+spaces (<code>device</code>, <code>constant</code>) and qualifiers. Layout <code>static_assert</code>s in the
+header and matching assertions in Rust replace today’s hand-synced “must match”
+comments. No surveyed tool emits callable functions for all four targets:</p>
+<ul>
+<li><strong>Slang</strong> emits CUDA, MSL and C++ text but has no HIP target.</li>
+<li><strong>CubeCL</strong> is a runtime that compiles and launches whole kernels.</li>
+<li><strong>rust-gpu</strong>, <strong>Rust-CUDA</strong> and <strong>cuda-oxide</strong> each miss CUDA or Metal.</li>
+</ul>
+<p>Decision 0017’s Tier 3 becomes a restricted-Rust front end that generates this
+header, later, so the header is its output format and nothing is lost by starting
+here.</p>
+<p>Steps: migrate the flash model first, then UART and bus trace. Add a
+differential test that drives the shared model and an independently written
+protocol-level reference with the same randomized command and pin streams,
+because one source can no longer catch a bug shared by all copies.</p>
+<p><strong>Exit:</strong> one source for each GPU peripheral; all backends byte-identical; the
+differential test in CI.</p>
+<h3 id="phase-4--the-simulation-kernels-own-cost"><a class="header" href="#phase-4--the-simulation-kernels-own-cost">Phase 4 — the simulation kernel’s own cost</a></h3>
+<p>The Phase 2 spike (<a href="../architecture/decisions/spikes/metal-grid-barrier.html">Metal grid barrier</a>)
+measured a dependent dispatch at about 1 µs on the M4 Pro, whether or not it opens
+a new encoder. After Phase 1 the C64 has 5 dispatches per edge, which at that rate
+cost about 4.7 µs of its 33.9 µs. Most of the rest is <code>simulate_v1_stage</code>, and that is
+now the target.</p>
+<p>A multi-threadgroup persistent kernel is not worth building
+(<a href="../architecture/decisions/0026-metal-cosim-dependent-dispatches.html">Decision 0026</a>). Its grid barrier
+costs 0.70–0.81 µs at 13 threadgroups, saving at most about 1.2 µs per edge, and it
+relies on undocumented fence behaviour and a co-residency limit. A
+single-threadgroup persistent kernel replaces each boundary with a ~32 ns
+<code>threadgroup_barrier</code>, but serialises the partitions onto one core. It pays off
+only for designs that fit in one partition. The C64 has 13.</p>
+<p>The <a href="#where-an-edges-time-goes-2026-12-27">breakdown</a> of the kernel without timing and
+X work splits its 23.8 µs/edge into about 8 µs in the boomerang stage loop, about 7 µs
+in the three small kernels, and about 8 µs in the rest of the stage kernels. Steps:</p>
+<ul>
+<li><strong>Compile out timing and X work when a run doesn’t use it.</strong> Build a kernel
+variant without arrival tracking and X-propagation, and select it when both are
+off for the whole design. On the C64 a prototype cut 33.2 µs/edge to 23.6 with
+identical output (<a href="#hardware-profile-and-kernel-variants-2026-12-27">Results</a>).
+This comes first because it is the largest measured gain and leaves the
+algorithm alone. Metal function constants are the likely mechanism. CUDA and
+HIP share the same per-stage work and need their own measurement.</li>
+<li><strong>Merge the small kernels into one dispatch.</strong> After the last stage, one threadgroup
+runs the flash step, then <code>state_prep</code> and flash din for the next edge. A prototype
+saved 1.8 µs/edge on top of the kernel variant, with identical output
+(<a href="#dispatch-cost-on-the-c64-2026-12-27">Results</a>). It should use Phase 3’s shared
+peripheral code.</li>
+<li><strong>Cut the small kernels’ own work.</strong> About 5 µs/edge remains after merging.
+<code>state_prep</code> copies the whole output state into the input state on every edge, so
+that copy is the first thing to examine.</li>
+<li><strong>Cut the stage kernels’ fixed cost.</strong> The 8 µs outside the stage loop covers launch,
+global reads, SRAM access and writeout. It needs its own breakdown.</li>
+<li><strong>Cut the per-stage latency.</strong> Fewer barriers per stage, and a gather that
+issues fewer threadgroup-memory loads per thread, for example more bits per
+load or a wider tree level per barrier.</li>
+<li><strong>Shorten the critical path.</strong> Never run two partitions on one block (default
+<code>--num-blocks</code> to at least the partition count), prefer two major stages, and
+give the partitioner a depth objective so partitions are shallower rather than
+only fewer.</li>
+<li><strong>Single-threadgroup persistent kernel</strong> as an opt-in for
+one-partition designs. Untested.</li>
+</ul>
+<p>The first two steps together measured 22.0 µs/edge on the C64, about 1/2800 of real
+time.</p>
+<p><strong>Exit:</strong> C64 edges/s against Phase 1, measured on a quiet machine;
+equivalence unchanged.</p>
+<h3 id="phase-5--traces-from-checkpoints-not-per-edge-snapshots"><a class="header" href="#phase-5--traces-from-checkpoints-not-per-edge-snapshots">Phase 5 — traces from checkpoints, not per-edge snapshots</a></h3>
+<p>Two things cross the GPU→CPU boundary per edge today: the full-state snapshot
+that every VCD, stimulus VCD and signal-stream tap rides on, and the CPU walk over
+it. The rule this phase introduces: a consumer that must watch live becomes a GPU
+device model, and everything else is reconstructed afterwards from checkpoints.</p>
+<p><strong>Checkpoint and restore.</strong> Save the state buffer, SRAMs, QSPI backing stores and
+GPU peripheral state, and resume from it. Resuming at the C64’s BASIC READY prompt
+turns hours of boot into seconds. No checkpoint support exists in <code>src/</code> today.</p>
+<p><strong>Replay for waveforms.</strong> This borrows from CXXRTL’s record/replay
+(<code>backends/cxxrtl/runtime/cxxrtl/cxxrtl_replay.h</code> in Yosys). CXXRTL records only
+inputs, flops and memories, and rebuilds every other net by re-evaluating the
+design. Jacquard can record less, because it is deterministic and has no black
+boxes. The only values in a run that aren’t a function of earlier state are the
+design inputs. Those come from the CPU drive schedule, the CPU models’ overrides
+and the GPU peripherals. A checkpoint that includes GPU peripheral state lets
+replay re-run the peripherals, so the per-edge log is only the CPU models’
+overrides. The C64 registers no CPU models, so its record is just the periodic
+checkpoints. A waveform for a window comes from replaying it from the nearest
+checkpoint and tracing only the requested nets.</p>
+<p>Three smaller CXXRTL ideas apply to whatever still records live:</p>
+<ul>
+<li><strong>Change detection at the source.</strong> Compare words against the previous edge on
+the GPU and stream-compact <code>(word, value)</code> pairs, instead of copying the whole
+buffer and diffing on the CPU.</li>
+<li><strong>SRAM as a write log.</strong> Emit <code>(sram, addr, data)</code> only for writes that change a
+row. <code>sram_dump</code> snapshots and diffs on the CPU once per batch today.</li>
+<li><strong>Alias folding at VCD setup.</strong> Map each traced net to its AIG pin and invert
+bit, so equal and inverted nets share one stored value.</li>
+</ul>
+<p>The checkpoint is also what the multi-clock plan’s MC.5 record-and-replay
+(<a href="multi-clock-and-stimulus-architecture.html">multi-clock plan</a>) builds on, so
+design it for both.</p>
+<p><strong>Exit:</strong> C64 resumes from a READY checkpoint; a replayed window’s VCD is
+byte-identical to the same window traced live; throughput runs carry no
+per-edge snapshot.</p>
+<h3 id="phase-6--gpu-raster-sink"><a class="header" href="#phase-6--gpu-raster-sink">Phase 6 — GPU raster sink</a></h3>
+<p>The first GPU device model. The video tap needs six signals per pixel strobe,
+about 8M records per second at C64 real time. A raster sink assembles the frame
+on the GPU instead and the CPU reads one finished frame per vsync, about 79 KB for
+a PAL VIC-II frame of 504×312 pixels at 4 bits.</p>
+<p>Per edge, on the GPU: on a rising pixel strobe, store the data bits at <code>(x, y)</code>
+and advance <code>x</code>; on hsync, reset <code>x</code> and advance <code>y</code>; on vsync, close the frame,
+compute its CRC-32, swap front and back buffers and bump the frame counter. Per
+batch, on the CPU: if the counter moved, hand the front buffer to the outputs (a
+socket, a PNG directory, a JSONL of frame records).</p>
+<p>Requirements:</p>
+<ul>
+<li><strong>Bounded writes.</strong> Pixels outside <code>max_width × max_height</code> are dropped and
+counted. Frames with implausible geometry are marked <code>unstable</code>, because sync is
+noise before the video chip is programmed. The first July grabber emitted 59
+one-pixel frames.</li>
+<li><strong>Golden frames.</strong> The per-frame CRC lets a test assert frame N’s checksum
+without storing images. It’s computed sequentially by the one thread closing the
+frame, so it’s identical on every backend.</li>
+<li><strong>No extra dispatch.</strong> It runs in the existing observe kernel, which becomes
+part of the merged small-kernel dispatch after Phase 4.</li>
+<li><strong>Single source.</strong> Written in the Phase 3 header from the start.</li>
+<li><strong>Plural config</strong> (<code>raster_sinks</code>), resolving nets through the same
+<code>resolve_to_state_pos</code> path the signal-stream tap uses.</li>
+</ul>
+<p>C64 validation needs a bring-up ROM that paints known colours, which also settles
+the colour-index bit order the July run left open.</p>
+<p><strong>Exit:</strong> the C64 renders frames with no snapshot ring enabled; frame CRCs match
+across CPU and Metal; a golden-frame test in CI on a small fixture.</p>
+<h3 id="phase-7--fewer-edges-tier-1"><a class="header" href="#phase-7--fewer-edges-tier-1">Phase 7 — fewer edges (Tier 1)</a></h3>
+<ul>
+<li><strong>Skip edges no flop observes.</strong> After the derived-clock support
+(<a href="https://github.com/gpu-eda/Jacquard/issues/185">#185</a>) cuts the ÷2 divider,
+nothing else is clocked by <code>clk_pad</code>, so two of every four scheduler edges
+change no state. Confirm from the <code>clk_pad</code> fan-out cone.</li>
+<li><strong>Fold the negedge into the posedge pass.</strong> With no negedge flops, the negedge
+matters only for outputs that are a combinational function of the clock, such as
+a clock-gated SCK. Evaluate that cone for both clock values in one pass and step
+the GPU peripherals twice.</li>
+</ul>
+<p><strong>Exit:</strong> one evaluation per C64 cycle, equivalence unchanged on designs that do
+have negedge flops.</p>
+<h3 id="phase-8--less-logic-per-evaluation-tier-3"><a class="header" href="#phase-8--less-logic-per-evaluation-tier-3">Phase 8 — less logic per evaluation (Tier 3)</a></h3>
+<ul>
+<li><strong>Partition-level activity skipping.</strong> A partition whose gathered inputs match
+the previous evaluation can skip its boomerang passes. The C64’s 32-phase
+sequencer clocks its CPU and CIA logic on a few of every 32 <code>clk32</code> cycles.
+Weighting the RepCut hypergraph by clock enable raises the hit rate. Do it after
+Phase 4, because skipping compute doesn’t remove dispatch overhead.</li>
+<li><strong>A simulation-optimised netlist.</strong> Measure the pre-PnR and RTL-on-ramp
+netlists for depth and major-stage count against post-PnR.</li>
+</ul>
+<p><strong>Exit:</strong> measured gain on the C64, or a recorded negative result.</p>
+<h2 id="decisions-this-plan-needs"><a class="header" href="#decisions-this-plan-needs">Decisions this plan needs</a></h2>
+<p>Each lands as a Proposed record before the code that implements it.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Decision</th><th>Phase</th><th>Form</th></tr>
+</thead>
+<tbody>
+<tr><td>Peripherals single-sourced in a portable C++ header; restricted Rust generates it later</td><td>3</td><td>Amends <a href="../architecture/decisions/0017-cosim-execution-model.html">Decision 0017</a> Tier 3</td></tr>
+<tr><td>Keep dependent dispatches on Metal; merge the small kernels; no multi-threadgroup persistent kernel</td><td>4</td><td><a href="../architecture/decisions/0026-metal-cosim-dependent-dispatches.html">Decision 0026</a>, Accepted (partial)</td></tr>
+<tr><td>Selecting a kernel variant without timing and X work</td><td>4</td><td>New record</td></tr>
+<tr><td>Single-threadgroup persistent kernel, if built</td><td>4</td><td>New record</td></tr>
+<tr><td>Traces from checkpoints and replay; live consumers become GPU device models</td><td>5</td><td>New record; narrows <a href="../architecture/decisions/0022-flow-controlled-io.html">Decision 0022</a>’s per-tap projection to a fallback</td></tr>
+<tr><td>Edge elision and negedge folding in the scheduler</td><td>7</td><td>Amends Decision 0017’s scheduler section</td></tr>
+</tbody>
+</table>
+</div>
+<p>Phase 1 and the raster sink’s config need no decision record.</p>
+<h2 id="results"><a class="header" href="#results">Results</a></h2>
+<h3 id="phase-0-baseline-2026-12-27"><a class="header" href="#phase-0-baseline-2026-12-27">Phase 0 baseline (2026-12-27)</a></h3>
+<p><code>main</code> at <code>23b63aae</code>, Metal, M4 Pro. Netlist: the C64’s post-fix post-CTS run
+(<code>RUN_2026-07-16_05-38-58/35-openroad-resizertimingpostcts</code>), which boots KERNAL.
+100k edges per run, <code>--level-split 30</code>. That netlist doesn’t map at the
+Makefile’s default <code>--level-split 40</code>, which was tuned for the older <code>final/</code>
+netlist.</p>
+<p>The design partitions into 14 partitions in major stage 0 and 1 in stage 1, with
+a 1282-word state buffer, so the per-edge snapshot is 10 KB. Each edge is 6
+compute dispatches, plus the blit when a snapshot consumer is on.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Configuration</th><th>µs/edge (wall)</th><th>µs/edge (GPU)</th><th>edges/s</th><th>Real time</th></tr>
+</thead>
+<tbody>
+<tr><td>No snapshot consumer</td><td>37.4</td><td>35.8</td><td>26.7k</td><td>1/4800</td></tr>
+<tr><td>Video tap (<code>signal_streams</code>)</td><td>55.1</td><td>48.6</td><td>18.1k</td><td>1/7100</td></tr>
+</tbody>
+</table>
+</div>
+<p>The video tap costs 17.7 µs/edge: 12.7 µs of GPU time for the blit and about
+5 µs of CPU walking the snapshots. The GPU is 96% busy without the tap, and CPU
+encode is 3.7% of wall, so batch pipelining is worth at most a few percent.</p>
+<p>The first <code>--num-blocks</code> and <code>--level-split</code> sweeps showed two cliffs, 277 µs/edge
+at 8 blocks and 927 µs/edge for a three-stage split. Neither reproduced. Other
+GPU jobs were running on the machine at the time, and repeated runs of identical
+configurations varied between 39 and 289 µs/edge under that interference.
+Partitioning also wasn’t deterministic at the time (#268 fixed that since).
+Measurements need a quiet
+machine, three runs per configuration, and medians.</p>
+<p>Re-measured, the cost is linear: about 12 µs plus 2.0 µs per boomerang stage on
+the critical path, summed over major stages. The critical path counts the
+deepest block in each major stage, including the partitions a block runs one
+after another. Eight blocks put two partitions on some blocks and cost about
+52 µs/edge; a three-stage split <code>20,40</code> costs about 47 µs/edge. Twenty or more
+blocks, one partition per block and the two-stage <code>--level-split 30</code> stay best at
+about 37 µs/edge.</p>
+<h3 id="phase-1-result-2026-12-27"><a class="header" href="#phase-1-result-2026-12-27">Phase 1 result (2026-12-27)</a></h3>
+<p>Measured on the M4 Pro with the GPU otherwise idle, 100k edges, <code>--level-split 30</code>.
+Medians of three interleaved runs, which agreed within about 1%. Both builds use the
+deterministic partitioning of Decision 0025
+(<a href="https://github.com/gpu-eda/Jacquard/issues/127">#127</a>), so all twelve runs had the
+same 12 + 1 partitions and the difference is Phase 1 alone
+(<a href="https://github.com/gpu-eda/Jacquard/pull/267">#267</a>).</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Configuration</th><th>Before (µs/edge)</th><th>After (µs/edge)</th><th>edges/s after</th><th>Real time after</th></tr>
+</thead>
+<tbody>
+<tr><td>No snapshot consumer</td><td>37.7</td><td>33.5</td><td>29.9k</td><td>1/4300</td></tr>
+<tr><td>Video tap (<code>signal_streams</code>)</td><td>54.9</td><td>34.6</td><td>28.9k</td><td>1/4400</td></tr>
+</tbody>
+</table>
+</div>
+<p>The video tap now costs about 1 µs/edge instead of 17. GPU time is 97% of what is
+left, so the next gains have to come from Phase 4. The Phase 0 baseline above holds:
+its 37.4 and 55.1 µs/edge are within 1% of the “before” column.</p>
+<p>Before-and-after comparisons can also run on an M2 with 10 GPU cores, where five
+identical runs agreed within 0.3%. Headline numbers stay on the M4 Pro.</p>
+<h3 id="hardware-profile-and-kernel-variants-2026-12-27"><a class="header" href="#hardware-profile-and-kernel-variants-2026-12-27">Hardware profile and kernel variants (2026-12-27)</a></h3>
+<p><code>gpudebug</code> (Xcode 27.3) profiled 40 captured C64 edges on the M4 Pro, with no
+snapshot consumer and deterministic partitioning (12 + 1 partitions, depth 4).
+<code>simulate_v1_stage</code> takes about 90% of GPU time, <code>state_prep</code> 5% and the two flash
+kernels 5%. ALU utilisation is under 3% and kernel occupancy about 3%, which
+suggests that latency is the limit rather than throughput. The command-line profile
+gives costs per shader and per dispatch, not per source line.</p>
+<p>The kernel computes arrival times and writes the X arrays on every stage, even
+when timing and X-propagation are off. Four variants tested what that costs. Each
+was timed three times, interleaved, over 100k edges, and the runs agreed within
+0.1 µs.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Variant</th><th>µs/edge</th><th>Instructions</th><th>Spilled bytes</th></tr>
+</thead>
+<tbody>
+<tr><td>current kernel</td><td>33.2</td><td>2080</td><td>144</td></tr>
+<tr><td>no arrival tracking</td><td>30.6</td><td>1881</td><td>112</td></tr>
+<tr><td>no arrival tracking or X-propagation</td><td>23.6</td><td>1026</td><td>48</td></tr>
+<tr><td>the same, with script words read at use instead of prefetched</td><td>24.4</td><td>1004</td><td>0</td></tr>
+</tbody>
+</table>
+</div>
+<p>Removing both saves 29% and reaches 42k edges/s, or 1/3000 of real time. Register
+spilling is not the main cost, because the last variant spills nothing and is
+slightly slower. All four variants wrote byte-identical output VCDs over 20k
+edges. That covers the top-level outputs of one design. The full cosim fixtures
+have not run on the variants.</p>
+<h3 id="dispatch-cost-on-the-c64-2026-12-27"><a class="header" href="#dispatch-cost-on-the-c64-2026-12-27">Dispatch cost on the C64 (2026-12-27)</a></h3>
+<p>Prototypes cut the C64’s 5 dispatches per edge in two ways:</p>
+<ul>
+<li><strong>Merged:</strong> one dispatch after the last stage runs the flash step, then <code>state_prep</code>
+and flash din for the next edge. That leaves 3 dispatches.</li>
+<li><strong>Folded:</strong> the last stage’s threadgroup does the same work itself, leaving 2. It
+works only when the last major stage has one partition, as the C64’s does.</li>
+</ul>
+<p>M4 Pro, macOS 27.3, no snapshot consumer, 50k edges, median of three interleaved runs:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Configuration</th><th>Current kernel (µs/edge)</th><th>No timing or X work (µs/edge)</th></tr>
+</thead>
+<tbody>
+<tr><td>5 dispatches, as today</td><td>33.5</td><td>23.8</td></tr>
+<tr><td>Merged, 3 dispatches</td><td>32.0</td><td>22.0</td></tr>
+<tr><td>Folded, 2 dispatches</td><td>31.2</td><td>22.3</td></tr>
+<tr><td>Small kernels skipped, timing only</td><td>26.5</td><td>17.0</td></tr>
+</tbody>
+</table>
+</div>
+<p>Runs of one configuration differed by up to 0.6 µs, apart from one skipped run that was
+3 µs slower. On the kernel without timing and X work, merged and folded are within that
+spread of each other. Both prototypes gave the same output VCD as
+today’s code over 100k edges. That covers one design’s top-level outputs. The cosim
+fixtures, UART and bus tracing have not run on the prototypes.</p>
+<p>Skipping the small kernels gives wrong results, so that row is timing only. It shows
+that their own work is most of their cost: about 5 µs/edge remains after merging.</p>
+<p>Running with 13 or 20 blocks instead of the default 64 made no clear difference.</p>
+<h3 id="where-an-edges-time-goes-2026-12-27"><a class="header" href="#where-an-edges-time-goes-2026-12-27">Where an edge’s time goes (2026-12-27)</a></h3>
+<p>These variants remove one part of the boomerang stage loop from the kernel without
+timing and X work. Their results are wrong on purpose. Same setup as above, 23.8 µs/edge
+with nothing removed:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Removed</th><th>µs/edge</th><th>Saved</th></tr>
+</thead>
+<tbody>
+<tr><td>shuffle gather</td><td>20.5</td><td>3.3</td></tr>
+<tr><td>barriers</td><td>21.1</td><td>2.8</td></tr>
+<tr><td>AND tree</td><td>22.1</td><td>1.8</td></tr>
+<tr><td>script loads</td><td>23.5</td><td>0.4</td></tr>
+<tr><td>the whole stage loop</td><td>15.5</td><td>8.3</td></tr>
+</tbody>
+</table>
+</div>
+<p>The loop has 5 barriers in the source. One sits in a 3-pass loop, so 7 run per stage.
+The critical path is 7 boomerang stages over the two major stages, so a stage costs
+about 1.2 µs.</p>
+<p>The other 15.5 µs is outside the loop. The small kernels account for about 7 µs of it,
+from the skipped row above. The remaining 8 µs or so is the stage kernels’ launch,
+global reads, SRAM access and writeout, which these runs don’t separate.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="../plans/multi-clock-and-stimulus-architecture.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="../plans/bus-transaction-tracing.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="../plans/multi-clock-and-stimulus-architecture.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="../plans/bus-transaction-tracing.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="../elasticlunr-ef4e11c1.min.js"></script>
+        <script src="../mark-09e88c2c.min.js"></script>
+        <script src="../searcher-c2a407aa.js"></script>
+
+        <script src="../clipboard-1626706a.min.js"></script>
+        <script src="../highlight-abc7f01d.js"></script>
+        <script src="../book-a0b12cfe.js"></script>
+
+        <!-- Custom JS scripts -->
+        <script src="../theme/version-picker-36db8dd8.js"></script>
+
+
+
+    </div>
+    </body>
+</html>

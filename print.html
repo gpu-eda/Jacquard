@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-0e9bb901.js";
+            window.path_to_searchindex_js = "searchindex-b39b13a9.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-2dafe1ce.js"></script>
+        <script src="toc-bb3e1136.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -6773,6 +6773,9 @@ configs, and the interactive JTAG server. These are the sections above without a
 adaptive commit window replacing the fixed <code>BATCH_SIZE</code>, per-tap projection, a
 socket reactor, and a CPU→GPU input pipe. Proposed in
 <a href="#decision-0022--flow-controlled-external-io-across-the-batch-boundary">Decision 0022</a>; nothing built.</li>
+<li><strong>Merging the small Metal kernels into one dispatch</strong>, so each edge has fewer
+dependent dispatches.
+<a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026</a>.</li>
 <li><strong>Tier 3 single-source peripherals</strong> — one peripheral definition compiled to
 CPU and every GPU backend. <a href="#decision-0017--cosim-execution-model">Decision 0017</a>.</li>
 <li><strong>Bus trace beyond APB3</strong> — AHB-Lite/AHB5 decode and annotated-VCD output;
@@ -6797,6 +6800,8 @@ dispatch, the multi-clock scheduler, edges versus cycles, the backend seam.</li>
 uses the scheduler’s edge timestamps as its injection point.</li>
 <li><a href="#decision-0022--flow-controlled-external-io-across-the-batch-boundary">Decision 0022</a> — flow-controlled I/O (proposed;
 the future of the batch boundary).</li>
+<li><a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026</a> — Metal keeps
+dependent dispatches rather than a persistent kernel.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="rtl-on-ramp"><a class="header" href="#rtl-on-ramp">RTL on-ramp</a></h1>
@@ -7569,6 +7574,7 @@ retired as the records are reframed to the immutable model.</em></p>
 <tr><td><a href="#decision-0021--behavioral-rtl-support-via-an-embedded-synthesis-front-end">0021</a></td><td>Behavioral RTL support via an embedded synthesis front-end (YoWASP)</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0022--flow-controlled-external-io-across-the-batch-boundary">0022</a></td><td>Flow-controlled external I/O across the batch boundary</td><td>Proposed</td></tr>
 <tr><td><a href="#decision-0025--deterministic-partitioning">0025</a></td><td>Deterministic partitioning</td><td>Accepted</td></tr>
+<tr><td><a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">0026</a></td><td>Metal cosim keeps per-stage dispatches</td><td>Accepted (partial)</td></tr>
 </tbody>
 </table>
 </div>
@@ -11427,9 +11433,105 @@ slowest of the three options: 41 s on Rocket, 18 s on NVDLA and 108 s on Gemmini
 between two runs but does not remove it.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="decision-0026--metal-cosim-keeps-per-stage-dispatches"><a class="header" href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026 — Metal cosim keeps per-stage dispatches</a></h1>
+<p><strong>Status:</strong> Accepted (partial)</p>
+<p><strong>Current architecture:</strong> <a href="#batch-dispatch">Cosim runtime</a>.</p>
+<p><strong>Relates to:</strong> <a href="#decision-0017--cosim-execution-model">Decision 0017</a> (this record keeps
+its per-edge sequence of dependent kernels and plans to shorten it).</p>
+<h2 id="context-21"><a class="header" href="#context-21">Context</a></h2>
+<p>Metal cosim ran each scheduler edge as a chain of dependent compute dispatches:
+<code>state_prep</code>, flash din, one <code>simulate_v1_stage</code> per major stage, the flash step and
+<code>gpu_io_step</code> when a UART or bus trace was configured. The alternative was a
+persistent kernel: one dispatch that loops over edges and stages, with a barrier
+between steps.</p>
+<p>The <a href="#spike--dispatch-boundaries-vs-a-persistent-kernel-on-metal">grid-barrier spike</a> measured the alternatives on
+an M4 Pro with macOS 27.3:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Boundary between two steps</th><th>Cost</th></tr>
+</thead>
+<tbody>
+<tr><td>Dependent dispatch, 1 threadgroup</td><td>0.87 µs</td></tr>
+<tr><td>Dependent dispatch, 64 threadgroups</td><td>1.03 µs</td></tr>
+<tr><td>Software grid barrier, 13 threadgroups</td><td>0.70–0.81 µs</td></tr>
+<tr><td>Software grid barrier, 64 threadgroups</td><td>0.86–1.02 µs</td></tr>
+<tr><td><code>threadgroup_barrier</code> inside one 256-thread threadgroup</td><td>32 ns</td></tr>
+</tbody>
+</table>
+</div>
+<p>The C64 tapeout had 5 dispatches per edge: two stage dispatches of 64 threadgroups and
+three small kernels of one. At these costs they came to about 4.7 µs per edge.
+Prototypes measured two ways to issue fewer, with the C64’s output unchanged. The
+details are in the <a href="#dispatch-cost-on-the-c64-2026-12-27">throughput plan</a>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Dispatches per edge</th><th>Current kernel</th><th>Prototype without timing and X work</th></tr>
+</thead>
+<tbody>
+<tr><td>5, unmerged</td><td>33.5 µs/edge</td><td>23.8 µs/edge</td></tr>
+<tr><td>3, small kernels merged into one dispatch</td><td>32.0 µs/edge</td><td>22.0 µs/edge</td></tr>
+<tr><td>2, small kernels folded into the last stage</td><td>31.2 µs/edge</td><td>22.3 µs/edge</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="decision-20"><a class="header" href="#decision-20">Decision</a></h2>
+<ul>
+<li>Metal cosim merges its small kernels into one dispatch per edge. It runs after the
+last major stage: the flash step and <code>gpu_io_step</code> for the current edge, then
+<code>state_prep</code> and flash din for the next one. The first edge of a batch prepares its
+own inputs.</li>
+<li>Dependent dispatches stay between major stages. Metal cosim does not get a
+persistent kernel that spans several threadgroups.</li>
+<li>A persistent kernel confined to one threadgroup stays open for designs with one
+partition. It is untested, and building it needs its own decision.</li>
+</ul>
+<h2 id="consequences-21"><a class="header" href="#consequences-21">Consequences</a></h2>
+<ul>
+<li>The C64 goes from 5 dispatches per edge to 3. The prototype saved 1.6 µs per edge on
+the current kernel and 1.8 µs without timing and X work.</li>
+<li>Merging works for any partitioning, because nothing else runs during the merged
+dispatch.</li>
+<li>The small kernels’ own work remains, about 5 µs per edge on the C64.</li>
+<li>A snapshot of an edge has to be taken before the merged dispatch, which overwrites
+that edge’s inputs.</li>
+<li>Cosim takes on no co-residency limit, spin watchdog or dependence on undocumented
+memory ordering.</li>
+<li>The evidence is from one M4 Pro and one design with no UART or bus trace, so merging
+<code>gpu_io_step</code> is untested. CUDA and HIP were not measured, and this record does not
+cover them.</li>
+<li>Two results would reopen the question: an Apple GPU where a grid barrier is much
+cheaper than a dependent dispatch, or a documented Metal guarantee for ordering
+and co-residency across threadgroups.</li>
+</ul>
+<h2 id="alternatives-rejected-1"><a class="header" href="#alternatives-rejected-1">Alternatives rejected</a></h2>
+<ul>
+<li><strong>Folding the small kernels into the stage kernels.</strong> Folding into the last stage was
+0.8 µs per edge faster than merging on the current kernel, and no faster without
+timing and X work. It works only when the last stage has one partition. Running
+<code>state_prep</code> at the head of the first stage would need a barrier across
+threadgroups, because every partition reads the state it writes.</li>
+<li><strong>Persistent kernel across threadgroups.</strong> From the costs above, it would save at
+most about 1.2 µs of the C64’s 33.5 µs per edge, and about 0.8 µs once merging
+leaves three dispatches. At 64 threadgroups with a fence it would save nothing.
+Plain stores reached other threadgroups only when the kernel contained a
+device-scope fence, an effect Metal doesn’t document. Every run timed out at 248
+threadgroups.</li>
+<li><strong>Merging encoders to save GPU time.</strong> One serial encoder cost the same GPU time
+per dispatch as one encoder each.</li>
+</ul>
+<h2 id="implementation-status-14"><a class="header" href="#implementation-status-14">Implementation status</a></h2>
+<ul>
+<li><strong>Implemented:</strong> the dependent dispatches, in <code>encode_and_commit_gpu_batch</code>
+(<code>src/sim/cosim/metal.rs</code>).</li>
+<li><strong>Not built:</strong> merging the small kernels, which is Phase 4 of the
+<a href="#small-design-cosim-throughput">throughput plan</a>.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0003--opentimer-as-in-process-reference-sta"><a class="header" href="#decision-0003--opentimer-as-in-process-reference-sta">Decision 0003 — OpenTimer as in-process reference STA</a></h1>
 <p><strong>Status:</strong> Superseded (2026-05-01). Spike (<code>../spikes/opentimer-sky130.md</code>) failed Q2 — OpenTimer’s input pipeline cannot handle real OpenROAD-flow <code>.v</code>/<code>.spef</code> for SKY130 designs with bus ports. Fallback is OpenSTA subprocess validation only (Decision 0001); a future ADR may revisit libreda-sta or an in-house walker if an in-process reference is wanted later.</p>
-<h2 id="context-21"><a class="header" href="#context-21">Context</a></h2>
+<h2 id="context-22"><a class="header" href="#context-22">Context</a></h2>
 <p>Jacquard needs an in-process reference STA path to:</p>
 <ul>
 <li>Validate SDF-derived timing against an independent computation at load time and on demand (requirement R2 in <code>timing-correctness.md</code>).</li>
@@ -11443,7 +11545,7 @@ between two runs but does not remove it.</li>
 <li><strong>Tatum</strong> (MIT, C++). Analysis engine only; does not parse Liberty/SDF/Verilog. Using Tatum would require supplying our own parsers, so it does not solve the problem directly.</li>
 <li><strong>In-house Rust walker.</strong> Author-shared blind spots with Jacquard’s main pipeline reduce the independence benefit.</li>
 </ul>
-<h2 id="decision-20"><a class="header" href="#decision-20">Decision</a></h2>
+<h2 id="decision-21"><a class="header" href="#decision-21">Decision</a></h2>
 <p><strong>Subject to the spike’s success</strong>, OpenTimer becomes Jacquard’s in-process reference STA, integrated via C++ FFI (<code>bindgen</code> or equivalent).</p>
 <ul>
 <li>Linked directly; MIT licence satisfies <code>project-scope.md</code>.</li>
@@ -11451,7 +11553,7 @@ between two runs but does not remove it.</li>
 <li>Emits timing IR (per Decision 0002) so its output is directly diffable against Jacquard’s SDF-derived IR.</li>
 </ul>
 <p>Spike criteria in <code>../spikes/opentimer-sky130.md</code>. On spike failure, fallback is to drop the in-process reference entirely and rely on OpenSTA subprocess validation (Decision 0001). This weakens per-PR feedback on timing correctness but is not fatal.</p>
-<h2 id="consequences-21"><a class="header" href="#consequences-21">Consequences</a></h2>
+<h2 id="consequences-22"><a class="header" href="#consequences-22">Consequences</a></h2>
 <ul>
 <li>C++ FFI dependency; <code>bindgen</code>-generated bindings; build complexity rises modestly.</li>
 <li>Direct linking preserves permissive licensing (MIT).</li>
@@ -11625,7 +11727,7 @@ it’s the surrounding ecosystem that doesn’t.</p>
 <p>Q3 (cross-check vs OpenSTA) and Q4 (correlation with Jacquard’s
 <code>timing-analysis</code>) both depend on OpenTimer producing arrivals. With Q2
 unable to produce a single path, they’re moot for this spike.</p>
-<h3 id="decision-21"><a class="header" href="#decision-21">Decision</a></h3>
+<h3 id="decision-22"><a class="header" href="#decision-22">Decision</a></h3>
 <p><strong>Decision 0003 → Superseded.</strong> Per the spike’s decision matrix
 (“Fail on any → Decision 0003 → Superseded. Fall back to OpenSTA-subprocess-only
 validation”), the right move is to retire the in-process-OpenTimer plan
@@ -12175,6 +12277,192 @@ spike runs end-to-end. See <code>video-streaming-tap/README.md</code>.</p>
 <h2 id="relationship-to-the-gpio-work"><a class="header" href="#relationship-to-the-gpio-work">Relationship to the GPIO work</a></h2>
 <p>This spike is Case 1 (output observation) of the broader generic-GPIO investigation. Case 2 — the CIA1 PA/PB keyboard-matrix and joystick GPIO — is the bidirectional tri-state case and is separate work: it drives inputs reactively, needs <code>is_active()</code>/<code>batch=1</code>, and needs open-drain + pull-up wired-AND resolution. This spike incidentally found the net Case 2 will need: per-pad output-enable is <code>\bidir_CORE2PAD_OE[n]</code> at the synthesized top, which answers “how is the CIA tri-state <code>$oe</code> expressed” for the <code>GpioMapping</code> plumbing when that work starts.</p>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="spike--dispatch-boundaries-vs-a-persistent-kernel-on-metal"><a class="header" href="#spike--dispatch-boundaries-vs-a-persistent-kernel-on-metal">Spike — dispatch boundaries vs. a persistent kernel on Metal</a></h1>
+<p><strong>Status:</strong> Executed 2026-12-27 on an Apple M4 Pro (20 GPU cores, macOS 27.3.1).
+<strong>Answer:</strong> a software grid barrier inside a persistent kernel costs nearly as much
+as a dependent dispatch, so a multi-threadgroup persistent cosim kernel would save at
+most about 0.25 µs per boundary. Issuing fewer dispatches saves more. A barrier inside
+one threadgroup costs about 32 ns.</p>
+<p>The benchmark source is in <code>metal-grid-barrier/</code> next to this doc. Its
+<code>README.md</code> says how to run it.</p>
+<h2 id="question"><a class="header" href="#question">Question</a></h2>
+<p>Metal cosim runs each scheduler edge as a chain of dependent compute dispatches
+(<code>state_prep</code>, flash din, one <code>simulate_v1_stage</code> per major stage, the flash step,
+and <code>io_step</code> when a UART or bus trace is configured), all in one command buffer
+per 1024-edge batch (<code>encode_and_commit_gpu_batch</code> in <code>src/sim/cosim/metal.rs</code>).
+If the boundaries between them are expensive, a persistent kernel is attractive:
+one dispatch that loops over edges and stages, with a barrier at each boundary.</p>
+<p>The spike measures what each piece really costs on the M4 Pro:</p>
+<ol>
+<li>A dependent dispatch, in each way Metal can express one.</li>
+<li>A software grid barrier in a persistent kernel, and the largest threadgroup
+count at which it still works.</li>
+<li>A <code>threadgroup_barrier</code> inside one threadgroup.</li>
+</ol>
+<h2 id="method"><a class="header" href="#method">Method</a></h2>
+<p>A standalone Rust program using the <code>metal</code> 0.29 crate, the same version
+Jacquard uses. Kernels compile at runtime as MSL 3.2. Every timing is GPU time
+from the command buffer’s <code>GPUStartTime</code>/<code>GPUEndTime</code>, so host encode and submit
+cost is excluded unless a column says otherwise. Each configuration runs seven
+times; tables give the median. All threadgroups have 256
+threads, as Jacquard’s do.</p>
+<p><strong>Part 1.</strong> One command buffer holds 7000 dispatches of a kernel in which thread
+0 of each threadgroup does a non-atomic <code>counters[tg] += 1</code>. If two dispatches
+overlap, an increment is lost, so the final count proves whether the encoding
+ordered them. The encodings are: one encoder per dispatch, plain, with
+untracked buffers, and with 8 bound buffers; one serial encoder with and without <code>memoryBarrierWithScope:MTLBarrierScopeBuffers</code> between
+dispatches; one concurrent encoder (<code>MTLDispatchTypeConcurrent</code>) with and
+without the barrier.</p>
+<p><strong>Part 2.</strong> One dispatch of N threadgroups loops K = 10,000 times. Each
+iteration publishes a payload, crosses a grid barrier, then checks the payload of
+other threadgroups. A read must be <code>it</code> or <code>it + 1</code>; anything else counts as a
+bad read. The barrier is a monotonic counter, driven by thread 0 of each threadgroup
+and bracketed by <code>threadgroup_barrier(mem_flags::mem_device)</code>:
+<code>atomic_fetch_add(&amp;count, 1)</code>, then spin until <code>count &gt;= it * N</code>. It’s never reset, so
+it needs one atomic word.</p>
+<p>MSL atomics accept only <code>memory_order_relaxed</code>, so the barrier has no
+acquire/release semantics. The variants add the two MSL 3.2 tools for ordering
+non-atomic memory: <code>atomic_thread_fence(mem_device, memory_order_seq_cst, thread_scope_device)</code> and the <code>coherent(device)</code> buffer qualifier. In the payload,
+thread 0 writes one word per threadgroup, so all threadgroups share cache lines. It’s
+published with plain stores or relaxed atomics.</p>
+<p>The benchmark also has a refactored kernel, <code>grid_loop</code>, with a sense-reversing barrier
+and a 256-word payload. This doc doesn’t report it, because other work was using the
+GPU during its run.</p>
+<p>Metal doesn’t promise that all threadgroups of a dispatch are resident at once.
+To keep a non-resident threadgroup from hanging the GPU, each spin gives up after
+2^20 polls, or sooner if another threadgroup has already given up, and records a
+timeout.</p>
+<p><strong>Part 3.</strong> One threadgroup of 32, 256 or 1024 threads loops 10^6 times. Each
+iteration reads a neighbour’s slot, barriers, writes its own slot and barriers
+again. The scratch array lives in threadgroup memory (<code>tg_loop</code>) or in device
+memory with <code>mem_device</code> barriers (<code>tg_loop_dev</code>). A copy with no barriers gives
+the loop’s own cost. Barrier cost is <code>(with - without) / 2</code>. The device-memory
+result must equal the threadgroup-memory result.</p>
+<h2 id="results"><a class="header" href="#results">Results</a></h2>
+<h3 id="part-1--a-dependent-dispatch-costs-about-1-µs-however-its-encoded"><a class="header" href="#part-1--a-dependent-dispatch-costs-about-1-µs-however-its-encoded">Part 1 — a dependent dispatch costs about 1 µs, however it’s encoded</a></h3>
+<p>GPU µs per dispatch, median of 7. Individual runs were up to 21% above the median:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Encoding</th><th>N=1</th><th>N=13</th><th>N=20</th><th>N=40</th><th>N=64</th><th>Ordered?</th></tr>
+</thead>
+<tbody>
+<tr><td>encoder per dispatch</td><td>0.83</td><td>0.93</td><td>0.97</td><td>1.01</td><td>1.04</td><td>yes</td></tr>
+<tr><td>encoder per dispatch, untracked buffers</td><td>0.87</td><td>0.95</td><td>0.98</td><td>0.95</td><td>1.02</td><td>yes</td></tr>
+<tr><td>encoder per dispatch, 8 buffers bound</td><td>0.83</td><td>0.91</td><td>0.92</td><td>1.02</td><td>1.03</td><td>yes</td></tr>
+<tr><td>one serial encoder (Jacquard’s encoding)</td><td>0.87</td><td>0.93</td><td>0.96</td><td>0.99</td><td>1.03</td><td>yes</td></tr>
+<tr><td>one serial encoder + buffer barrier</td><td>0.91</td><td>0.94</td><td>0.97</td><td>1.00</td><td>0.97</td><td>yes</td></tr>
+<tr><td>one concurrent encoder + buffer barrier</td><td>1.12</td><td>1.19</td><td>1.23</td><td>1.25</td><td>1.22</td><td>yes</td></tr>
+<tr><td>one concurrent encoder, no barrier</td><td>0.15</td><td>0.19</td><td>0.22</td><td>0.34</td><td>0.38</td><td><strong>no</strong> (counts lost)</td></tr>
+</tbody>
+</table>
+</div>
+<p>Host wall time per dispatch, encode through completion, was 0.95–1.31 µs for the
+serial encodings, so encoding on the CPU keeps up with the GPU.</p>
+<p>The encoder boundary itself is free. A serial encoder already orders its
+dispatches, so the explicit barrier adds nothing, and the concurrent encoder
+with a barrier is 0.2–0.3 µs <em>slower</em>. What costs about 1 µs is the drain and
+relaunch between two dependent dispatches. The concurrent, unordered row shows
+the launch rate without that dependency.</p>
+<h3 id="part-2--a-correct-grid-barrier-costs-070088-µs-for-8--n--40"><a class="header" href="#part-2--a-correct-grid-barrier-costs-070088-µs-for-8--n--40">Part 2 — a correct grid barrier costs 0.70–0.88 µs for 8 ≤ N ≤ 40</a></h3>
+<p>Plain stores are not visible to another threadgroup in the same dispatch unless
+the kernel contains a device-scope fence. <code>grid_loop_v0</code> has no fence. Two one-line
+variants isolate the cause:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Kernel (plain stores)</th><th>N=2 bad reads</th><th>N=13 bad reads</th><th>N=20 bad reads</th><th>µs/barrier at N=20</th></tr>
+</thead>
+<tbody>
+<tr><td><code>grid_loop_v0</code></td><td>139,993 of 140,000</td><td>10.9 M of 10.9 M</td><td>26.3 M of 26.6 M</td><td>0.66</td></tr>
+<tr><td><code>grid_loop_v0_coherent</code> (payload buffer <code>coherent(device)</code>)</td><td>139,993</td><td>10.9 M</td><td>26.3 M</td><td>0.66</td></tr>
+<tr><td><code>grid_loop_v0_fence</code> (adds a seq_cst device fence that <strong>never executes</strong>)</td><td>0</td><td>0</td><td>0</td><td>0.82</td></tr>
+</tbody>
+</table>
+</div>
+<p>Nearly every cross-threadgroup read in <code>grid_loop_v0</code> returned the first value
+it ever saw, and <code>coherent(device)</code> alone didn’t change that. The fence in
+<code>grid_loop_v0_fence</code> sits behind <code>if (p.slot_mode == 2)</code>, which is false in this
+run. Its presence alone made every read correct and every barrier about 0.15 µs
+slower. The AIR from <code>metal -S -emit-llvm</code> keeps the plain load inside the loop
+in all three kernels, so the front end isn’t hoisting it. The likely explanation
+is that the backend compiles device loads to bypass or invalidate the per-core
+cache when a kernel contains a device-scope fence. That’s an inference: we can’t
+read the backend’s output.</p>
+<p>With relaxed atomics for the payload, <code>grid_loop_v0</code> was correct without any
+fence and is the cheapest correct barrier measured. µs per barrier, median of 7:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>N threadgroups</th><th>1</th><th>2</th><th>8</th><th>13</th><th>20</th><th>40</th><th>64</th><th>128</th><th>240</th><th>248</th></tr>
+</thead>
+<tbody>
+<tr><td>relaxed-atomic payload, no fence</td><td>0.51</td><td>0.59</td><td>0.70</td><td>0.70</td><td>0.70</td><td>0.70</td><td>0.86</td><td>1.31</td><td>2.28</td><td>timeout</td></tr>
+<tr><td>plain stores, fence in the kernel</td><td>0.61</td><td>0.73</td><td>0.77</td><td>0.81</td><td>0.82</td><td>0.88</td><td>1.02</td><td>1.63</td><td>3.24</td><td>timeout</td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>Co-residency limit: 240 threadgroups.</strong> Every run worked at N = 240 and timed out at
+the first barrier at N = 248. 240 = 20 cores × 12 threadgroups of 256 threads. These
+kernels use almost no threadgroup memory. A kernel that uses more may have a lower
+limit, which wasn’t tested. The watchdog worked: no run hung the GPU.</p>
+<h3 id="part-3--a-threadgroup-barrier-costs-about-32-ns-at-256-threads"><a class="header" href="#part-3--a-threadgroup-barrier-costs-about-32-ns-at-256-threads">Part 3 — a threadgroup barrier costs about 32 ns at 256 threads</a></h3>
+<p>ns per loop iteration (two barriers per iteration), median of 7, spread under 8%:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Threads</th><th>No barriers (racy)</th><th><code>threadgroup</code> scratch</th><th><code>device</code> scratch, <code>mem_device</code> barriers</th><th>ns per barrier (tg / device)</th></tr>
+</thead>
+<tbody>
+<tr><td>32</td><td>50.3</td><td>51.3</td><td>104.0</td><td>0.5 / 27</td></tr>
+<tr><td>256</td><td>50.7</td><td>113.7</td><td>113.8</td><td>32 / 32</td></tr>
+<tr><td>1024</td><td>64.2</td><td>163.1</td><td>165.3</td><td>49 / 51</td></tr>
+</tbody>
+</table>
+</div>
+<p>With device-memory scratch the results matched the threadgroup-memory run
+exactly. Within one threadgroup, a <code>mem_device</code> barrier is enough to order device
+memory, and it costs the same as a <code>mem_threadgroup</code> barrier at 256 threads. A
+32-thread group is one SIMD-group, so its barrier is nearly free.</p>
+<h2 id="conclusions-for-a-persistent-cosim-kernel"><a class="header" href="#conclusions-for-a-persistent-cosim-kernel">Conclusions for a persistent cosim kernel</a></h2>
+<p>The C64 figures here are measured on the same machine and OS. They are in the
+<a href="#dispatch-cost-on-the-c64-2026-12-27">throughput plan</a>.</p>
+<p><strong>Merge the small kernels first.</strong> The C64 tapeout has 5 dependent dispatches per
+edge: two stage dispatches of 64 threadgroups and three small kernels of one. At the
+part 1 costs that is about 4.7 µs per edge. A cosim prototype that merged the three
+small kernels into one dispatch saved 1.6 µs of 33.5 µs per edge, close to the 1.7 µs
+that part 1 predicts for two fewer dispatches.</p>
+<p><strong>A multi-threadgroup persistent kernel buys little on M4 Pro.</strong> At 13 threadgroups,
+one per C64 partition, the cheapest correct barrier is 0.70 µs. Using it for all five
+boundaries would save about 1.2 µs per edge. At 64 threadgroups with a fence, the
+barrier costs 1.02 µs and saves nothing. Once merging leaves three dispatches, the most
+it could save is about 0.8 µs. In exchange it adds a co-residency limit, a spin
+watchdog, and a choice between an all-atomic payload and a fence whose effect on plain
+stores Metal doesn’t document.</p>
+<p><strong>A single-threadgroup persistent kernel is untested.</strong> For a design with one
+partition, every per-edge kernel could run in one threadgroup of 256 threads. Each
+boundary would then be a 32 ns <code>threadgroup_barrier(mem_device)</code> in place of a
+0.87 µs dispatch. This spike measured the barrier, not a cosim kernel built that way.</p>
+<p><strong>Merging encoders saves no GPU time.</strong> A serial encoder already orders its
+dispatches, and it costs the same per dispatch as one encoder each.</p>
+<h2 id="caveats"><a class="header" href="#caveats">Caveats</a></h2>
+<ul>
+<li>One machine, one OS build (Apple M4 Pro, macOS 27.3.1, Metal toolchain
+32023.928). Other Apple GPU generations may cache differently. The fence
+finding especially should be re-checked on M1–M3 before anything depends on it.</li>
+<li>The stale-read result and its fence fix are observed behaviour, not a
+documented contract. A persistent kernel built on them should keep the
+bad-read check as a debug-mode assertion.</li>
+<li>Relaxed atomics order nothing in the memory model. The correct results with
+an all-atomic payload and no fence are empirical, from 7 runs × 10,000
+iterations per configuration.</li>
+<li>The benchmark kernels use at most 4 KB of threadgroup memory and few registers.
+Jacquard’s kernels use more, which may lower the co-residency limit and change
+launch cost.</li>
+<li>Barrier cost in part 3 is a difference of two loops. Removing the barrier
+also lets iterations overlap, so the per-barrier figure is approximate.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="spike--architecture-documentation-redesign"><a class="header" href="#spike--architecture-documentation-redesign">Spike — Architecture documentation redesign</a></h1>
 <p><strong>Status:</strong> adopted. The foundation landed in #227 (2026-07-21) and the
 migration in #232 (2026-10-20). The body below is the proposal as explored;
@@ -12556,6 +12844,7 @@ persistent plans here.</p>
 <tr><td><a href="#plan-complete-decision-0012-cdc-jitter-injection">CDC jitter completion</a></td><td>Active — tracks Decision 0012’s deferred scope (<a href="https://github.com/gpu-eda/Jacquard/issues/92">#92</a>)</td></tr>
 <tr><td><a href="#plan--ws3-follow-up-re-add-cosim---sdf-via-opensta-to-ir">WS3 follow-up: re-add cosim <code>--sdf</code> via <code>opensta-to-ir</code></a></td><td>Deferred — the broader proposal is <a href="https://github.com/gpu-eda/Jacquard/issues/257">#257</a></td></tr>
 <tr><td><a href="#multi-clock-and-stimulus-architecture--exploratory-roadmap">Multi-clock and stimulus architecture</a></td><td>Exploratory — demand-driven; MC.1 and MC.2 are <a href="https://github.com/gpu-eda/Jacquard/issues/250">#250</a></td></tr>
+<tr><td><a href="#small-design-cosim-throughput">Small-design cosim throughput</a></td><td>Active — C64 tapeout is the benchmark</td></tr>
 <tr><td><a href="#plan--python-engine-as-a-bundled-binary-wheel">Python engine as a bundled binary wheel</a></td><td>Deferred — packaging decision is <a href="https://github.com/gpu-eda/Jacquard/issues/161">#161</a></td></tr>
 </tbody>
 </table>
@@ -13143,6 +13432,425 @@ following (<code>ClockDomainFlags</code>, <code>MultiClockScheduler</code>).</li
 <li>Adjacent committed roadmap: <code>docs/plans/archive/post-phase-0-roadmap.md</code>.</li>
 <li>Synchronous-only constraint and rationale: <code>CLAUDE.md</code> “Key limitation”.</li>
 </ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="small-design-cosim-throughput"><a class="header" href="#small-design-cosim-throughput">Small-design cosim throughput</a></h1>
+<p><strong>Status:</strong> Active.</p>
+<p><strong>Goal:</strong> run small, latency-bound designs through <code>jacquard cosim</code> as close to
+real time as the architecture allows, starting on Metal. The benchmark is the C64
+tapeout (<code>~/Code/Retro/c64-tapeout</code>), a 58.7k-AIG-node post-PnR GF180 netlist, on
+an M4 Pro with 20 GPU cores. Most of the work is engine work that isn’t
+C64-specific.</p>
+<p>This plan holds the ordering and the exit criteria. It does not hold the design.
+Each phase that makes a choice lands a Proposed decision record before its code
+(see <a href="#decisions-this-plan-needs">Decisions this plan needs</a>), and each phase that
+ships moves its present-tense description into the area docs
+(<a href="#cosim-runtime">cosim runtime</a>,
+<a href="#simulation-engine">simulation engine</a>).</p>
+<h2 id="where-the-c64-run-stands"><a class="header" href="#where-the-c64-run-stands">Where the C64 run stands</a></h2>
+<p>Measured on the M4 Pro on 2026-12-27, after Phase 1 and with deterministic
+partitioning. Details are in <a href="#results-1">Results</a>.</p>
+<ul>
+<li><strong>Per-edge wall:</strong> 33.5 µs per scheduler edge without a snapshot consumer, about
+29.9k edges/s, and 34.6 µs with the video tap.</li>
+<li><strong>Edges per C64 cycle:</strong> <code>clk_pad</code> is 64 MHz and an on-die ÷2 divider makes the
+32 MHz <code>clk32</code>, so one C64 system cycle is 4 scheduler edges.</li>
+<li><strong>Real time:</strong> 128M edges/s. Today’s rate is about 7.5k C64 system cycles/s, or
+1/4300 of real time. A cold KERNAL boot of about 1.5M CPU cycles takes about
+1.8 hours at that rate (<em>estimate</em>).</li>
+<li><strong>GPU time split:</strong> <code>simulate_v1_stage</code> 90%, <code>state_prep</code> 5%, the QSPI memory
+models 5%.</li>
+</ul>
+<p>Each edge is 5 dependent dispatches on the C64: <code>state_prep</code>,
+<code>gpu_apply_flash_din</code>, two major stages of <code>simulate_v1_stage</code>, and
+<code>gpu_flash_model_step</code>. <code>gpu_io_step</code> runs only when a UART or bus trace is
+configured.</p>
+<p>The C64 post-CTS netlist has 6.2k flops, all positive-edge (<code>dffq</code>/<code>dffrnq</code>),
+and no negative-edge flops or latches.</p>
+<p><code>cosim</code> defaults to <code>--num-blocks 64</code> (<code>src/bin/jacquard.rs</code>). The docs’ advice
+to pass <code>1</code> for Metal applies to <code>sim</code>’s positional argument, not cosim.</p>
+<h2 id="the-ceiling"><a class="header" href="#the-ceiling">The ceiling</a></h2>
+<p>Real time needs one C64 cycle per 31 ns. Even fully fused, each cycle pays at
+least one GPU-wide sync per major stage, and that sync is microseconds. The best
+plausible gate-level result on Metal is 2–5 µs per C64 cycle, about 0.6–1.5% of
+real time (<em>estimate</em>). At that rate a PAL frame takes about 2 s and a cold boot
+2–4 minutes. The boomerang engine is built for throughput on wide designs; a
+59k-node design is latency-bound instead.</p>
+<p>Approaching 1× needs a different abstraction level, and this plan doesn’t
+schedule it:</p>
+<ul>
+<li><strong>Word-level RTL simulation on the CPU cores</strong>, such as Verilator on a
+<code>ghdl --synth</code> Verilog export of the original RTL. Unmeasured.</li>
+<li><strong>Fast-forward hybrid.</strong> Run at RTL speed to the point of interest, then load
+that state into the post-PnR netlist by flop-name mapping and continue
+gate-level in Jacquard. Phase 5’s checkpoint format is the natural landing
+point for that state.</li>
+</ul>
+<h2 id="phases"><a class="header" href="#phases">Phases</a></h2>
+<p>Phases 1, 2, 3 and 5 are independent and can run in parallel. Phase 4’s merged
+kernel should use Phase 3’s shared header, and Phase 6 needs Phase 3.</p>
+<h3 id="phase-0--baseline"><a class="header" href="#phase-0--baseline">Phase 0 — baseline</a></h3>
+<p>Build <code>main</code> with <code>--features metal</code> and run the C64 from the post-fix post-CTS
+netlist with <code>--cosim-perf-json</code>, once with the video tap and once without any
+snapshot consumer. Record edges/s, the GPU-time split, and the C64’s partition
+count, major stages and <code>state_size</code>.</p>
+<p><strong>Exit:</strong> a committed baseline table in this plan that every later phase is
+measured against.</p>
+<p><strong>Deterministic partitioning (done).</strong> The Phase 0 baseline ran mt-kahypar with the <code>LargeK</code> preset and no
+seed (<a href="https://github.com/gpu-eda/Jacquard/issues/127">#127</a>), so partition counts
+and boomerang depths changed between runs of the same design. That moves the
+critical path and therefore µs/edge.
+<a href="https://github.com/gpu-eda/Jacquard/pull/268">#268</a> fixed it with the
+<code>Deterministic</code> preset and an ordered merge, so a given design and options now
+always partition the same way.</p>
+<h3 id="phase-1--dispatch-overhead-tier-0"><a class="header" href="#phase-1--dispatch-overhead-tier-0">Phase 1 — dispatch overhead (Tier 0)</a></h3>
+<p>Code-only changes with no decision to make:</p>
+<ul>
+<li><strong>Skip <code>gpu_io_step</code> when no UART or bus trace is configured.</strong></li>
+<li><strong>One compute encoder per batch.</strong> A compute encoder with the default serial
+dispatch type orders its dispatches, so the per-edge encoder churn can go
+without changing any kernel. The Phase 2 spike found the GPU-side cost
+unchanged, so this is worth only the CPU encode time it saves.</li>
+<li><strong>Encode batch k+1 while batch k runs</strong> when no CPU-side model is registered.
+The C64 has none: both QSPI memories run on the GPU.</li>
+<li><strong>Split the snapshot cost</strong> into the GPU blit and the CPU walk in the perf
+report, so Phase 5 knows which half it’s removing.</li>
+<li><strong>Sweep <code>--num-blocks</code> (20, 40, 64, 128) and <code>--level-split</code></strong> on the C64.
+Each extra major stage adds a serial GPU job per edge.</li>
+</ul>
+<p><strong>Exit:</strong> C64 edges/s with and without the snapshot consumer, against Phase 0.
+Cross-backend VCD equivalence still byte-identical.</p>
+<h3 id="phase-2--persistent-kernel-spike-done"><a class="header" href="#phase-2--persistent-kernel-spike-done">Phase 2 — persistent-kernel spike (done)</a></h3>
+<p>Microbenchmark on the M4 Pro: cost per dependent dispatch as separate encoders
+versus one encoder; a software grid barrier on device atomics across 1–40
+threadgroups, including the threadgroup count where co-residency stops holding;
+and a single-threadgroup loop with <code>threadgroup_barrier</code> only. Spike doc and code
+under <code>architecture/decisions/spikes/</code>.</p>
+<p><strong>Exit:</strong> numbers good enough to choose between multi-threadgroup persistent,
+single-threadgroup persistent, or staying with dispatches. Done: see
+<a href="#spike--dispatch-boundaries-vs-a-persistent-kernel-on-metal">the spike</a> and Phase 4.</p>
+<h3 id="phase-3--single-source-peripherals"><a class="header" href="#phase-3--single-source-peripherals">Phase 3 — single-source peripherals</a></h3>
+<p>The QSPI flash model is hand-written three times
+(<a href="https://github.com/gpu-eda/Jacquard/issues/243">#243</a>), and bug #222 was the
+same bug in all three. Phase 4’s merged kernel makes this a blocker, because
+the peripherals must be functions called from one kernel, not separate dispatches.</p>
+<p>The approach, from a December 2026 survey of single-source GPU tools: one
+portable C++ header per peripheral, included by the Metal kernel, the shared
+CUDA/HIP <code>*_impl.cuh</code>, and the host C++ model. A small macro layer covers address
+spaces (<code>device</code>, <code>constant</code>) and qualifiers. Layout <code>static_assert</code>s in the
+header and matching assertions in Rust replace today’s hand-synced “must match”
+comments. No surveyed tool emits callable functions for all four targets:</p>
+<ul>
+<li><strong>Slang</strong> emits CUDA, MSL and C++ text but has no HIP target.</li>
+<li><strong>CubeCL</strong> is a runtime that compiles and launches whole kernels.</li>
+<li><strong>rust-gpu</strong>, <strong>Rust-CUDA</strong> and <strong>cuda-oxide</strong> each miss CUDA or Metal.</li>
+</ul>
+<p>Decision 0017’s Tier 3 becomes a restricted-Rust front end that generates this
+header, later, so the header is its output format and nothing is lost by starting
+here.</p>
+<p>Steps: migrate the flash model first, then UART and bus trace. Add a
+differential test that drives the shared model and an independently written
+protocol-level reference with the same randomized command and pin streams,
+because one source can no longer catch a bug shared by all copies.</p>
+<p><strong>Exit:</strong> one source for each GPU peripheral; all backends byte-identical; the
+differential test in CI.</p>
+<h3 id="phase-4--the-simulation-kernels-own-cost"><a class="header" href="#phase-4--the-simulation-kernels-own-cost">Phase 4 — the simulation kernel’s own cost</a></h3>
+<p>The Phase 2 spike (<a href="#spike--dispatch-boundaries-vs-a-persistent-kernel-on-metal">Metal grid barrier</a>)
+measured a dependent dispatch at about 1 µs on the M4 Pro, whether or not it opens
+a new encoder. After Phase 1 the C64 has 5 dispatches per edge, which at that rate
+cost about 4.7 µs of its 33.9 µs. Most of the rest is <code>simulate_v1_stage</code>, and that is
+now the target.</p>
+<p>A multi-threadgroup persistent kernel is not worth building
+(<a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026</a>). Its grid barrier
+costs 0.70–0.81 µs at 13 threadgroups, saving at most about 1.2 µs per edge, and it
+relies on undocumented fence behaviour and a co-residency limit. A
+single-threadgroup persistent kernel replaces each boundary with a ~32 ns
+<code>threadgroup_barrier</code>, but serialises the partitions onto one core. It pays off
+only for designs that fit in one partition. The C64 has 13.</p>
+<p>The <a href="#where-an-edges-time-goes-2026-12-27">breakdown</a> of the kernel without timing and
+X work splits its 23.8 µs/edge into about 8 µs in the boomerang stage loop, about 7 µs
+in the three small kernels, and about 8 µs in the rest of the stage kernels. Steps:</p>
+<ul>
+<li><strong>Compile out timing and X work when a run doesn’t use it.</strong> Build a kernel
+variant without arrival tracking and X-propagation, and select it when both are
+off for the whole design. On the C64 a prototype cut 33.2 µs/edge to 23.6 with
+identical output (<a href="#hardware-profile-and-kernel-variants-2026-12-27">Results</a>).
+This comes first because it is the largest measured gain and leaves the
+algorithm alone. Metal function constants are the likely mechanism. CUDA and
+HIP share the same per-stage work and need their own measurement.</li>
+<li><strong>Merge the small kernels into one dispatch.</strong> After the last stage, one threadgroup
+runs the flash step, then <code>state_prep</code> and flash din for the next edge. A prototype
+saved 1.8 µs/edge on top of the kernel variant, with identical output
+(<a href="#dispatch-cost-on-the-c64-2026-12-27">Results</a>). It should use Phase 3’s shared
+peripheral code.</li>
+<li><strong>Cut the small kernels’ own work.</strong> About 5 µs/edge remains after merging.
+<code>state_prep</code> copies the whole output state into the input state on every edge, so
+that copy is the first thing to examine.</li>
+<li><strong>Cut the stage kernels’ fixed cost.</strong> The 8 µs outside the stage loop covers launch,
+global reads, SRAM access and writeout. It needs its own breakdown.</li>
+<li><strong>Cut the per-stage latency.</strong> Fewer barriers per stage, and a gather that
+issues fewer threadgroup-memory loads per thread, for example more bits per
+load or a wider tree level per barrier.</li>
+<li><strong>Shorten the critical path.</strong> Never run two partitions on one block (default
+<code>--num-blocks</code> to at least the partition count), prefer two major stages, and
+give the partitioner a depth objective so partitions are shallower rather than
+only fewer.</li>
+<li><strong>Single-threadgroup persistent kernel</strong> as an opt-in for
+one-partition designs. Untested.</li>
+</ul>
+<p>The first two steps together measured 22.0 µs/edge on the C64, about 1/2800 of real
+time.</p>
+<p><strong>Exit:</strong> C64 edges/s against Phase 1, measured on a quiet machine;
+equivalence unchanged.</p>
+<h3 id="phase-5--traces-from-checkpoints-not-per-edge-snapshots"><a class="header" href="#phase-5--traces-from-checkpoints-not-per-edge-snapshots">Phase 5 — traces from checkpoints, not per-edge snapshots</a></h3>
+<p>Two things cross the GPU→CPU boundary per edge today: the full-state snapshot
+that every VCD, stimulus VCD and signal-stream tap rides on, and the CPU walk over
+it. The rule this phase introduces: a consumer that must watch live becomes a GPU
+device model, and everything else is reconstructed afterwards from checkpoints.</p>
+<p><strong>Checkpoint and restore.</strong> Save the state buffer, SRAMs, QSPI backing stores and
+GPU peripheral state, and resume from it. Resuming at the C64’s BASIC READY prompt
+turns hours of boot into seconds. No checkpoint support exists in <code>src/</code> today.</p>
+<p><strong>Replay for waveforms.</strong> This borrows from CXXRTL’s record/replay
+(<code>backends/cxxrtl/runtime/cxxrtl/cxxrtl_replay.h</code> in Yosys). CXXRTL records only
+inputs, flops and memories, and rebuilds every other net by re-evaluating the
+design. Jacquard can record less, because it is deterministic and has no black
+boxes. The only values in a run that aren’t a function of earlier state are the
+design inputs. Those come from the CPU drive schedule, the CPU models’ overrides
+and the GPU peripherals. A checkpoint that includes GPU peripheral state lets
+replay re-run the peripherals, so the per-edge log is only the CPU models’
+overrides. The C64 registers no CPU models, so its record is just the periodic
+checkpoints. A waveform for a window comes from replaying it from the nearest
+checkpoint and tracing only the requested nets.</p>
+<p>Three smaller CXXRTL ideas apply to whatever still records live:</p>
+<ul>
+<li><strong>Change detection at the source.</strong> Compare words against the previous edge on
+the GPU and stream-compact <code>(word, value)</code> pairs, instead of copying the whole
+buffer and diffing on the CPU.</li>
+<li><strong>SRAM as a write log.</strong> Emit <code>(sram, addr, data)</code> only for writes that change a
+row. <code>sram_dump</code> snapshots and diffs on the CPU once per batch today.</li>
+<li><strong>Alias folding at VCD setup.</strong> Map each traced net to its AIG pin and invert
+bit, so equal and inverted nets share one stored value.</li>
+</ul>
+<p>The checkpoint is also what the multi-clock plan’s MC.5 record-and-replay
+(<a href="#multi-clock-and-stimulus-architecture--exploratory-roadmap">multi-clock plan</a>) builds on, so
+design it for both.</p>
+<p><strong>Exit:</strong> C64 resumes from a READY checkpoint; a replayed window’s VCD is
+byte-identical to the same window traced live; throughput runs carry no
+per-edge snapshot.</p>
+<h3 id="phase-6--gpu-raster-sink"><a class="header" href="#phase-6--gpu-raster-sink">Phase 6 — GPU raster sink</a></h3>
+<p>The first GPU device model. The video tap needs six signals per pixel strobe,
+about 8M records per second at C64 real time. A raster sink assembles the frame
+on the GPU instead and the CPU reads one finished frame per vsync, about 79 KB for
+a PAL VIC-II frame of 504×312 pixels at 4 bits.</p>
+<p>Per edge, on the GPU: on a rising pixel strobe, store the data bits at <code>(x, y)</code>
+and advance <code>x</code>; on hsync, reset <code>x</code> and advance <code>y</code>; on vsync, close the frame,
+compute its CRC-32, swap front and back buffers and bump the frame counter. Per
+batch, on the CPU: if the counter moved, hand the front buffer to the outputs (a
+socket, a PNG directory, a JSONL of frame records).</p>
+<p>Requirements:</p>
+<ul>
+<li><strong>Bounded writes.</strong> Pixels outside <code>max_width × max_height</code> are dropped and
+counted. Frames with implausible geometry are marked <code>unstable</code>, because sync is
+noise before the video chip is programmed. The first July grabber emitted 59
+one-pixel frames.</li>
+<li><strong>Golden frames.</strong> The per-frame CRC lets a test assert frame N’s checksum
+without storing images. It’s computed sequentially by the one thread closing the
+frame, so it’s identical on every backend.</li>
+<li><strong>No extra dispatch.</strong> It runs in the existing observe kernel, which becomes
+part of the merged small-kernel dispatch after Phase 4.</li>
+<li><strong>Single source.</strong> Written in the Phase 3 header from the start.</li>
+<li><strong>Plural config</strong> (<code>raster_sinks</code>), resolving nets through the same
+<code>resolve_to_state_pos</code> path the signal-stream tap uses.</li>
+</ul>
+<p>C64 validation needs a bring-up ROM that paints known colours, which also settles
+the colour-index bit order the July run left open.</p>
+<p><strong>Exit:</strong> the C64 renders frames with no snapshot ring enabled; frame CRCs match
+across CPU and Metal; a golden-frame test in CI on a small fixture.</p>
+<h3 id="phase-7--fewer-edges-tier-1"><a class="header" href="#phase-7--fewer-edges-tier-1">Phase 7 — fewer edges (Tier 1)</a></h3>
+<ul>
+<li><strong>Skip edges no flop observes.</strong> After the derived-clock support
+(<a href="https://github.com/gpu-eda/Jacquard/issues/185">#185</a>) cuts the ÷2 divider,
+nothing else is clocked by <code>clk_pad</code>, so two of every four scheduler edges
+change no state. Confirm from the <code>clk_pad</code> fan-out cone.</li>
+<li><strong>Fold the negedge into the posedge pass.</strong> With no negedge flops, the negedge
+matters only for outputs that are a combinational function of the clock, such as
+a clock-gated SCK. Evaluate that cone for both clock values in one pass and step
+the GPU peripherals twice.</li>
+</ul>
+<p><strong>Exit:</strong> one evaluation per C64 cycle, equivalence unchanged on designs that do
+have negedge flops.</p>
+<h3 id="phase-8--less-logic-per-evaluation-tier-3"><a class="header" href="#phase-8--less-logic-per-evaluation-tier-3">Phase 8 — less logic per evaluation (Tier 3)</a></h3>
+<ul>
+<li><strong>Partition-level activity skipping.</strong> A partition whose gathered inputs match
+the previous evaluation can skip its boomerang passes. The C64’s 32-phase
+sequencer clocks its CPU and CIA logic on a few of every 32 <code>clk32</code> cycles.
+Weighting the RepCut hypergraph by clock enable raises the hit rate. Do it after
+Phase 4, because skipping compute doesn’t remove dispatch overhead.</li>
+<li><strong>A simulation-optimised netlist.</strong> Measure the pre-PnR and RTL-on-ramp
+netlists for depth and major-stage count against post-PnR.</li>
+</ul>
+<p><strong>Exit:</strong> measured gain on the C64, or a recorded negative result.</p>
+<h2 id="decisions-this-plan-needs"><a class="header" href="#decisions-this-plan-needs">Decisions this plan needs</a></h2>
+<p>Each lands as a Proposed record before the code that implements it.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Decision</th><th>Phase</th><th>Form</th></tr>
+</thead>
+<tbody>
+<tr><td>Peripherals single-sourced in a portable C++ header; restricted Rust generates it later</td><td>3</td><td>Amends <a href="#decision-0017--cosim-execution-model">Decision 0017</a> Tier 3</td></tr>
+<tr><td>Keep dependent dispatches on Metal; merge the small kernels; no multi-threadgroup persistent kernel</td><td>4</td><td><a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026</a>, Accepted (partial)</td></tr>
+<tr><td>Selecting a kernel variant without timing and X work</td><td>4</td><td>New record</td></tr>
+<tr><td>Single-threadgroup persistent kernel, if built</td><td>4</td><td>New record</td></tr>
+<tr><td>Traces from checkpoints and replay; live consumers become GPU device models</td><td>5</td><td>New record; narrows <a href="#decision-0022--flow-controlled-external-io-across-the-batch-boundary">Decision 0022</a>’s per-tap projection to a fallback</td></tr>
+<tr><td>Edge elision and negedge folding in the scheduler</td><td>7</td><td>Amends Decision 0017’s scheduler section</td></tr>
+</tbody>
+</table>
+</div>
+<p>Phase 1 and the raster sink’s config need no decision record.</p>
+<h2 id="results-1"><a class="header" href="#results-1">Results</a></h2>
+<h3 id="phase-0-baseline-2026-12-27"><a class="header" href="#phase-0-baseline-2026-12-27">Phase 0 baseline (2026-12-27)</a></h3>
+<p><code>main</code> at <code>23b63aae</code>, Metal, M4 Pro. Netlist: the C64’s post-fix post-CTS run
+(<code>RUN_2026-07-16_05-38-58/35-openroad-resizertimingpostcts</code>), which boots KERNAL.
+100k edges per run, <code>--level-split 30</code>. That netlist doesn’t map at the
+Makefile’s default <code>--level-split 40</code>, which was tuned for the older <code>final/</code>
+netlist.</p>
+<p>The design partitions into 14 partitions in major stage 0 and 1 in stage 1, with
+a 1282-word state buffer, so the per-edge snapshot is 10 KB. Each edge is 6
+compute dispatches, plus the blit when a snapshot consumer is on.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Configuration</th><th>µs/edge (wall)</th><th>µs/edge (GPU)</th><th>edges/s</th><th>Real time</th></tr>
+</thead>
+<tbody>
+<tr><td>No snapshot consumer</td><td>37.4</td><td>35.8</td><td>26.7k</td><td>1/4800</td></tr>
+<tr><td>Video tap (<code>signal_streams</code>)</td><td>55.1</td><td>48.6</td><td>18.1k</td><td>1/7100</td></tr>
+</tbody>
+</table>
+</div>
+<p>The video tap costs 17.7 µs/edge: 12.7 µs of GPU time for the blit and about
+5 µs of CPU walking the snapshots. The GPU is 96% busy without the tap, and CPU
+encode is 3.7% of wall, so batch pipelining is worth at most a few percent.</p>
+<p>The first <code>--num-blocks</code> and <code>--level-split</code> sweeps showed two cliffs, 277 µs/edge
+at 8 blocks and 927 µs/edge for a three-stage split. Neither reproduced. Other
+GPU jobs were running on the machine at the time, and repeated runs of identical
+configurations varied between 39 and 289 µs/edge under that interference.
+Partitioning also wasn’t deterministic at the time (#268 fixed that since).
+Measurements need a quiet
+machine, three runs per configuration, and medians.</p>
+<p>Re-measured, the cost is linear: about 12 µs plus 2.0 µs per boomerang stage on
+the critical path, summed over major stages. The critical path counts the
+deepest block in each major stage, including the partitions a block runs one
+after another. Eight blocks put two partitions on some blocks and cost about
+52 µs/edge; a three-stage split <code>20,40</code> costs about 47 µs/edge. Twenty or more
+blocks, one partition per block and the two-stage <code>--level-split 30</code> stay best at
+about 37 µs/edge.</p>
+<h3 id="phase-1-result-2026-12-27"><a class="header" href="#phase-1-result-2026-12-27">Phase 1 result (2026-12-27)</a></h3>
+<p>Measured on the M4 Pro with the GPU otherwise idle, 100k edges, <code>--level-split 30</code>.
+Medians of three interleaved runs, which agreed within about 1%. Both builds use the
+deterministic partitioning of Decision 0025
+(<a href="https://github.com/gpu-eda/Jacquard/issues/127">#127</a>), so all twelve runs had the
+same 12 + 1 partitions and the difference is Phase 1 alone
+(<a href="https://github.com/gpu-eda/Jacquard/pull/267">#267</a>).</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Configuration</th><th>Before (µs/edge)</th><th>After (µs/edge)</th><th>edges/s after</th><th>Real time after</th></tr>
+</thead>
+<tbody>
+<tr><td>No snapshot consumer</td><td>37.7</td><td>33.5</td><td>29.9k</td><td>1/4300</td></tr>
+<tr><td>Video tap (<code>signal_streams</code>)</td><td>54.9</td><td>34.6</td><td>28.9k</td><td>1/4400</td></tr>
+</tbody>
+</table>
+</div>
+<p>The video tap now costs about 1 µs/edge instead of 17. GPU time is 97% of what is
+left, so the next gains have to come from Phase 4. The Phase 0 baseline above holds:
+its 37.4 and 55.1 µs/edge are within 1% of the “before” column.</p>
+<p>Before-and-after comparisons can also run on an M2 with 10 GPU cores, where five
+identical runs agreed within 0.3%. Headline numbers stay on the M4 Pro.</p>
+<h3 id="hardware-profile-and-kernel-variants-2026-12-27"><a class="header" href="#hardware-profile-and-kernel-variants-2026-12-27">Hardware profile and kernel variants (2026-12-27)</a></h3>
+<p><code>gpudebug</code> (Xcode 27.3) profiled 40 captured C64 edges on the M4 Pro, with no
+snapshot consumer and deterministic partitioning (12 + 1 partitions, depth 4).
+<code>simulate_v1_stage</code> takes about 90% of GPU time, <code>state_prep</code> 5% and the two flash
+kernels 5%. ALU utilisation is under 3% and kernel occupancy about 3%, which
+suggests that latency is the limit rather than throughput. The command-line profile
+gives costs per shader and per dispatch, not per source line.</p>
+<p>The kernel computes arrival times and writes the X arrays on every stage, even
+when timing and X-propagation are off. Four variants tested what that costs. Each
+was timed three times, interleaved, over 100k edges, and the runs agreed within
+0.1 µs.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Variant</th><th>µs/edge</th><th>Instructions</th><th>Spilled bytes</th></tr>
+</thead>
+<tbody>
+<tr><td>current kernel</td><td>33.2</td><td>2080</td><td>144</td></tr>
+<tr><td>no arrival tracking</td><td>30.6</td><td>1881</td><td>112</td></tr>
+<tr><td>no arrival tracking or X-propagation</td><td>23.6</td><td>1026</td><td>48</td></tr>
+<tr><td>the same, with script words read at use instead of prefetched</td><td>24.4</td><td>1004</td><td>0</td></tr>
+</tbody>
+</table>
+</div>
+<p>Removing both saves 29% and reaches 42k edges/s, or 1/3000 of real time. Register
+spilling is not the main cost, because the last variant spills nothing and is
+slightly slower. All four variants wrote byte-identical output VCDs over 20k
+edges. That covers the top-level outputs of one design. The full cosim fixtures
+have not run on the variants.</p>
+<h3 id="dispatch-cost-on-the-c64-2026-12-27"><a class="header" href="#dispatch-cost-on-the-c64-2026-12-27">Dispatch cost on the C64 (2026-12-27)</a></h3>
+<p>Prototypes cut the C64’s 5 dispatches per edge in two ways:</p>
+<ul>
+<li><strong>Merged:</strong> one dispatch after the last stage runs the flash step, then <code>state_prep</code>
+and flash din for the next edge. That leaves 3 dispatches.</li>
+<li><strong>Folded:</strong> the last stage’s threadgroup does the same work itself, leaving 2. It
+works only when the last major stage has one partition, as the C64’s does.</li>
+</ul>
+<p>M4 Pro, macOS 27.3, no snapshot consumer, 50k edges, median of three interleaved runs:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Configuration</th><th>Current kernel (µs/edge)</th><th>No timing or X work (µs/edge)</th></tr>
+</thead>
+<tbody>
+<tr><td>5 dispatches, as today</td><td>33.5</td><td>23.8</td></tr>
+<tr><td>Merged, 3 dispatches</td><td>32.0</td><td>22.0</td></tr>
+<tr><td>Folded, 2 dispatches</td><td>31.2</td><td>22.3</td></tr>
+<tr><td>Small kernels skipped, timing only</td><td>26.5</td><td>17.0</td></tr>
+</tbody>
+</table>
+</div>
+<p>Runs of one configuration differed by up to 0.6 µs, apart from one skipped run that was
+3 µs slower. On the kernel without timing and X work, merged and folded are within that
+spread of each other. Both prototypes gave the same output VCD as
+today’s code over 100k edges. That covers one design’s top-level outputs. The cosim
+fixtures, UART and bus tracing have not run on the prototypes.</p>
+<p>Skipping the small kernels gives wrong results, so that row is timing only. It shows
+that their own work is most of their cost: about 5 µs/edge remains after merging.</p>
+<p>Running with 13 or 20 blocks instead of the default 64 made no clear difference.</p>
+<h3 id="where-an-edges-time-goes-2026-12-27"><a class="header" href="#where-an-edges-time-goes-2026-12-27">Where an edge’s time goes (2026-12-27)</a></h3>
+<p>These variants remove one part of the boomerang stage loop from the kernel without
+timing and X work. Their results are wrong on purpose. Same setup as above, 23.8 µs/edge
+with nothing removed:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Removed</th><th>µs/edge</th><th>Saved</th></tr>
+</thead>
+<tbody>
+<tr><td>shuffle gather</td><td>20.5</td><td>3.3</td></tr>
+<tr><td>barriers</td><td>21.1</td><td>2.8</td></tr>
+<tr><td>AND tree</td><td>22.1</td><td>1.8</td></tr>
+<tr><td>script loads</td><td>23.5</td><td>0.4</td></tr>
+<tr><td>the whole stage loop</td><td>15.5</td><td>8.3</td></tr>
+</tbody>
+</table>
+</div>
+<p>The loop has 5 barriers in the source. One sits in a 3-pass loop, so 7 run per stage.
+The critical path is 7 boomerang stages over the two major stages, so a stage costs
+about 1.2 µs.</p>
+<p>The other 15.5 µs is outside the loop. The small kernels account for about 7 µs of it,
+from the skipped row above. The remaining 8 µs or so is the stage kernels’ launch,
+global reads, SRAM access and writeout, which these runs don’t separate.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="plan-config-driven-ahbapb-bus-transaction-tracing"><a class="header" href="#plan-config-driven-ahbapb-bus-transaction-tracing">Plan: Config-driven AHB/APB bus transaction tracing</a></h1>
 <h2 id="goal-2"><a class="header" href="#goal-2">Goal</a></h2>
@@ -14204,7 +14912,7 @@ over.”</p>
 clock(s) + reset, each peripheral model’s <code>driven_positions()</code>, and
 <code>constant_inputs</code> / <code>constant_ports</code>. The complement of the driven set
 within the primary inputs is X.</p>
-<h2 id="phases"><a class="header" href="#phases">Phases</a></h2>
+<h2 id="phases-1"><a class="header" href="#phases-1">Phases</a></h2>
 <h3 id="phase-1--flag-plumbing"><a class="header" href="#phase-1--flag-plumbing">Phase 1 — Flag plumbing</a></h3>
 <ul>
 <li>Add <code>xprop: bool</code> to <code>CosimArgs</code>; stop hardcoding <code>xprop: false</code> in
@@ -16496,7 +17204,7 @@ means a PCIe round-trip every edge, which is why batching (hence GPU
 peripherals) is <em>required</em> for CUDA/HIP perf, not optional — so the CUDA/HIP
 backend ships <em>with</em> its GPU peripherals (Phase 2), not as a later add-on.
 See Decision 0017, <em>Layer 3</em> and <em>Consequences</em>.</p>
-<h2 id="phases-1"><a class="header" href="#phases-1">Phases</a></h2>
+<h2 id="phases-2"><a class="header" href="#phases-2">Phases</a></h2>
 <h3 id="phase-0--extract-the-seam-metal-only-refactor-zero-behaviour-change"><a class="header" href="#phase-0--extract-the-seam-metal-only-refactor-zero-behaviour-change">Phase 0 — Extract the seam (Metal-only refactor, zero behaviour change)</a></h3>
 <p>Introduce the batch-granular <code>CosimBackend</code> trait and make the schedule
 backend-neutral; <code>MetalSimulator</code> becomes <code>MetalBackend</code>. The physical
@@ -16970,7 +17678,7 @@ gate-level too) — only real behavioral constructs (<code>always</code>, arithm
 <code>is_*_stdcell</code> API against <code>src/</code> during Phase 1 (do not assume names).</p>
 </blockquote>
 <hr>
-<h2 id="phases-2"><a class="header" href="#phases-2">Phases</a></h2>
+<h2 id="phases-3"><a class="header" href="#phases-3">Phases</a></h2>
 <h3 id="phase-1--fold-synth-into-simcosim-remove-build"><a class="header" href="#phase-1--fold-synth-into-simcosim-remove-build">Phase 1 — Fold synth into <code>sim</code>/<code>cosim</code>; remove <code>build</code></a></h3>
 <p><strong>Entry:</strong> #167 branch (<code>feat/rtl-onramp-build</code>), <code>synth</code> feature + <code>src/synth.rs</code>
 present.</p>

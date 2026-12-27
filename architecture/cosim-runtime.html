@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-0e9bb901.js";
+            window.path_to_searchindex_js = "../searchindex-b39b13a9.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-2dafe1ce.js"></script>
+        <script src="../toc-bb3e1136.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -418,6 +418,9 @@ configs, and the interactive JTAG server. These are the sections above without a
 adaptive commit window replacing the fixed <code>BATCH_SIZE</code>, per-tap projection, a
 socket reactor, and a CPU→GPU input pipe. Proposed in
 <a href="decisions/0022-flow-controlled-io.html">Decision 0022</a>; nothing built.</li>
+<li><strong>Merging the small Metal kernels into one dispatch</strong>, so each edge has fewer
+dependent dispatches.
+<a href="decisions/0026-metal-cosim-dependent-dispatches.html">Decision 0026</a>.</li>
 <li><strong>Tier 3 single-source peripherals</strong> — one peripheral definition compiled to
 CPU and every GPU backend. <a href="decisions/0017-cosim-execution-model.html">Decision 0017</a>.</li>
 <li><strong>Bus trace beyond APB3</strong> — AHB-Lite/AHB5 decode and annotated-VCD output;
@@ -442,6 +445,8 @@ dispatch, the multi-clock scheduler, edges versus cycles, the backend seam.</li>
 uses the scheduler’s edge timestamps as its injection point.</li>
 <li><a href="decisions/0022-flow-controlled-io.html">Decision 0022</a> — flow-controlled I/O (proposed;
 the future of the batch boundary).</li>
+<li><a href="decisions/0026-metal-cosim-dependent-dispatches.html">Decision 0026</a> — Metal keeps
+dependent dispatches rather than a persistent kernel.</li>
 </ul>
 
                     </main>
