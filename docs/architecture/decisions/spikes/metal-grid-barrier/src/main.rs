@@ -111,7 +111,7 @@ fn part1(device: &Device, queue: &metal::CommandQueue, inc: &ComputePipelineStat
         DispatchMode::ConcurrentBarrier,
         DispatchMode::ConcurrentNoBarrier,
     ];
-    for &n in &[1usize, 20, 40, 64] {
+    for &n in &[1usize, 13, 20, 40, 64] {
         for &mode in &modes {
             let opts = match mode {
                 DispatchMode::EncoderPerDispatchUntracked => {
