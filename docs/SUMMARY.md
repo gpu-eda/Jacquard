@@ -67,6 +67,7 @@
     - [OpenTimer on SKY130](architecture/decisions/spikes/opentimer-sky130.md)
     - [Reaching AMD laptops](architecture/decisions/spikes/amd-laptop-backend.md)
     - [Live video streaming tap for cosim](architecture/decisions/spikes/video-streaming-tap.md)
+    - [Metal dispatch boundaries vs. a persistent kernel](architecture/decisions/spikes/metal-grid-barrier.md)
     - [Architecture documentation redesign](architecture/decisions/spikes/architecture-doc-redesign.md)
 - [Implementation Plans](plans/README.md)
   - [WS3 follow-up: cosim --sdf](plans/ws3-cosim-sdf-followup.md)
