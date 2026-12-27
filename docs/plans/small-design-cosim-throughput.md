@@ -83,13 +83,13 @@ count, major stages and `state_size`.
 **Exit:** a committed baseline table in this plan that every later phase is
 measured against.
 
-**Deterministic partitioning.** The Phase 0 baseline ran mt-kahypar with the `LargeK` preset and no
+**Deterministic partitioning (done).** The Phase 0 baseline ran mt-kahypar with the `LargeK` preset and no
 seed ([#127](https://github.com/gpu-eda/Jacquard/issues/127)), so partition counts
 and boomerang depths changed between runs of the same design. That moves the
 critical path and therefore µs/edge.
-[#268](https://github.com/gpu-eda/Jacquard/pull/268) fixes it with the
-`Deterministic` preset and an ordered merge, and later phases are measured with
-that fix.
+[#268](https://github.com/gpu-eda/Jacquard/pull/268) fixed it with the
+`Deterministic` preset and an ordered merge, so a given design and options now
+always partition the same way.
 
 ### Phase 1 — dispatch overhead (Tier 0)
 
@@ -343,7 +343,8 @@ The first `--num-blocks` and `--level-split` sweeps showed two cliffs, 277 µs/e
 at 8 blocks and 927 µs/edge for a three-stage split. Neither reproduced. Other
 GPU jobs were running on the machine at the time, and repeated runs of identical
 configurations varied between 39 and 289 µs/edge under that interference.
-Partitioning also wasn't deterministic run to run. Measurements need a quiet
+Partitioning also wasn't deterministic at the time (#268 fixed that since).
+Measurements need a quiet
 machine, three runs per configuration, and medians.
 
 Re-measured, the cost is linear: about 12 µs plus 2.0 µs per boomerang stage on

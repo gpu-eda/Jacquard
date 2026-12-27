@@ -14,10 +14,10 @@ whole plan; check with him only at real decision points.
 | #264 | Decision 0024, traces from checkpoints (stacked on #263) | Rob (decision) |
 | #265 | Phase 3 step 1: QSPI model in `csrc/peripherals/qspi_memory.h` | after #263; code review clean; CI green |
 | #266 | Phase 5: checkpoint/restore | after #264; CI green on every backend |
-| #268 | Decision 0025, deterministic partitioning (#127) | Rob (decision) |
 
 #263 and #264 fail the docs check only because they link to the plan. Merge #262
-first, then rebase them. #267 (Phase 1) merged on 2026-12-27.
+first, then rebase them. #267 (Phase 1) and #268
+(deterministic partitioning, Decision 0025) merged on 2026-12-27.
 
 ## Next up
 
@@ -41,8 +41,8 @@ first, then rebase them. #267 (Phase 1) merged on 2026-12-27.
   needs `--level-split 30`. The July 31 run uses `sram512x8` macros the cell
   shim doesn't cover.
 - Concurrent GPU jobs on the machine skew timings by up to 30×.
-- Partitioning on `main` isn't deterministic until #268 merges. Until then,
-  record the partition shape beside every timing.
+- Timings from before #268 came from partitionings that varied run to run, so
+  don't compare them directly with new ones.
 - For before-and-after timings use `macos-runner-1` (M2, `~/jacquard-bench/bench.sh`).
   It is also a live CI runner, so check for `Runner.Worker`.
 - c64-tapeout design gap: VIC screen and character fetches don't reach memory
