@@ -17,31 +17,23 @@ ships moves its present-tense description into the area docs
 
 ## Where the C64 run stands
 
-Numbers marked *measured* come from the C64 cosim session of 2026-07-16 (the
-c64-tapeout handoff `c64-cosim-video-tap/2026-07-16_23-55`). Numbers marked
-*estimate* are not measured yet. This section is the starting point. Current
-numbers are in [Results](#results).
+Measured on the M4 Pro on 2026-12-27, after Phase 1 and with deterministic
+partitioning. Details are in [Results](#results).
 
-- **Per-edge wall:** 56 µs per scheduler edge, about 17.9k edges/s (*measured*).
+- **Per-edge wall:** 33.5 µs per scheduler edge without a snapshot consumer, about
+  29.9k edges/s, and 34.6 µs with the video tap.
 - **Edges per C64 cycle:** `clk_pad` is 64 MHz and an on-die ÷2 divider makes the
   32 MHz `clk32`, so one C64 system cycle is 4 scheduler edges.
-- **Real time:** 128M edges/s. Today's rate is about 4.5k C64 cycles/s, roughly
-  1/7100 of real time. A cold KERNAL boot (about 1.5M CPU cycles) takes about
-  3 hours of wall time (*measured*).
-- **GPU time split:** `simulate_v1_stage` 65.7%, `gpu_io_step` 12.7%, the QSPI
-  memory models about 15% (*measured*). The per-edge full-state snapshot that the
-  VCD and the video tap ride on was about 44% of wall (*measured*).
-- **Fixed overhead floor:** a 159-cell QSPI fixture runs at 21.7 µs/edge
-  (*measured*). The Phase 2 spike puts about 7 µs of that down to dependent
-  dispatches.
+- **Real time:** 128M edges/s. Today's rate is about 7.5k C64 system cycles/s, or
+  1/4300 of real time. A cold KERNAL boot of about 1.5M CPU cycles takes about
+  1.8 hours at that rate (*estimate*).
+- **GPU time split:** `simulate_v1_stage` 90%, `state_prep` 5%, the QSPI memory
+  models 5%.
 
-What the code did per edge before Phase 1. `encode_and_commit_gpu_batch`
-(`src/sim/cosim/metal.rs`) opened a separate compute encoder for `state_prep`,
-`gpu_apply_flash_din`, each major stage of `simulate_v1_stage`,
-`gpu_flash_model_step` and `gpu_io_step`, plus a blit of the whole state buffer
-when the snapshot ring was on. That was about 7 serially dependent GPU jobs per edge
-and about 7000 per `BATCH_SIZE = 1024` batch. `gpu_io_step` was encoded on
-every edge whether or not any UART or bus trace was configured.
+Each edge is 5 dependent dispatches on the C64: `state_prep`,
+`gpu_apply_flash_din`, two major stages of `simulate_v1_stage`, and
+`gpu_flash_model_step`. `gpu_io_step` runs only when a UART or bus trace is
+configured.
 
 The C64 post-CTS netlist has 6.2k flops, all positive-edge (`dffq`/`dffrnq`),
 and no negative-edge flops or latches.
@@ -163,7 +155,7 @@ cost about 5 µs of its 33.2 µs. The other ~28 µs is kernel execution, mostly
 
 A multi-threadgroup persistent kernel is not worth building
 ([Decision 0026](../architecture/decisions/0026-metal-cosim-dependent-dispatches.md)). Its grid barrier
-costs 0.7–0.8 µs at 20–40 threadgroups, saving only 1–2 µs per edge, and it
+costs 0.7–0.8 µs at 20–40 threadgroups, saving only about 1 µs per edge, and it
 relies on undocumented fence behaviour and a co-residency limit. A
 single-threadgroup persistent kernel replaces each boundary with a ~31 ns
 `threadgroup_barrier`, but serialises the partitions onto one core. It pays off
