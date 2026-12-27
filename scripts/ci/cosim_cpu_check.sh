@@ -48,11 +48,12 @@ total=0
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; fails=$((fails + 1)); }
 
-# Run a fixture's semantic checker on its output VCD.
+# Run a fixture's semantic checker on its output VCD. Any further arguments go to
+# the checker.
 content_check() {
-    local label="$1" checker="$2" vcd="$3"
+    local label="$1"; shift
     total=$((total + 1))
-    if python3 "$checker" "$vcd" >/dev/null 2>&1; then
+    if python3 "$@" >/dev/null 2>&1; then
         pass "$label"
     else
         fail "$label"
@@ -209,9 +210,8 @@ if [ "$SCOPE" = all ]; then
 
     # derived_clock: an on-die ÷2 toggle-FF divider (clkdiv = clk ÷ 2) driving a
     # counter clocked by the DERIVED clock (gpu-eda/Jacquard#185). The config
-    # declares clkdiv as a derived clock; the AIG cuts the divider FF out of the
-    # counter's clock cone and the scheduler drives it as a commensurable ÷2
-    # domain. Without derived-clock support the clock tracer panics. Tiny AIGPDK
+    # declares clkdiv as a derived clock, and the counter takes its edges from the
+    # divider flop (Decision 0027). Without derived-clock support the clock tracer panics. Tiny AIGPDK
     # netlist; golden captured on CpuBackend, byte-identical across backends.
     run derived_clock "$BIN" cosim tests/derived_clock/div2_clock_dut_synth.gv \
         --config tests/derived_clock/sim_config.json --top-module div2_clock_dut \
@@ -220,6 +220,49 @@ if [ "$SCOPE" = all ]; then
     # Content assertion (counter advances +1 per clkdiv rising edge = half rate),
     # independent of the byte-diff.
     content_check derived_clock_content tests/derived_clock/check.py "$OUT/derived_clock.vcd"
+
+    # derived_clock_crossing: signals crossing between a clock and clocks divided
+    # from it, against an Icarus reference. Two reset lengths, because a divided
+    # clock's phase follows its reset. See tests/derived_clock_crossing/README.md.
+    d=tests/derived_clock_crossing
+    crossing=("$BIN" cosim "$d/dut_synth.gv" --top-module derived_clock_crossing
+        --max-clock-edges 64)
+    for resets in 4 5; do
+        sed "s/\"reset_cycles\": 4/\"reset_cycles\": $resets/" "$d/sim_config.json" \
+            >"$OUT/crossing_$resets.json"
+        run "derived_clock_crossing_$resets" "${crossing[@]}" \
+            --config "$OUT/crossing_$resets.json" --output-vcd "$OUT/crossing_$resets.vcd" || true
+        content_check "derived_clock_crossing_$resets" "$d/check.py" \
+            "$OUT/crossing_$resets.vcd" "$resets"
+    done
+    run derived_clock_crossing_xprop "${crossing[@]}" --xprop --config "$d/sim_config.json" \
+        --output-vcd "$OUT/crossing_x.vcd" || true
+    content_check derived_clock_crossing_xprop "$d/check.py" "$OUT/crossing_x.vcd" 4
+
+    # --xprop refuses a divider that is still unknown when reset ends. With no
+    # reset cycles it warns instead. reg_init makes the divider known, with or
+    # without a reset pin of its own.
+    reset_div=tests/derived_clock/div2_clock_dut_synth.gv
+    unreset_div="$OUT/unreset_div.gv"
+    sed "/ _40_ (/,/);/s/\.R(rst_n)/.R(1'h1)/" "$reset_div" >"$unreset_div"
+    unknown_divider() { # label netlist reset_cycles reg_init want(ok|warn|refuse)
+        local log="$OUT/unknown_divider.log" got=ok
+        python3 -c 'import json, sys
+c = json.load(open("tests/derived_clock/sim_config.json"))
+c["reset_cycles"] = int(sys.argv[1])
+c["reg_init"] = [{"name": "clkdiv", "value": 0}] if sys.argv[2] == "init" else []
+json.dump(c, open(sys.argv[3], "w"))' "$3" "$4" "$OUT/unknown_divider.json"
+        total=$((total + 1))
+        "$BIN" cosim "$2" --config "$OUT/unknown_divider.json" --top-module div2_clock_dut \
+            --max-clock-edges 40 --xprop >"$log" 2>&1 || got=error
+        if grep -q "still unknown when reset ends" "$log"; then got=refuse; fi
+        if grep -q "is unknown at the end of the run" "$log"; then got=warn; fi
+        if [ "$got" = "$5" ]; then pass "$1"; else fail "$1 (got $got, want $5)"; fi
+    }
+    unknown_divider unreset_divider "$unreset_div" 4 none refuse
+    unknown_divider unreset_divider_no_reset "$unreset_div" 0 none warn
+    unknown_divider unreset_divider_reg_init "$unreset_div" 4 init ok
+    unknown_divider reset_divider_reg_init "$reset_div" 0 init ok
 fi
 
 # --- qspi_psram fixture (writable RAM-mode flash) — `all` + `qspi` scopes ----

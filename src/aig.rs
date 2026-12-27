@@ -50,6 +50,15 @@ pub struct DFF {
     pub q: usize,
 }
 
+/// The flop whose output is an on-die divided clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DividerFlop {
+    /// The flop's cell id, a key of [`AIG::dffs`].
+    pub cellid: usize,
+    /// Whether the clock net carries the inverse of the flop's state.
+    pub inverted: bool,
+}
+
 /// Simulation control type for $stop and $finish.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SimControlType {
@@ -288,15 +297,19 @@ pub struct AIG {
     /// would leave the core's drive cone unobservable.
     pub extra_observable_names: IndexMap<usize, Vec<String>>,
 
-    /// Netlistdb net ids for config-declared *derived* (on-die divided) clocks
-    /// (gpu-eda/Jacquard#185). When `trace_clock_pin` reaches one of these nets
-    /// while walking a downstream flop's clock cone, it terminates the trace and
-    /// mints an `InputClockFlag` on the net's driver pin instead of tracing
-    /// through the on-die divider FF (which would panic as a multi-input cell on
-    /// the clock path). The scheduler then drives that domain as a commensurable
-    /// ÷N of its parent clock. Empty for every design that declares no derived
-    /// clock — behaviour is then unchanged.
-    pub derived_clock_netids: std::collections::HashSet<usize>,
+    /// Config-declared *derived* (on-die divided) clocks, keyed by netlistdb net
+    /// id. `trace_clock_pin` stops at these nets instead of rejecting the divider
+    /// as a multi-input cell on the clock path.
+    ///
+    /// `Some`: a flop drives the net, and the clock's edges are computed from that
+    /// flop's state (Decision 0027). `None`: something else does, so the net gets
+    /// an `InputClockFlag` and the cosim scheduler drives it as a ÷N of its parent
+    /// (gpu-eda/Jacquard#185).
+    pub derived_clocks: IndexMap<usize, Option<DividerFlop>>,
+
+    /// For each divider flop clocked by another divided clock, that clock's net.
+    /// Only used while building, to wire dividers in order; empty afterwards.
+    pub(crate) derived_clock_of_cell: IndexMap<usize, usize>,
 }
 
 impl Default for AIG {
@@ -323,7 +336,8 @@ impl Default for AIG {
             clock_period_ps: 1000, // Default 1ns clock period
             aigpin_cell_origins: Vec::new(),
             extra_observable_names: IndexMap::new(),
-            derived_clock_netids: std::collections::HashSet::new(),
+            derived_clocks: IndexMap::new(),
+            derived_clock_of_cell: IndexMap::new(),
         }
     }
 }
@@ -766,6 +780,147 @@ impl AIG {
         }
     }
 
+    /// The scheduler-driven edge flag of clock source `pinid`, minted on first use.
+    fn clock_flag(&mut self, pinid: usize, is_negedge: bool) -> usize {
+        let (posedge, negedge) = self
+            .clock_pin2aigpins
+            .get(&pinid)
+            .copied()
+            .unwrap_or((usize::MAX, usize::MAX));
+        let flag = if is_negedge { negedge } else { posedge };
+        if flag != usize::MAX {
+            return flag << 1;
+        }
+        let aigpin = self.add_aigpin(DriverType::InputClockFlag(pinid, is_negedge as u8));
+        let entry = self
+            .clock_pin2aigpins
+            .entry(pinid)
+            .or_insert((usize::MAX, usize::MAX));
+        if is_negedge {
+            entry.1 = aigpin;
+        } else {
+            entry.0 = aigpin;
+        }
+        aigpin << 1
+    }
+
+    /// AND the enables of the clock gates a trace passed through onto its root
+    /// edge. `ignore_cklnqd` treats the gates as buffers.
+    fn and_clock_enables(
+        &mut self,
+        edge: usize,
+        gates: &[(usize, bool)],
+        ignore_cklnqd: bool,
+    ) -> usize {
+        if ignore_cklnqd {
+            return edge;
+        }
+        gates.iter().rev().fold(edge, |edge, &(en_pin, _)| {
+            let en_iv = self.pin2aigpin_iv[en_pin];
+            assert_ne!(en_iv, usize::MAX, "clken not built");
+            self.add_and_gate(edge, en_iv)
+        })
+    }
+
+    /// The edge of a divided clock, from its divider flop (Decision 0027): the
+    /// flop is updating and its state goes 0→1 (rising) or 1→0 (falling). `en_iv`
+    /// and `d_iv` include the flop's async set and reset, so an edge that a reset
+    /// causes is covered too. The divider must already be wired, which
+    /// [`Self::divider_wiring_order`] ensures.
+    fn divider_edge(&mut self, flop: DividerFlop, is_negedge: bool) -> usize {
+        let dff = &self.dffs[&flop.cellid];
+        let (en, d, q) = (dff.en_iv, dff.d_iv, dff.q << 1);
+        let falling = (is_negedge ^ flop.inverted) as usize;
+        let changes = self.add_and_gate(d ^ falling, q ^ 1 ^ falling);
+        self.add_and_gate(en, changes)
+    }
+
+    /// The pin driving a net: a cell output, or a top-level input.
+    pub(crate) fn net_driver_pin(netlistdb: &NetlistDB, netid: usize) -> Option<usize> {
+        netlistdb
+            .net2pin
+            .iter_set(netid)
+            .find(|&p| netlistdb.pindirect[p] == Direction::O || netlistdb.pin2cell[p] == 0)
+    }
+
+    /// Whether `pinid` is an output of an edge-triggered flop, and if so whether
+    /// it carries the inverse of the flop's state.
+    fn flop_output_inverted(
+        netlistdb: &NetlistDB,
+        pinid: usize,
+        cell_descriptor: Option<&cell_model_ir::CellModelIr>,
+    ) -> Option<bool> {
+        let celltype = netlistdb.celltypes[netlistdb.pin2cell[pinid]].as_str();
+        if matches!(celltype, "DFF" | "DFFSR") {
+            return Some(false);
+        }
+        let seq = cell_descriptor?.cell(celltype)?.sequential.as_ref()?;
+        seq.clock.as_ref()?;
+        let pin_name = netlistdb.pinnames[pinid].1.as_str();
+        let output = seq.outputs.iter().find(|o| o.pin == pin_name)?;
+        Some(output.inverted)
+    }
+
+    /// Find the flop that drives a declared derived clock, through any clock
+    /// buffers and inverters. `None` if other logic drives it, a clock gate
+    /// included: the gate's enable would have to be part of the edge.
+    fn find_divider_flop(
+        netlistdb: &NetlistDB,
+        mut netid: usize,
+        cell_descriptor: Option<&cell_model_ir::CellModelIr>,
+    ) -> Option<DividerFlop> {
+        let mut inverted = false;
+        let mut visited = std::collections::HashSet::new();
+        while visited.insert(netid) {
+            let driver = Self::net_driver_pin(netlistdb, netid)?;
+            let cellid = netlistdb.pin2cell[driver];
+            if cellid == 0 {
+                return None;
+            }
+            if let Some(inv) = Self::flop_output_inverted(netlistdb, driver, cell_descriptor) {
+                return Some(DividerFlop {
+                    cellid,
+                    inverted: inverted ^ inv,
+                });
+            }
+            let celltype = netlistdb.celltypes[cellid].as_str();
+            inverted ^= Self::descriptor_clock_buf(celltype, cell_descriptor)?;
+            // By name, so that the power pins of a placed cell are ignored.
+            let input_name = &cell_descriptor?.cell(celltype)?.logic.as_ref()?.inputs[0];
+            let input = netlistdb
+                .cell2pin
+                .iter_set(cellid)
+                .find(|&p| netlistdb.pinnames[p].1.as_str() == input_name.as_str())?;
+            netid = netlistdb.pin2net[input];
+        }
+        None
+    }
+
+    /// The divider flops in wiring order: one clocked by another divided clock
+    /// comes after the divider of that clock, whose edges it needs.
+    fn divider_wiring_order(&self, netlistdb: &NetlistDB) -> IndexSet<usize> {
+        let mut order = IndexSet::new();
+        for flop in self.derived_clocks.values().flatten() {
+            let mut chain = IndexSet::new();
+            let mut next = Some(flop.cellid);
+            while let Some(cellid) = next.filter(|c| !order.contains(c)) {
+                use netlistdb::GeneralHierName;
+                assert!(
+                    chain.insert(cellid),
+                    "derived clock divider {} is clocked by its own output",
+                    netlistdb.cellnames[cellid].dbg_fmt_hier()
+                );
+                next = self
+                    .derived_clock_of_cell
+                    .get(&cellid)
+                    .and_then(|net| self.derived_clocks[net])
+                    .map(|parent| parent.cellid);
+            }
+            order.extend(chain.into_iter().rev());
+        }
+        order
+    }
+
     /// given a clock pin, trace back to clock root and return its
     /// enable signal (with invert bit).
     ///
@@ -839,81 +994,30 @@ impl AIG {
             if netlistdb.pindirect[pinid] == Direction::I {
                 let netid = netlistdb.pin2net[pinid];
                 if Some(netid) == netlistdb.net_zero || Some(netid) == netlistdb.net_one {
-                    // Reached a constant - process any pending CKLNQD
-                    let mut result = 0usize;
-                    while let Some((en_pin, _)) = cklnqd_stack.pop() {
-                        if ignore_cklnqd {
-                            // Just return the traced clock, ignore enable
-                        } else {
-                            let en_iv = self.pin2aigpin_iv[en_pin];
-                            assert_ne!(en_iv, usize::MAX, "clken not built");
-                            result = self.add_and_gate(result, en_iv);
-                        }
-                    }
-                    return Ok(result);
+                    return Ok(self.and_clock_enables(0, &cklnqd_stack, ignore_cklnqd));
                 }
                 // Follow net to driving pin - find the output pin (driver) on the net
-                let net_pins_start = netlistdb.net2pin.start[netid];
-                let net_pins_end = if netid + 1 < netlistdb.net2pin.start.len() {
-                    netlistdb.net2pin.start[netid + 1]
-                } else {
-                    netlistdb.net2pin.items.len()
-                };
-                let mut driver_pin = None;
-                for &np in &netlistdb.net2pin.items[net_pins_start..net_pins_end] {
-                    // Check if this pin is an output (driver)
-                    if netlistdb.pindirect[np] == Direction::O {
-                        driver_pin = Some(np);
-                        break;
-                    }
-                    // Also check for primary input (cell 0)
-                    if netlistdb.pin2cell[np] == 0 {
-                        driver_pin = Some(np);
-                        break;
-                    }
-                }
+                let driver_pin = Self::net_driver_pin(netlistdb, netid);
                 if let Some(dp) = driver_pin {
-                    // Derived-clock cut (gpu-eda/Jacquard#185): if this net is a
-                    // config-declared derived (÷N) clock, terminate the trace
-                    // here and mint an `InputClockFlag` on the net's driver pin
-                    // instead of walking through the on-die divider FF (a
-                    // multi-input sequential cell on the clock path, which the
-                    // caller would otherwise reject). The divider FF still
-                    // builds as ordinary logic, so the net's observable value is
-                    // unaffected; the scheduler drives this domain as a
-                    // commensurable ÷N of its parent (`clock_pin2aigpins` is
-                    // keyed by `dp`, which the scheduler resolves from the net).
-                    if self.derived_clock_netids.contains(&netid) {
-                        let clkentry = self
-                            .clock_pin2aigpins
-                            .entry(dp)
-                            .or_insert((usize::MAX, usize::MAX));
-                        let clksignal = match is_negedge {
-                            false => clkentry.0,
-                            true => clkentry.1,
-                        };
-                        let mut result = if clksignal != usize::MAX {
-                            clksignal << 1
-                        } else {
-                            let aigpin =
-                                self.add_aigpin(DriverType::InputClockFlag(dp, is_negedge as u8));
-                            let clkentry = self.clock_pin2aigpins.get_mut(&dp).unwrap();
-                            match is_negedge {
-                                false => clkentry.0 = aigpin,
-                                true => clkentry.1 = aigpin,
-                            };
-                            aigpin << 1
-                        };
-                        // Process any pending CKLNQD enables (mirrors the
-                        // undriven-net / primary-input clock-source tails).
-                        while let Some((en_pin, _)) = cklnqd_stack.pop() {
-                            if !ignore_cklnqd {
-                                let en_iv = self.pin2aigpin_iv[en_pin];
-                                assert_ne!(en_iv, usize::MAX, "clken not built");
-                                result = self.add_and_gate(result, en_iv);
+                    // Stop at a config-declared derived clock instead of walking
+                    // into its divider. The divider still builds as ordinary
+                    // logic, so the net's observable value is unaffected.
+                    if let Some(&divider) = self.derived_clocks.get(&netid) {
+                        let result = match divider {
+                            // The registering pass runs before any flop is
+                            // wired, and discards the enable.
+                            Some(_) if ignore_cklnqd => {
+                                let cellid = netlistdb.pin2cell[start_pinid];
+                                let is_divider = |d: &DividerFlop| d.cellid == cellid;
+                                if self.derived_clocks.values().flatten().any(is_divider) {
+                                    self.derived_clock_of_cell.insert(cellid, netid);
+                                }
+                                return Ok(0);
                             }
-                        }
-                        return Ok(result);
+                            Some(flop) => self.divider_edge(flop, is_negedge),
+                            None => self.clock_flag(dp, is_negedge),
+                        };
+                        return Ok(self.and_clock_enables(result, &cklnqd_stack, ignore_cklnqd));
                     }
                     current_pinid = dp;
                     continue;
@@ -921,73 +1025,17 @@ impl AIG {
                 // Net has no driver - treat this input pin as a primary input (clock source)
                 // This handles floating nets / undriven primary inputs
                 // Create a clock signal for this undriven net
-                let clkentry = self
-                    .clock_pin2aigpins
-                    .entry(pinid)
-                    .or_insert((usize::MAX, usize::MAX));
-                let clksignal = match is_negedge {
-                    false => clkentry.0,
-                    true => clkentry.1,
-                };
-                let mut result = if clksignal != usize::MAX {
-                    clksignal << 1
-                } else {
-                    let aigpin =
-                        self.add_aigpin(DriverType::InputClockFlag(pinid, is_negedge as u8));
-                    let clkentry = self.clock_pin2aigpins.get_mut(&pinid).unwrap();
-                    let clksignal = match is_negedge {
-                        false => &mut clkentry.0,
-                        true => &mut clkentry.1,
-                    };
-                    *clksignal = aigpin;
-                    aigpin << 1
-                };
+                let result = self.clock_flag(pinid, is_negedge);
 
-                // Process any pending CKLNQD
-                while let Some((en_pin, _)) = cklnqd_stack.pop() {
-                    if !ignore_cklnqd {
-                        let en_iv = self.pin2aigpin_iv[en_pin];
-                        assert_ne!(en_iv, usize::MAX, "clken not built");
-                        result = self.add_and_gate(result, en_iv);
-                    }
-                }
-                return Ok(result);
+                return Ok(self.and_clock_enables(result, &cklnqd_stack, ignore_cklnqd));
             }
 
             let cellid = netlistdb.pin2cell[pinid];
             if cellid == 0 {
                 // Reached primary input - this is the clock source
-                let clkentry = self
-                    .clock_pin2aigpins
-                    .entry(pinid)
-                    .or_insert((usize::MAX, usize::MAX));
-                let clksignal = match is_negedge {
-                    false => clkentry.0,
-                    true => clkentry.1,
-                };
-                let mut result = if clksignal != usize::MAX {
-                    clksignal << 1
-                } else {
-                    let aigpin =
-                        self.add_aigpin(DriverType::InputClockFlag(pinid, is_negedge as u8));
-                    let clkentry = self.clock_pin2aigpins.get_mut(&pinid).unwrap();
-                    let clksignal = match is_negedge {
-                        false => &mut clkentry.0,
-                        true => &mut clkentry.1,
-                    };
-                    *clksignal = aigpin;
-                    aigpin << 1
-                };
+                let result = self.clock_flag(pinid, is_negedge);
 
-                // Process any pending CKLNQD
-                while let Some((en_pin, _)) = cklnqd_stack.pop() {
-                    if !ignore_cklnqd {
-                        let en_iv = self.pin2aigpin_iv[en_pin];
-                        assert_ne!(en_iv, usize::MAX, "clken not built");
-                        result = self.add_and_gate(result, en_iv);
-                    }
-                }
-                return Ok(result);
+                return Ok(self.and_clock_enables(result, &cklnqd_stack, ignore_cklnqd));
             }
 
             let mut pin_a = usize::MAX;
@@ -1168,25 +1216,7 @@ impl AIG {
                             topo_instack[pinid] = false;
                         } else {
                             // Find the actual driver pin on the net
-                            let net_pins_start = netlistdb.net2pin.start[netid];
-                            let net_pins_end = if netid + 1 < netlistdb.net2pin.start.len() {
-                                netlistdb.net2pin.start[netid + 1]
-                            } else {
-                                netlistdb.net2pin.items.len()
-                            };
-                            let mut driver_pin = None;
-                            for &np in &netlistdb.net2pin.items[net_pins_start..net_pins_end] {
-                                // Check if this pin is an output (driver)
-                                if netlistdb.pindirect[np] == Direction::O {
-                                    driver_pin = Some(np);
-                                    break;
-                                }
-                                // Also check for primary input (cell 0)
-                                if netlistdb.pin2cell[np] == 0 {
-                                    driver_pin = Some(np);
-                                    break;
-                                }
-                            }
+                            let driver_pin = Self::net_driver_pin(netlistdb, netid);
                             if let Some(root) = driver_pin {
                                 // Push process, then dependency
                                 work_stack.push(WorkItem::Process(pinid));
@@ -2636,25 +2666,36 @@ impl AIG {
         };
 
         // Resolve config-declared derived-clock net names → netlistdb net ids
-        // BEFORE the clock-trace loop, so `trace_clock_pin` can cut the divider
-        // FF out of any downstream clock cone (gpu-eda/Jacquard#185). Names are
-        // resolved with the same multi-candidate matcher used by
+        // BEFORE the clock-trace loop, so `trace_clock_pin` stops at them. Names
+        // are resolved with the same multi-candidate matcher used by
         // `--trace-signals`; an unresolved name warns but does not abort (a
-        // design that then still hits the divider FF panics as before, pointing
-        // at a mis-typed `net`).
+        // design that then still hits the divider FF panics, pointing at a
+        // mis-typed `net`).
         for name in derived_clock_nets {
-            match crate::sim::trace_signals::resolve_net_id(netlistdb, name) {
-                Some(netid) => {
-                    aig.derived_clock_netids.insert(netid);
-                    clilog::info!("derived clock net '{}' → netid {}", name, netid);
-                }
-                None => {
-                    clilog::warn!(
-                        "derived clock net '{}' not found in netlistdb; not cutting",
-                        name
+            let Some(netid) = crate::sim::trace_signals::resolve_net_id(netlistdb, name) else {
+                clilog::warn!(
+                    "derived clock net '{}' not found in netlistdb; ignoring it",
+                    name
+                );
+                continue;
+            };
+            let divider = Self::find_divider_flop(netlistdb, netid, cell_descriptor);
+            match divider {
+                Some(flop) => {
+                    use netlistdb::GeneralHierName;
+                    clilog::info!(
+                        "derived clock net '{}' takes its edges from flop {}",
+                        name,
+                        netlistdb.cellnames[flop.cellid].dbg_fmt_hier()
                     );
                 }
+                None => clilog::warn!(
+                    "derived clock net '{}' is not driven by a flop; it runs on the \
+                     scheduler, and its phase may not match the design's",
+                    name
+                ),
             }
+            aig.derived_clocks.insert(netid, divider);
         }
 
         clilog::info!(
@@ -2809,7 +2850,11 @@ impl AIG {
             aig.num_aigpins
         );
 
-        for cellid in 0..netlistdb.num_cells {
+        // Wire dividers first: a flop on a divided clock needs its divider's edges.
+        let dividers = aig.divider_wiring_order(netlistdb);
+        aig.derived_clock_of_cell.clear();
+        let other_cells = (0..netlistdb.num_cells).filter(|c| !dividers.contains(c));
+        for cellid in dividers.iter().copied().chain(other_cells) {
             let celltype = netlistdb.celltypes[cellid].as_str();
 
             if matches!(celltype, "DFF" | "DFFSR") {
@@ -5710,5 +5755,83 @@ mod splice_comb_logic_tests {
             let inputs = HashMap::from([(a_pin, a)]);
             assert_eq!(eval_iv(&aig, out_iv, &inputs), !a, "INV A={a}");
         }
+    }
+}
+
+#[cfg(test)]
+mod derived_clock_tests {
+    use super::*;
+
+    /// `clk` divided by two into `div`, and a flop clocked by `gck`.
+    fn build(clock_logic: &str) -> (NetlistDB, AIG) {
+        let source = format!(
+            "module top(clk, rst_n, d, q);
+               input clk; input rst_n; input d; output q;
+               wire clk; wire rst_n; wire d; wire q;
+               wire div; wire div_n; wire gck;
+               INV i0 (.A(div), .Y(div_n));
+               DFFSR divider (.CLK(clk), .D(div_n), .R(rst_n), .S(1'h1), .Q(div));
+               {clock_logic}
+               DFFSR user (.CLK(gck), .D(d), .R(rst_n), .S(1'h1), .Q(q));
+             endmodule"
+        );
+        let netlistdb =
+            NetlistDB::from_sverilog_source(&source, None, &crate::aigpdk::AIGPDKLeafPins())
+                .expect("test netlist parses");
+        let aig = AIG::from_netlistdb_with_cells_and_descriptor(
+            &netlistdb,
+            None,
+            Some(&crate::bundled_descriptors::load("aigpdk").unwrap()),
+            &["gck".to_string()],
+        );
+        (netlistdb, aig)
+    }
+
+    fn divider(aig: &AIG) -> Option<DividerFlop> {
+        *aig.derived_clocks.values().next().expect("net resolves")
+    }
+
+    /// A flop is found through clock buffers and inverters, and the clock then
+    /// needs no scheduler flag of its own: only `clk` has one.
+    #[test]
+    fn flop_driven_clock_has_no_scheduler_flag() {
+        for (clock_logic, inverted) in [
+            ("BUF b (.A(div), .Y(gck));", false),
+            ("INV b (.A(div), .Y(gck));", true),
+        ] {
+            let (_, aig) = build(clock_logic);
+            assert_eq!(divider(&aig).map(|d| d.inverted), Some(inverted));
+            assert_eq!(aig.clock_pin2aigpins.len(), 1);
+        }
+    }
+
+    /// A divider whose own clock is tied off never makes an edge.
+    #[test]
+    fn stopped_divider_makes_no_edge() {
+        let (netlistdb, aig) = build(
+            "wire off; DFF stopped (.CLK(1'h0), .D(d), .Q(off));
+             BUF b (.A(off), .Y(gck));",
+        );
+        use netlistdb::GeneralHierName;
+        let (_, user) = aig
+            .dffs
+            .iter()
+            .find(|(&cell, _)| netlistdb.cellnames[cell].dbg_fmt_hier() == "user")
+            .unwrap();
+        assert!(divider(&aig).is_some());
+        assert_eq!(aig.clock_pin2aigpins.len(), 1);
+        // Only the reset can still update the flop.
+        assert!(matches!(
+            aig.drivers[user.en_iv >> 1],
+            DriverType::InputPort(_)
+        ));
+    }
+
+    /// A clock made by a gate stays on the scheduler, with its own flag.
+    #[test]
+    fn gate_driven_clock_keeps_its_scheduler_flag() {
+        let (_, aig) = build("AND2_00_0 g (.A(div), .B(d), .Y(gck));");
+        assert_eq!(divider(&aig), None);
+        assert_eq!(aig.clock_pin2aigpins.len(), 2);
     }
 }
