@@ -159,25 +159,29 @@ single-threadgroup persistent kernel replaces each boundary with a ~31 ns
 `threadgroup_barrier`, but serialises the partitions onto one core. It pays off
 only for designs that fit in one or two partitions; the C64 has 15.
 
-The leading hypothesis for the ~30 µs is script bandwidth. The C64's flattened
-script is 498,176 u32 words (about 2 MB), and every edge streams each
-partition's script from device memory: about 130 KB per threadgroup across 14
-threadgroups in stage 0. Steps:
+Script bandwidth was the first hypothesis for the ~30 µs, and the profile in
+[Results](#results) killed it. The time
+is about 2 µs per boomerang stage on the critical path, spent on barriers and
+the shuffle gather. Steps:
 
-- **Profile `simulate_v1_stage`** on the C64 with Metal's GPU counters to confirm
-  or kill the bandwidth hypothesis, and explain the baseline's `--num-blocks 8`
-  and three-stage cliffs.
-- **If bandwidth-bound,** shrink what each edge reads: compact the per-stage
-  `xora`/`xorb`/`orb` flag words, keep reused script sections in threadgroup
-  memory, and spread the stream over more threadgroups with smaller partitions.
+- **Cut the per-stage latency.** Fewer barriers per stage, and a gather that
+  issues fewer threadgroup-memory loads per thread, for example more bits per
+  load or a wider tree level per barrier.
+- **Shorten the critical path.** Never run two partitions on one block (default
+  `--num-blocks` to at least the partition count), prefer two major stages, and
+  give the partitioner a depth objective so partitions are shallower rather than
+  only fewer.
 - **Fold the small kernels into the stage kernels.** `state_prep` and
   `gpu_apply_flash_din` can run at the head of stage 0, and the flash step and
   `gpu_io_step` at the tail of the last stage. That removes up to 4 of the 6
-  dependent dispatches and needs Phase 3's callable peripherals.
+  dependent dispatches, about 4–6 µs, and needs Phase 3's callable peripherals.
 - **Single-threadgroup persistent kernel** as an opt-in for one- and
   two-partition designs.
 
-**Exit:** a profile that accounts for the ~30 µs; C64 edges/s against Phase 1;
+With dispatches folded, the C64's ceiling at today's partitioning is about
+25 µs/edge. Getting below it means cutting the 2 µs per stage.
+
+**Exit:** C64 edges/s against Phase 1, measured on a quiet machine;
 equivalence unchanged.
 
 ### Phase 5 — traces from checkpoints, not per-edge snapshots
@@ -317,11 +321,39 @@ The video tap costs 17.7 µs/edge: 12.7 µs of GPU time for the blit and about
 5 µs of CPU walking the snapshots. The GPU is 96% busy without the tap, and CPU
 encode is 3.7% of wall, so batch pipelining is worth at most a few percent.
 
-`--num-blocks` sweep (no tap): 20, 32, 64 and 128 blocks all land at 37.2–37.5
-µs/edge, and 16 at 39.2. Eight blocks jumps to 277 µs/edge, with the same 14
-partitions now sharing blocks.
+The first `--num-blocks` and `--level-split` sweeps showed two cliffs, 277 µs/edge
+at 8 blocks and 927 µs/edge for a three-stage split. Neither reproduced. Other
+GPU jobs were running on the machine at the time, and repeated runs of identical
+configurations varied between 39 and 289 µs/edge under that interference.
+Partitioning also isn't deterministic run to run. Measurements need a quiet
+machine, three runs per configuration, and medians.
 
-`--level-split` sweep (no tap): 30 is best. 25 (partitions `[5, 3]`) gives 39.4
-and 35 (`[8, 1]`) gives 38.6. A three-stage split `20,40` (`[7, 4, 1]`) jumps to
-927 µs/edge. Both cliffs are far larger than the extra work explains and are
-worth understanding before Phase 4 sizes its threadgroups.
+Re-measured, the cost is linear: about 12 µs plus 2.0 µs per boomerang stage on
+the critical path, summed over major stages. The critical path counts the
+deepest block in each major stage, including the partitions a block runs one
+after another. Eight blocks put two partitions on some blocks and cost about
+52 µs/edge; a three-stage split `20,40` costs about 47 µs/edge. Twenty or more
+blocks, one partition per block and the two-stage `--level-split 30` stay best at
+about 37 µs/edge.
+
+### Phase 4 profile: where a boomerang stage's 2 µs goes
+
+A standalone harness ran the real `simulate_v1_stage` on synthetic scripts of the
+C64's shape, about 124 KB per partition and 1.74 MB per edge. Script bandwidth is
+not the limit. Fourteen threadgroups reading one shared script cost the same as
+fourteen distinct ones, and one threadgroup costs the same as fourteen or twenty.
+Cost rises only past one threadgroup per core.
+
+Removing parts of the per-stage loop in copies of the kernel attributed the
+~2.2 µs per stage as follows. The shares overlap.
+
+| Removed | µs per stage | Share |
+|---|---|---|
+| nothing | 2.20 | — |
+| the 5 script loads (`read_vec4`) | 1.87 | ~15% |
+| the 5 `threadgroup_barrier`s | 1.27 | ~42% |
+| the shuffle gather (32 threadgroup-memory loads per thread) | 1.16 | ~47% |
+
+Each stage is latency inside one threadgroup on one core: barriers, plus the
+number of threadgroup-memory loads the gather issues. Bank conflicts made no
+difference.
