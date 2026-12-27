@@ -103,6 +103,7 @@ retired as the records are reframed to the immutable model.*
 | [0020](0020-python-engine-binary-wheel.md) | Python engine as a bundled binary wheel (cibuildwheel) | Draft — deferred (PyO3 preferred; see record) |
 | [0021](0021-behavioral-rtl-support.md) | Behavioral RTL support via an embedded synthesis front-end (YoWASP) | Accepted |
 | [0022](0022-flow-controlled-io.md) | Flow-controlled external I/O across the batch boundary | Proposed |
+| [0025](0025-deterministic-partitioning.md) | Deterministic partitioning | Accepted |
 
 ## How the decisions relate
 
