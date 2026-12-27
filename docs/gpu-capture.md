@@ -4,7 +4,7 @@
 
 `jacquard cosim` (Metal backend) can emit an Xcode **`.gputrace`** document
 capturing the exact Metal command stream of the GPU simulation — every
-compute dispatch, buffer binding, and blit for a bounded window of edge
+compute dispatch and buffer binding for a bounded window of edge
 batches. This is the detailed counterpart to a system-level
 `xctrace --template "Metal System Trace"` recording: the system trace shows
 *when* GPU work runs relative to the CPU, while a `.gputrace` shows *what*
@@ -47,11 +47,15 @@ open /tmp/cosim.gputrace   # opens in Xcode's GPU debugger
 
 The Metal backend commits **one command buffer per edge batch**
 (`MetalSimulator::encode_and_commit_gpu_batch`). Each batch encodes, for
-every edge in it, the full per-edge dispatch chain:
+every edge in it, the full per-edge dispatch chain, all in one serial compute
+encoder:
 
 ```
-state_prep → apply_flash_din → simulate_v1_stage × N → flash_model_step → io_step → VCD blit
+state_prep → apply_flash_din → simulate_v1_stage × N → flash_model_step → io_step → snapshot_copy
 ```
+
+`io_step` is left out when no UART, Wishbone trace or bus trace is configured,
+and `snapshot_copy` when no consumer reads the per-edge snapshot ring.
 
 Capture brackets an `MTLCaptureManager` scope (destination
 `GpuTraceDocument`, scoped to the simulator's command queue) around the
