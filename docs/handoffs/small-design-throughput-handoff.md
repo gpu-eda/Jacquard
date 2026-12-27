@@ -9,7 +9,7 @@ whole plan; check with him only at real decision points.
 
 | PR | What | Merge rule |
 |---|---|---|
-| #262 | the plan, the baseline, the grid-barrier spike, the Phase 4 profile | Rob (plan) |
+| #262 | the plan, the baseline, the grid-barrier spike, the Phase 4 profile, Decision 0026 (Metal keeps dependent dispatches) | Rob (plan, decision) |
 | #263 | Decision 0023, single-source peripherals | Rob (decision) |
 | #264 | Decision 0024, traces from checkpoints (stacked on #263) | Rob (decision) |
 | #265 | Phase 3 step 1: QSPI model in `csrc/peripherals/qspi_memory.h` | after #263; code review clean; CI green |
@@ -26,7 +26,7 @@ first, then rebase them. #267 (Phase 1) and #268
    pushed) gives colour by about edge 8.8k, plus an expected-frame JSON and a
    checker script.
 2. Phase 4, first step: a kernel variant without timing and X work, selected when
-   both are off. The prototype took the C64 from 33.2 to 23.6 µs/edge. Its
+   both are off. Write its decision record first. The prototype took the C64 from 33.2 to 23.6 µs/edge. Its
    generator script and a `JQ_METALLIB` override are on the local branch
    `spike/kernel-variants` (not pushed). Then re-measure the per-stage shares,
    fold the small kernels, and default `--num-blocks` to at least the partition

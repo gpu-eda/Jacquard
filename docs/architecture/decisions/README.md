@@ -104,6 +104,7 @@ retired as the records are reframed to the immutable model.*
 | [0021](0021-behavioral-rtl-support.md) | Behavioral RTL support via an embedded synthesis front-end (YoWASP) | Accepted |
 | [0022](0022-flow-controlled-io.md) | Flow-controlled external I/O across the batch boundary | Proposed |
 | [0025](0025-deterministic-partitioning.md) | Deterministic partitioning | Accepted |
+| [0026](0026-metal-cosim-dependent-dispatches.md) | Metal cosim keeps per-stage dispatches | Proposed |
 
 ## How the decisions relate
 
