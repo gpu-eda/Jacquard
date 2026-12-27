@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-c11c00b1.js";
+            window.path_to_searchindex_js = "../searchindex-c59dc2c3.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-fb231590.js"></script>
@@ -315,16 +315,9 @@ only for designs that fit in one partition. The C64 has 13.</p>
 X work splits its 23.8 µs/edge into about 8 µs in the boomerang stage loop, about 7 µs
 in the three small kernels, and about 8 µs in the rest of the stage kernels. Steps:</p>
 <ul>
-<li><strong>Compile out timing and X work when a run doesn’t use it.</strong> Build a kernel
-variant without arrival tracking and X-propagation, and select it when both are
-off for the whole design. On the C64 a prototype cut 33.2 µs/edge to 23.6 with
-identical output (<a href="#hardware-profile-and-kernel-variants-2026-12-27">Results</a>).
-This comes first because it is the largest measured gain and leaves the
-algorithm alone. Metal function constants are the likely mechanism. CUDA and
-HIP share the same per-stage work and need their own measurement.</li>
 <li><strong>Merge the small kernels into one dispatch.</strong> After the last stage, one threadgroup
 runs the flash step, then <code>state_prep</code> and flash din for the next edge. A prototype
-saved 1.8 µs/edge on top of the kernel variant, with identical output
+took the C64 from 33.5 to 32.0 µs/edge, with identical output
 (<a href="#dispatch-cost-on-the-c64-2026-12-27">Results</a>). It should use Phase 3’s shared
 peripheral code.</li>
 <li><strong>Cut the small kernels’ own work.</strong> About 5 µs/edge remains after merging.
@@ -341,9 +334,11 @@ give the partitioner a depth objective so partitions are shallower rather than
 only fewer.</li>
 <li><strong>Single-threadgroup persistent kernel</strong> as an opt-in for
 one-partition designs. Untested.</li>
+<li><strong>Later: a kernel variant without timing and X work.</strong> Cosim needs arrival tracking
+and X-propagation, so the steps above keep both. A variant for runs with both off is
+worth revisiting after them. A prototype took the C64 from 33.2 to 23.6 µs/edge with
+identical output (<a href="#hardware-profile-and-kernel-variants-2026-12-27">Results</a>).</li>
 </ul>
-<p>The first two steps together measured 22.0 µs/edge on the C64, about 1/2800 of real
-time.</p>
 <p><strong>Exit:</strong> C64 edges/s against Phase 1, measured on a quiet machine;
 equivalence unchanged.</p>
 <h3 id="phase-5--traces-from-checkpoints-not-per-edge-snapshots"><a class="header" href="#phase-5--traces-from-checkpoints-not-per-edge-snapshots">Phase 5 — traces from checkpoints, not per-edge snapshots</a></h3>
@@ -411,18 +406,44 @@ the colour-index bit order the July run left open.</p>
 <p><strong>Exit:</strong> the C64 renders frames with no snapshot ring enabled; frame CRCs match
 across CPU and Metal; a golden-frame test in CI on a small fixture.</p>
 <h3 id="phase-7--fewer-edges-tier-1"><a class="header" href="#phase-7--fewer-edges-tier-1">Phase 7 — fewer edges (Tier 1)</a></h3>
+<p>This runs alongside Phase 4, because it removes whole evaluations rather than
+trimming one. The C64 makes four evaluations per <code>clk32</code> cycle, one for each <code>clk_pad</code>
+transition. A trace of the July 16 netlist (<a href="#clock-domains-of-the-c64-2026-12-27">Results</a>)
+shows what each one is for:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Evaluation</th><th>What changes</th></tr>
+</thead>
+<tbody>
+<tr><td><code>clk_pad</code> rising, with <code>clk32</code> rising</td><td>every flop</td></tr>
+<tr><td><code>clk_pad</code> rising, with <code>clk32</code> falling</td><td>the 167 flops of the PSRAM controller and divider</td></tr>
+<tr><td><code>clk_pad</code> falling, twice</td><td>no flop, but outputs settle to the new flop values</td></tr>
+</tbody>
+</table>
+</div>
 <ul>
-<li><strong>Skip edges no flop observes.</strong> After the derived-clock support
-(<a href="https://github.com/gpu-eda/Jacquard/issues/185">#185</a>) cuts the ÷2 divider,
-nothing else is clocked by <code>clk_pad</code>, so two of every four scheduler edges
-change no state. Confirm from the <code>clk_pad</code> fan-out cone.</li>
-<li><strong>Fold the negedge into the posedge pass.</strong> With no negedge flops, the negedge
-matters only for outputs that are a combinational function of the clock, such as
-a clock-gated SCK. Evaluate that cone for both clock values in one pass and step
-the GPU peripherals twice.</li>
+<li><strong>Drop the falling-edge evaluations.</strong> No flop uses a falling edge and neither clock
+feeds logic. The evaluation can’t simply be skipped, though. A rising-edge
+evaluation computes outputs from the flop values before the edge, so it is the falling
+one that shows the flash model its new SCK, CSN and data. Without it the flash would
+answer one <code>clk_pad</code> cycle late. Evaluate only the cone of the peripheral-observed
+outputs, from the new flop values, before the flash step. On the C64 that is a few
+dozen gates.</li>
+<li><strong>Evaluate only the logic a clock domain needs.</strong> When only <code>clk_pad</code> flops can
+change, run only the partitions that feed them. That is 1,132 of 26,423 gates. It needs
+the partitioner to keep the two domains apart, which is the island idea (MC.1 and MC.4)
+of the <a href="multi-clock-and-stimulus-architecture.html">multi-clock plan</a>.</li>
+<li><strong>Fall back when a run observes more.</strong> An output VCD, a trace or a bus monitor sees
+the settled outputs on every edge, so such a run keeps every evaluation unless its
+nets are in the evaluated cone. Timing arrivals and X-masks must match too.</li>
 </ul>
-<p><strong>Exit:</strong> one evaluation per C64 cycle, equivalence unchanged on designs that do
-have negedge flops.</p>
+<p>Dropping the falling edges leaves two evaluations per <code>clk32</code> cycle, and splitting the
+domains leaves one full and one small. The gains are bounded by 2× and 4×. Both bounds
+ignore dispatch cost and the added cones, and neither is measured.</p>
+<p><strong>Exit:</strong> two evaluations per <code>clk32</code> cycle, then one full and one small; flop state
+and flash traffic identical to a run with every edge; equivalence unchanged on designs
+that do have negedge flops.</p>
 <h3 id="phase-8--less-logic-per-evaluation-tier-3"><a class="header" href="#phase-8--less-logic-per-evaluation-tier-3">Phase 8 — less logic per evaluation (Tier 3)</a></h3>
 <ul>
 <li><strong>Partition-level activity skipping.</strong> A partition whose gathered inputs match
@@ -444,7 +465,7 @@ netlists for depth and major-stage count against post-PnR.</li>
 <tbody>
 <tr><td>Peripherals single-sourced in a portable C++ header; restricted Rust generates it later</td><td>3</td><td>Amends <a href="../architecture/decisions/0017-cosim-execution-model.html">Decision 0017</a> Tier 3</td></tr>
 <tr><td>Keep dependent dispatches on Metal; merge the small kernels; no multi-threadgroup persistent kernel</td><td>4</td><td><a href="../architecture/decisions/0026-metal-cosim-dependent-dispatches.html">Decision 0026</a>, Accepted (partial)</td></tr>
-<tr><td>Selecting a kernel variant without timing and X work</td><td>4</td><td>New record</td></tr>
+<tr><td>Selecting a kernel variant without timing and X work, if revisited</td><td>4</td><td>New record</td></tr>
 <tr><td>Single-threadgroup persistent kernel, if built</td><td>4</td><td>New record</td></tr>
 <tr><td>Traces from checkpoints and replay; live consumers become GPU device models</td><td>5</td><td>New record; narrows <a href="../architecture/decisions/0022-flow-controlled-io.html">Decision 0022</a>’s per-tap projection to a fallback</td></tr>
 <tr><td>Edge elision and negedge folding in the scheduler</td><td>7</td><td>Amends Decision 0017’s scheduler section</td></tr>
@@ -596,6 +617,29 @@ about 1.2 µs.</p>
 <p>The other 15.5 µs is outside the loop. The small kernels account for about 7 µs of it,
 from the skipped row above. The remaining 8 µs or so is the stage kernels’ launch,
 global reads, SRAM access and writeout, which these runs don’t separate.</p>
+<p>Timing and X work adds about 10 µs/edge to these figures. Which parts it lands in hasn’t
+been measured, and neither has a run with X-propagation switched on.</p>
+<h3 id="clock-domains-of-the-c64-2026-12-27"><a class="header" href="#clock-domains-of-the-c64-2026-12-27">Clock domains of the C64 (2026-12-27)</a></h3>
+<p>Traced through buffers and inverters from <code>clk_PAD2CORE</code> and the divider’s output, on
+the netlist the timings above use. No simulation was run.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th><code>clk_pad</code></th><th><code>clk32</code></th></tr>
+</thead>
+<tbody>
+<tr><td>Flops and SRAMs clocked</td><td>167</td><td>6,057</td></tr>
+<tr><td>Falling-edge flops</td><td>0</td><td>0</td></tr>
+<tr><td>Logic gates fed by the clock</td><td>0</td><td>0</td></tr>
+<tr><td>Gates in the cones that feed them</td><td>1,132</td><td>24,713</td></tr>
+<tr><td>Logic depth of those cones</td><td>23</td><td>24</td></tr>
+</tbody>
+</table>
+</div>
+<p>The design has 26,423 combinational gates, buffers included. The <code>clk_pad</code> domain is the
+divider flop and the PSRAM controller, which also produces the flash pins. SCK and
+SIO[1:3] come straight from flops. The two chip selects and SIO[0] pass through up to 6
+levels of logic, 17 to 23 gates each.</p>
 
                     </main>
 
