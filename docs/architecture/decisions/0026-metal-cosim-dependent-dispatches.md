@@ -11,9 +11,9 @@ its per-edge sequence of dependent kernels and plans to shorten it).
 
 Metal cosim ran each scheduler edge as a chain of dependent compute dispatches:
 `state_prep`, flash din, one `simulate_v1_stage` per major stage, the flash step and
-`gpu_io_step`. A 159-cell design cost about 21.7 µs per edge, or about 3 µs for each
-of its seven steps. That suggested replacing the chain with a persistent kernel: one
-dispatch that loops over edges and stages, with a barrier between steps.
+`gpu_io_step` when a UART or bus trace was configured. The alternative was a
+persistent kernel: one dispatch that loops over edges and stages, with a barrier
+between steps.
 
 The [grid-barrier spike](spikes/metal-grid-barrier.md) measured the alternatives on
 an M4 Pro:
@@ -24,7 +24,8 @@ an M4 Pro:
 | Software grid barrier, 20–40 threadgroups | 0.70–0.83 µs |
 | `threadgroup_barrier` inside one 256-thread threadgroup | about 31 ns |
 
-The encoder added nothing to the cost of a dependent dispatch.
+The encoder added nothing to the cost of a dependent dispatch. The C64 tapeout had 5
+dispatches per edge, about 5 µs of its 33.2 µs.
 
 ## Decision
 
@@ -53,8 +54,8 @@ The encoder added nothing to the cost of a dependent dispatch.
 
 ## Alternatives rejected
 
-- **Persistent kernel across threadgroups.** It would save 1–2 µs per edge over
-  seven dispatches. Plain stores reached other threadgroups only when the kernel
+- **Persistent kernel across threadgroups.** It would save about 1 µs of the
+  C64's 33.2 µs per edge. Plain stores reached other threadgroups only when the kernel
   contained a device-scope fence, which Metal doesn't document. Every run timed out
   at 248 threadgroups or more, and Jacquard's larger kernels would hit that limit
   sooner.

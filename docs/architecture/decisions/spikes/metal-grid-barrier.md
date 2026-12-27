@@ -11,13 +11,12 @@ The benchmark source is in `metal-grid-barrier/` next to this doc. Its
 
 ## Question
 
-Metal cosim runs each scheduler edge as about seven serially dependent compute
-encoders (`state_prep`, flash din, one `simulate_v1_stage` per major stage, flash
-step, `io_step`, an optional blit), all in one command buffer per 1024-edge batch
-(`encode_and_commit_gpu_batch` in `src/sim/cosim/metal.rs`). A 159-cell design
-costs about 21.7 µs per edge. Dividing by seven gives about 3 µs per encoder
-boundary, which made a persistent kernel look attractive: one dispatch that loops
-over edges and stages, with a barrier where the encoder boundary used to be.
+Metal cosim runs each scheduler edge as a chain of dependent compute dispatches
+(`state_prep`, flash din, one `simulate_v1_stage` per major stage, the flash step,
+and `io_step` when a UART or bus trace is configured), all in one command buffer
+per 1024-edge batch (`encode_and_commit_gpu_batch` in `src/sim/cosim/metal.rs`).
+If the boundaries between them are expensive, a persistent kernel is attractive:
+one dispatch that loops over edges and stages, with a barrier at each boundary.
 
 The spike measures what each piece really costs on the M4 Pro:
 
@@ -38,8 +37,7 @@ threads, as Jacquard's do.
 **Part 1.** One command buffer holds 7000 dispatches of a kernel in which thread
 0 of each threadgroup does a non-atomic `counters[tg] += 1`. If two dispatches
 overlap, an increment is lost, so the final count proves whether the encoding
-ordered them. The encodings are: one encoder per dispatch, as Jacquard does
-today, plain and with untracked buffers and with 8 bound buffers; one serial encoder
+ordered them. The encodings are: one encoder per dispatch, plain and with untracked buffers and with 8 bound buffers; one serial encoder
 with and without `memoryBarrierWithScope:MTLBarrierScopeBuffers` between
 dispatches; one concurrent encoder (`MTLDispatchTypeConcurrent`) with and
 without the barrier.
@@ -86,7 +84,7 @@ GPU µs per dispatch, median of 7 (spread under ±5% except where shown):
 
 | Encoding | N=1 | N=20 | N=40 | N=64 | Ordered? |
 | --- | --- | --- | --- | --- | --- |
-| encoder per dispatch (Jacquard today) | 1.05 (0.92–2.52) | 0.94 | 0.97 | 1.25 | yes |
+| encoder per dispatch | 1.05 (0.92–2.52) | 0.94 | 0.97 | 1.25 | yes |
 | encoder per dispatch, untracked buffers | 0.86 | 0.94 | 0.99 | 1.24 | yes |
 | encoder per dispatch, 8 buffers bound | 0.81 | 0.94 | 0.97 | 1.25 | yes |
 | one serial encoder | 0.82 | 0.94 | 0.98 | 1.24 | yes |
@@ -189,34 +187,28 @@ memory, and it costs the same as a `mem_threadgroup` barrier at 256 threads. A
 
 ## Conclusions for a persistent cosim kernel
 
-**The 3 µs per encoder boundary in the cosim this spike started from isn't a
-boundary cost.** A dependent dispatch costs 0.94–0.98 µs of GPU time at 20–40
-threadgroups, and the encoder adds nothing. Seven of them come to about 7 µs of
-the 21.7 µs per edge. We infer that the other ~15 µs is the kernels' own execution.
-
-Later profiles of the C64 tapeout support that. `simulate_v1_stage` takes about
-90% of GPU time there, and script bandwidth isn't the limit. The time is latency
-within each boomerang stage, plus arrival-time and X-propagation work that runs
-even when both features are off. The numbers are in the
-[throughput plan](../../../plans/small-design-cosim-throughput.md#results). The
-159-cell design itself hasn't been profiled.
+**Dispatch boundaries are a small part of an edge.** A dependent dispatch costs
+0.94–0.98 µs of GPU time at 20–40 threadgroups, and the encoder adds nothing. The
+C64 tapeout has 5 per edge, about 5 µs of its 33.2 µs. The rest is the kernels' own
+execution. `simulate_v1_stage` takes about 90% of GPU time, spent on latency within
+each boomerang stage and on arrival-time and X-propagation work that runs even when
+both features are off. The profile is in the
+[throughput plan](../../../plans/small-design-cosim-throughput.md#hardware-profile-and-kernel-variants-2026-12-27).
 
 **A multi-threadgroup persistent kernel buys almost nothing on M4 Pro.** The
 best correct grid barrier at N = 20–40 is 0.70 µs with an all-atomic payload, or
 0.81–0.83 µs with plain stores plus a fence. A dependent dispatch costs
-0.94–0.97 µs. Replacing seven dispatches would save 1–2 µs per edge. In
+0.94–0.97 µs. Replacing the C64's 5 dispatches would save about 1 µs per edge. In
 exchange it adds a hard co-residency limit, a spin watchdog, and a memory-ordering
 rule that Metal doesn't document: plain cross-threadgroup stores are only seen
 if the kernel contains a device-scope fence. That doesn't pay.
 
 **A single-threadgroup persistent kernel is worth prototyping for designs that
-fit in one partition.** When the script has one block, as the 159-cell design
-does, every per-edge kernel can run in one threadgroup of 256 threads. Each
+fit in one partition.** When the script has one block, every per-edge kernel can run in one threadgroup of 256 threads. Each
 dispatch boundary then becomes a `threadgroup_barrier(mem_device)` at about
-31 ns, replacing a 0.8–1.05 µs single-threadgroup dispatch. That would take
-roughly 6 µs off a 21.7 µs edge, about 28%, without touching co-residency or
-cross-core coherence. It doesn't
-reduce the kernels' own execution time.
+31 ns, replacing a 0.8–1.05 µs single-threadgroup dispatch, without touching
+co-residency or cross-core coherence. It doesn't reduce the kernels' own execution
+time.
 
 **For multi-partition designs, cut the number of dependent dispatches.** A
 serial encoder already orders its dispatches, so per-edge encoders could be
