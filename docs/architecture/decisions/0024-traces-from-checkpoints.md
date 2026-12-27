@@ -68,9 +68,14 @@ A run that registers a model without serialisation support can still checkpoint
 for resume, but replay of windows that model affects is refused rather than
 silently wrong.
 
-The format carries a header with a format version and a hash of the compiled
-script, and restore rejects a checkpoint whose script hash doesn't match. The
-format is not a stable contract across versions until a later decision says so.
+State is stored by AIG pin and SRAM cell, not by position in the state buffer.
+The format carries a header with a format version and a hash of the design's
+state-carrying pins and SRAM cells, and restore rejects a checkpoint whose layout
+hash doesn't match. A hash of the compiled script would reject valid checkpoints,
+because partitioning isn't deterministic
+([#127](https://github.com/gpu-eda/Jacquard/issues/127)) and the same design
+compiles to a different script from run to run. The format is not a stable
+contract across versions until a later decision says so.
 
 ## Consequences
 
