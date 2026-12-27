@@ -290,8 +290,9 @@ shows what each one is for:
   one that shows the flash model its new SCK, CSN and data. Without it the flash would
   answer one `clk_pad` cycle late. Evaluate only the cone of the peripheral-observed
   outputs, from the new flop values, before the flash step. On the C64 that is 57 AND
-  gates. A CPU-backend prototype matched a full run over 60,000 edges, with `clk32` as it
-  is today and with its phase corrected ([Results](#dropping-falling-edges-2026-12-27)).
+  gates. [Decision 0028](../architecture/decisions/0028-skip-edges-that-change-no-flop.md)
+  (Proposed) sets out when an edge may go. A Metal prototype takes the C64 from 99.1 to
+  58.5 µs per edge on an M2 ([Results](#dropping-falling-edges-2026-12-27)).
 - **Evaluate only the logic a clock domain needs.** When only `clk_pad` flops can
   change, run only the partitions that feed them. That is 1,132 of 26,423 gates. It needs
   the partitioner to group logic by the clock or enable of the flops it feeds, and the
@@ -304,8 +305,9 @@ shows what each one is for:
   nets are in the evaluated cone. Timing arrivals and X-masks must match too.
 
 Dropping the falling edges leaves two evaluations per `clk32` cycle, and splitting the
-domains leaves one full and one small. The gains are bounded by 2× and 4×. Both bounds
-ignore dispatch cost and the added cones, and neither is measured.
+domains leaves one full and one small. The gains are bounded by 2× and 4×, ignoring
+dispatch cost and the added cones. The prototype gets 1.7× from the first. The second
+isn't measured.
 
 **Exit:** two evaluations per `clk32` cycle, then one full and one small; flop state
 and flash traffic identical to a run with every edge; equivalence unchanged on designs
@@ -335,7 +337,7 @@ Each lands as a Proposed record before the code that implements it.
 | Single-threadgroup persistent kernel, if built | 4 | New record |
 | Traces from checkpoints and replay; live consumers become GPU device models | 5 | New record; narrows [Decision 0022](../architecture/decisions/0022-flow-controlled-io.md)'s per-tap projection to a fallback |
 | Clocks made inside the design come from design state, not the scheduler | 7 | [Decision 0027](../architecture/decisions/0027-internal-clocks-from-design-state.md), Accepted |
-| Dropping evaluations on edges no flop uses | 7 | Amends Decision 0017's scheduler section |
+| Dropping evaluations on edges no flop uses | 7 | [Decision 0028](../architecture/decisions/0028-skip-edges-that-change-no-flop.md), Proposed |
 
 Phase 1 and the raster sink's config need no decision record.
 
@@ -510,5 +512,16 @@ compared on every rising edge, and the memory pins and the data they return on e
 | As cosim places it today | 1 in 4 | 0 | 51,461 |
 | Rising with `clk_pad`, by `phase_offset_ps` | 2 in 4 | 0 | 50,281 |
 
-This checks behaviour only. No GPU version exists, so there is no timing, and the
-prototype doesn't handle X-propagation or arrivals.
+A Metal prototype evaluates the cone inside the memory model's dispatch, so a dropped edge
+adds no dispatch. It ran on top of Decision 0027's code. Over 60,000 edges, compared every
+64 edges, flops, outputs, SRAM and memory state matched a full run at all 938 points.
+Dropping the edges with no cone failed at 823.
+
+| M2 (`macos-runner-1`), 50,000 edges, 3 runs each | µs per edge |
+|---|---|
+| Every edge evaluated | 99.1 |
+| Falling edges dropped, cone in the memory dispatch | 58.4–58.6 |
+
+Neither prototype handles X-propagation, UARTs, bus traces or a snapshot consumer. The M4
+Pro isn't measured yet. The code is on the local branch `spike/metal-skip-falling` (not
+pushed).
