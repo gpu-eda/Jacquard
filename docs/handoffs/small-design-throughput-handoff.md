@@ -37,6 +37,9 @@ whole plan; check with him only at real decision points.
   needs `--level-split 30`. The July 31 run uses `sram512x8` macros the cell
   shim doesn't cover.
 - Concurrent GPU jobs on the machine skew timings by up to 30×.
+- Partitioning isn't deterministic (issue #127: mt-kahypar `LargeK`, unseeded), so
+  partition counts and depths change between runs. Fix it before the quiet-machine
+  re-measure, or record the partition shape alongside every timing.
 - c64-tapeout design gap: VIC screen and character fetches don't reach memory
   (its `rom-flash-integration.md` task 2). Tell Rob if that's not already known.
 - Agent worktrees under `.claude/worktrees/` can be removed once their PRs merge.

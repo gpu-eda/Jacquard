@@ -82,6 +82,14 @@ count, major stages and `state_size`.
 **Exit:** a committed baseline table in this plan that every later phase is
 measured against.
 
+**Deterministic partitioning.** mt-kahypar runs with the `LargeK` preset and no
+seed ([#127](https://github.com/gpu-eda/Jacquard/issues/127)), so partition counts
+and boomerang depths change between runs of the same design. That moves the
+critical path and therefore µs/edge, so benchmarks can't be compared run to
+run. Try the `Deterministic` preset with a fixed seed, with a quality and
+performance sweep across the benchmark designs, before the later phases are
+measured.
+
 ### Phase 1 — dispatch overhead (Tier 0)
 
 Code-only changes with no decision to make:
