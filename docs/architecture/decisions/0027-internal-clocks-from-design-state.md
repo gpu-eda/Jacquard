@@ -1,6 +1,6 @@
 # Decision 0027 — Clocks made inside the design come from design state
 
-**Status:** Accepted (partial)
+**Status:** Accepted
 
 **Current architecture:** [Cosim runtime](../cosim-runtime.md) and
 [Simulation engine](../simulation-engine.md).
@@ -10,10 +10,6 @@ keeps external clocks), [Decision 0012](0012-cdc-jitter-injection.md) (per-domai
 jitter), the [multi-clock plan](../../plans/multi-clock-and-stimulus-architecture.md),
 and Phase 7 of the
 [small-design cosim throughput plan](../../plans/small-design-cosim-throughput.md).
-
-## Implementation status
-
-Accepted 2026-12-27. Not built yet: cosim still drives divided clocks from the scheduler.
 
 ## Context
 
@@ -70,21 +66,25 @@ affects external clocks too.
   its 6,057 flops can change on a given edge is known on the GPU, from the divider's
   state, instead of from the schedule. The same test serves ordinary clock enables.
 - **Configuration gets simpler.** The divide ratio of a flop-driven clock no longer sets
-  its edges. `net`, `derived_from` and `divide_by` stay accepted. A `phase_offset_ps` on
-  such a clock is an error, because it can't be honoured.
+  its edges. `net`, `derived_from` and `divide_by` stay accepted. A `phase_offset_ps` or
+  `jitter_ps` on such a clock is an error, because it can't be honoured.
 - **Jitter follows the parent.** A divided clock has no domain of its own to jitter,
   which matches a clock made from its parent on the same die.
 - **An unreset divider under `--xprop`** starts unknown, and so would its clock. Cosim
-  refuses that combination unless `reg_init` gives the divider a value.
+  stops if a divider is still unknown when reset ends, unless `reg_init` gives it a
+  value. A run with no reset cycles only gets a warning, at its end, because something
+  else in the design may reset the divider.
+- **The divided clock stops while its divider is held in reset**, as on the chip. A
+  domain that relied on clock edges during reset starts later than it did.
 - **More logic on enables.** Each divided clock adds a few gates, and its flops' enables
   gain the divider's depth.
 
 ## Test
 
-The spike's design joins the cosim fixtures on every backend: crossings in both
-directions, flops on both divided edges, two reset lengths, and a reset while the
-divider is high. The expected values come from Icarus with a delay on the data flops, not
-from Jacquard. A second fixture uses the parent's falling edge.
+`tests/derived_clock_crossing` runs on every backend: crossings in both directions, flops
+on both divided edges, a divider on the parent's falling edge, a ÷4 made from the ÷2, two
+reset lengths, and a reset while the divider is high. The expected values come from
+Icarus with a delay on the data flops, not from Jacquard.
 
 ## Alternatives rejected
 
