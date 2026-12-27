@@ -228,8 +228,11 @@ impl RCHyperGraph {
             return vec![0; self.num_vertices];
         }
 
+        // `Deterministic` gives the same partition on every run, which keeps
+        // benchmark runs comparable. `LargeK` doesn't, even when seeded, unless
+        // mt-kahypar is limited to one thread.
         let ctx = mt_kahypar::Context::builder()
-            .preset(mt_kahypar::Preset::LargeK)
+            .preset(mt_kahypar::Preset::Deterministic)
             .k(num_parts as i32)
             .epsilon(0.2)
             .objective(mt_kahypar::Objective::Soed)

@@ -795,6 +795,12 @@ fn run_par(hg: &RCHyperGraph, num_parts: usize) -> Vec<Vec<usize>> {
     if num_parts == 1 {
         return vec![(0..hg.num_vertices()).collect()];
     }
+    // The last retry in `generate_partitions` asks for one endpoint per part.
+    // mt-kahypar may still group endpoints, and being deterministic it would
+    // group them the same way on every retry, so the loop might never end.
+    if num_parts >= hg.num_vertices() {
+        return (0..hg.num_vertices()).map(|i| vec![i]).collect();
+    }
 
     let parts_ids = hg.partition(num_parts);
     let mut parts = vec![vec![]; num_parts];
@@ -900,6 +906,82 @@ fn generate_partitions(
             effective_parts
         })
         .collect::<Vec<_>>()
+}
+
+#[cfg(test)]
+mod partition_determinism_tests {
+    use super::*;
+    use rand::{Rng, SeedableRng};
+    use std::fmt::Write;
+
+    /// A netlist of `n` flops, each fed by a chain of ANDs over flops
+    /// picked by a seeded RNG. Large enough to need several partitions.
+    fn random_flop_netlist(n: usize) -> String {
+        const FAN_IN: usize = 4;
+        let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(1);
+        let mut pick = || rng.gen_range(0..n);
+        let mut v = format!(
+            "module top(clk, y);\n  input clk;\n  output y;\n  wire [{}:0] q;\n",
+            n - 1
+        );
+        for i in 0..n {
+            writeln!(
+                v,
+                "  wire [{FAN_IN}:0] t{i};\n  INV i{i} (.A(q[{}]), .Y(t{i}[0]));",
+                pick()
+            )
+            .unwrap();
+            for level in 0..FAN_IN {
+                writeln!(
+                    v,
+                    "  AND2_00_0 a{i}_{level} (.A(t{i}[{level}]), .B(q[{}]), .Y(t{i}[{}]));",
+                    pick(),
+                    level + 1
+                )
+                .unwrap();
+            }
+            writeln!(v, "  DFF f{i} (.CLK(clk), .D(t{i}[{FAN_IN}]), .Q(q[{i}]));").unwrap();
+        }
+        v.push_str("  assign y = q[0];\nendmodule\n");
+        v
+    }
+
+    #[test]
+    fn one_part_per_endpoint_never_groups() {
+        let dir = tempdir::TempDir::new("jacquard-partition-test").unwrap();
+        let path = dir.path().join("flops.gv");
+        std::fs::write(&path, random_flop_netlist(50)).unwrap();
+        let (_netlistdb, aig) = build_netlist_and_aig(&path, None, &[], None, None, &[]);
+        let stageds = build_staged_aigs(&aig, &[]);
+        let hg = RCHyperGraph::from_staged_aig(&aig, &stageds[0].2);
+        let parts = run_par(&hg, hg.num_vertices());
+        assert_eq!(parts.len(), hg.num_vertices());
+        assert!(parts.iter().all(|part| part.len() == 1));
+    }
+
+    #[test]
+    fn partitioning_is_deterministic() {
+        let dir = tempdir::TempDir::new("jacquard-partition-test").unwrap();
+        let path = dir.path().join("flops.gv");
+        std::fs::write(&path, random_flop_netlist(1000)).unwrap();
+
+        // Rebuild everything each time, so that a dependence on HashMap order
+        // anywhere before partitioning shows up too.
+        let partition = || {
+            let (_netlistdb, aig) = build_netlist_and_aig(&path, None, &[], None, None, &[]);
+            let stageds = build_staged_aigs(&aig, &[]);
+            assert!(
+                stageds[0].2.num_endpoint_groups() > 600,
+                "design is too small to exercise the partitioner"
+            );
+            format!("{:?}", generate_partitions(&aig, &stageds, 0))
+        };
+        let first = partition();
+        for run in 1..3 {
+            // `assert!`, not `assert_eq!`: the partitions print as megabytes.
+            assert!(partition() == first, "run {run} partitioned differently");
+        }
+    }
 }
 
 #[cfg(test)]

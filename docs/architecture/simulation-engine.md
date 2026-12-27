@@ -114,10 +114,16 @@ minimises Sum-of-External-Degrees, which is exactly that cross-block read count.
 
 mt-kahypar deliberately over-partitions (≈2× the block count); `process_partitions()`
 in `src/pe.rs` then greedily **merges partitions back**, scoring merge candidates by
-AIG-node-bitset overlap, trying merges speculatively in parallel with
-cancel-on-success, and rejecting any merge that would add boomerang stages beyond a
-degradation bound. The result is 2–4× fewer partitions than the raw solution, each
-validated to fit the boomerang's resource limits ([Constraints](#constraints)).
+AIG-node-bitset overlap, trying merges speculatively in parallel, and rejecting any
+merge that would add boomerang stages beyond a degradation bound. The result is 2–4×
+fewer partitions than the raw solution, each validated to fit the boomerang's
+resource limits ([Constraints](#constraints)).
+
+Partitioning is deterministic: the same gate-level netlist and settings give the same
+partitions on every run. mt-kahypar runs with its `Deterministic` preset, and a
+successful merge trial cancels only lower-ranked ones, so the best-ranked merge wins
+whatever order the trials finish in. Benchmarks rely on this, because the partition
+count and boomerang depth set the cost of each edge.
 
 ## The boomerang execution model
 

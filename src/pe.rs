@@ -18,7 +18,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The number of boomerang stages.
 ///
@@ -724,17 +724,18 @@ impl Partition {
     /// if the resource is overflowed, None will be returned.
     /// see [Partition] for resource constraints.
     pub fn build_one(aig: &AIG, staged: &StagedAIG, endpoints: &Vec<usize>) -> Option<Partition> {
-        Self::build_one_cancellable(aig, staged, endpoints, None)
+        Self::build_one_bounded(aig, staged, endpoints, usize::MAX, &|| false)
     }
 
-    /// Like `build_one`, but checks `cancel` flag between boomerang stages.
-    ///
-    /// Returns `None` if cancelled or if resource constraints are exceeded.
-    fn build_one_cancellable(
+    /// Like `build_one`, but gives up when the partition needs more than
+    /// `max_nstages` boomerang stages, or when `cancelled` returns true. It
+    /// checks both before each stage.
+    fn build_one_bounded(
         aig: &AIG,
         staged: &StagedAIG,
         endpoints: &Vec<usize>,
-        cancel: Option<&AtomicBool>,
+        max_nstages: usize,
+        cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Option<Partition> {
         let mut unrealized_comb_outputs = IndexSet::new();
         let mut realized_inputs = staged.primary_inputs.as_ref().cloned().unwrap_or_default();
@@ -811,11 +812,8 @@ impl Partition {
         let mut total_write_outs = 0;
         let mut traverser = TopoTraverser::new(aig.num_aigpins);
         while !unrealized_comb_outputs.is_empty() {
-            // Check cancel flag between stages
-            if let Some(flag) = cancel {
-                if flag.load(Ordering::Relaxed) {
-                    return None;
-                }
+            if stages.len() >= max_nstages || cancelled() {
+                return None;
             }
             let stage = build_one_boomerang_stage(
                 aig,
@@ -845,6 +843,30 @@ fn collect_comb_outputs(aig: &AIG, staged: &StagedAIG, endpoints: &[usize]) -> V
         });
     }
     comb_outputs
+}
+
+/// Runs `trial` for each slot of `trials` in parallel and stores what it returns.
+/// A slot's index is its rank, and rank 0 is the best.
+///
+/// A trial that returns `Some` cancels only lower-ranked trials, so every slot up
+/// to and including the best-ranked success is final whatever order the trials
+/// finish in. Slots below it are unspecified. Rayon's `find_map_first` ranks the
+/// same way, but can't tell a running trial to stop.
+fn run_ranked_trials<T: Send>(
+    trials: &mut [Option<T>],
+    trial: impl Fn(usize, &(dyn Fn() -> bool + Sync)) -> Option<T> + Sync,
+) {
+    let best_success = AtomicUsize::new(usize::MAX);
+    trials.par_iter_mut().enumerate().for_each(|(rank, slot)| {
+        let outranked = || best_success.load(Ordering::Relaxed) < rank;
+        if outranked() {
+            return;
+        }
+        *slot = trial(rank, &outranked);
+        if slot.is_some() {
+            best_success.fetch_min(rank, Ordering::Relaxed);
+        }
+    });
 }
 
 /// Given an initial clustering solution of endpoints, generate and map a
@@ -901,6 +923,7 @@ pub fn process_partitions(
         .map(|p| p.stages.len())
         .max()
         .unwrap();
+    let max_merged_nstages = max_original_nstages + max_stage_degrad;
 
     let mut effective_parts = Vec::<Partition>::new();
     let max_trials = (all_original_parts.len() / 8).max(20);
@@ -940,122 +963,51 @@ pub fn process_partitions(
             merge_choices.sort();
             let mut merged = false;
 
-            /// Result of a speculative merge trial.
-            #[derive(Clone)]
-            enum TrialResult {
-                /// Trial completed: partition_ij is None if build failed, Some if succeeded.
-                Completed(Option<Partition>),
-                /// Trial was cancelled because another trial succeeded first.
-                /// Do not blacklist -- the merge may still be valid.
-                Cancelled,
-            }
-            #[derive(Clone)]
-            struct PartsPartitions {
-                parts_ij: Vec<usize>,
-                result: TrialResult,
-            }
-            let mut merge_trials: Vec<Option<PartsPartitions>> = vec![None; merge_choices.len()];
+            let mut merge_trials: Vec<Option<Partition>> = vec![None; merge_choices.len()];
+            let mut num_tried = 0;
             let mut parallel_trial_stride = 4;
 
             for (merge_i, &(_cnt_diff, cnt_new, j)) in merge_choices.iter().enumerate() {
-                if merge_trials[merge_i].is_none() {
+                if merge_i >= num_tried {
                     if merge_i > max_trials {
                         break; // do not try too many
                     }
-                    // Cancel-on-success for speculative parallel trials
-                    let cancel_flag = AtomicBool::new(false);
-                    let rhs = merge_trials.len().min(merge_i + parallel_trial_stride);
-                    merge_trials[merge_i..rhs]
-                        .par_iter_mut()
-                        .enumerate()
-                        .for_each(|(merge_j, trial)| {
-                            let j = merge_choices[merge_i + merge_j].2;
-                            let parts_ij: Vec<usize> =
-                                parts[i].iter().chain(parts[j].iter()).copied().collect();
-
-                            // Cheap pre-check before expensive build_one
-                            if Partition::quick_reject(aig, staged, &parts_ij) {
-                                *trial = Some(PartsPartitions {
-                                    parts_ij,
-                                    result: TrialResult::Completed(None),
-                                });
-                                return;
-                            }
-
-                            // Check cancel before starting expensive work
-                            if cancel_flag.load(Ordering::Relaxed) {
-                                *trial = Some(PartsPartitions {
-                                    parts_ij,
-                                    result: TrialResult::Cancelled,
-                                });
-                                return;
-                            }
-
-                            let partition_ij = Partition::build_one_cancellable(
-                                aig,
-                                staged,
-                                &parts_ij,
-                                Some(&cancel_flag),
-                            );
-                            if partition_ij.is_some() {
-                                cancel_flag.store(true, Ordering::Relaxed);
-                                *trial = Some(PartsPartitions {
-                                    parts_ij,
-                                    result: TrialResult::Completed(partition_ij),
-                                });
-                            } else {
-                                // build_one returned None -- could be genuine failure
-                                // or cancellation mid-build. If cancelled, don't blacklist.
-                                let was_cancelled = cancel_flag.load(Ordering::Relaxed);
-                                *trial = Some(PartsPartitions {
-                                    parts_ij,
-                                    result: if was_cancelled {
-                                        TrialResult::Cancelled
-                                    } else {
-                                        TrialResult::Completed(None)
-                                    },
-                                });
-                            }
-                        });
+                    num_tried = merge_trials.len().min(merge_i + parallel_trial_stride);
+                    run_ranked_trials(&mut merge_trials[merge_i..num_tried], |rank, outranked| {
+                        let j = merge_choices[merge_i + rank].2;
+                        let parts_ij: Vec<usize> =
+                            parts[i].iter().chain(parts[j].iter()).copied().collect();
+                        // Cheap check before the expensive build
+                        if Partition::quick_reject(aig, staged, &parts_ij) {
+                            return None;
+                        }
+                        Partition::build_one_bounded(
+                            aig,
+                            staged,
+                            &parts_ij,
+                            max_merged_nstages,
+                            outranked,
+                        )
+                    });
                     parallel_trial_stride *= 2;
                 }
 
-                let PartsPartitions { parts_ij, result } = merge_trials[merge_i].take().unwrap();
-
-                match result {
-                    TrialResult::Completed(None) => {
-                        merge_blacklist.insert(j);
-                    }
-                    TrialResult::Cancelled => {
-                        // Don't blacklist -- this trial was interrupted, not proven infeasible.
-                        // It will be retried if needed in a future iteration.
-                    }
-                    TrialResult::Completed(Some(partition))
-                        if partition.stages.len() > max_original_nstages + max_stage_degrad =>
-                    {
-                        clilog::debug!(
-                            "skipped merging {} with {} due to nstage degradation: \
-                                        {} > {}",
-                            i,
-                            j,
-                            partition.stages.len(),
-                            max_original_nstages + max_stage_degrad
-                        );
-                        merge_blacklist.insert(j);
-                    }
-                    TrialResult::Completed(Some(partition)) => {
-                        clilog::info!("merged partition {} with {}", i, j);
-                        // Update bitset: OR in j's bitset
-                        let j_bitset = std::mem::take(&mut node_bitsets[j]);
-                        bitset_or_inplace(&mut node_bitsets[i], &j_bitset);
-                        parts[i] = parts_ij;
-                        parts[j] = vec![];
-                        partition_self = partition;
-                        merged = true;
-                        cnt_node_i = cnt_new;
-                        break;
-                    }
-                }
+                // This loop stops at the best-ranked success, so a `None` here is
+                // a merge that can't work, never a cancelled trial.
+                let Some(partition) = merge_trials[merge_i].take() else {
+                    merge_blacklist.insert(j);
+                    continue;
+                };
+                clilog::info!("merged partition {} with {}", i, j);
+                // Update bitset: OR in j's bitset
+                let j_bitset = std::mem::take(&mut node_bitsets[j]);
+                bitset_or_inplace(&mut node_bitsets[i], &j_bitset);
+                parts[i] = partition.endpoints.clone();
+                parts[j] = vec![];
+                partition_self = partition;
+                merged = true;
+                cnt_node_i = cnt_new;
+                break;
             }
             if !merged {
                 break;
@@ -1101,4 +1053,41 @@ pub fn process_partitions_from_hgr_parts_file(
     );
 
     process_partitions(aig, staged, parts, None, max_stage_degrad)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn run_on(num_threads: usize, trials: &mut [Option<bool>], trial: fn(usize, bool) -> bool) {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(num_threads)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            run_ranked_trials(trials, |rank, outranked| {
+                if rank == 0 {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                trial(rank, outranked()).then_some(true)
+            })
+        });
+    }
+
+    /// Rank 1 succeeds while rank 0 is still running. Rank 0 must not be
+    /// cancelled, or the merge picked would depend on thread timing (#127).
+    #[test]
+    fn slow_best_ranked_trial_is_not_cancelled() {
+        let mut trials = vec![None; 2];
+        run_on(2, &mut trials, |_, outranked| !outranked);
+        assert_eq!(trials[0], Some(true));
+    }
+
+    #[test]
+    fn success_cancels_only_lower_ranked_trials() {
+        let mut trials = vec![None; 4];
+        run_on(1, &mut trials, |rank, _| rank >= 1);
+        assert_eq!(trials, [None, Some(true), None, None]);
+    }
 }
