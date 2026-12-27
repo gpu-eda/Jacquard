@@ -92,10 +92,10 @@
 <a href=#92 id=92 data-nosnippet>92</a>    </span><span class="kw">pub </span>timed: bool,
 <a href=#93 id=93 data-nosnippet>93</a>    <span class="doccomment">/// Internal net names of config-declared *derived* (on-die divided) clocks
 <a href=#94 id=94 data-nosnippet>94</a>    /// (gpu-eda/Jacquard#185). Populated by `cmd_cosim` from the testbench
-<a href=#95 id=95 data-nosnippet>95</a>    /// `clocks[]` entries with a `net`. The AIG cuts each of these nets' driver
-<a href=#96 id=96 data-nosnippet>96</a>    /// FF out of downstream clock cones (see `AIG::derived_clock_netids`); the
-<a href=#97 id=97 data-nosnippet>97</a>    /// scheduler then drives them as commensurable ÷N domains. Empty = no
-<a href=#98 id=98 data-nosnippet>98</a>    /// derived clocks (every non-cosim path and any cosim without them).
+<a href=#95 id=95 data-nosnippet>95</a>    /// `clocks[]` entries with a `net`. The clock tracer stops at each of these
+<a href=#96 id=96 data-nosnippet>96</a>    /// nets and takes the clock's edges from its divider (see
+<a href=#97 id=97 data-nosnippet>97</a>    /// `AIG::derived_clocks`). Empty = no derived clocks (every non-cosim path
+<a href=#98 id=98 data-nosnippet>98</a>    /// and any cosim without them).
 <a href=#99 id=99 data-nosnippet>99</a>    </span><span class="kw">pub </span>derived_clock_nets: Vec&lt;String&gt;,
 <a href=#100 id=100 data-nosnippet>100</a>}
 <a href=#101 id=101 data-nosnippet>101</a>

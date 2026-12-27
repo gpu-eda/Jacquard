@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-a81c99e1.js";
+            window.path_to_searchindex_js = "../searchindex-70615d0b.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-3083b4bb.js"></script>
@@ -422,12 +422,12 @@ shows what each one is for:</p>
 </tbody>
 </table>
 </div>
-<p>The table describes the chip. Cosim today puts <code>clk32</code>’s edges half a <code>clk_pad</code> cycle
-late, on falling edges, so only one evaluation in four changes no flop.</p>
 <ul>
-<li><strong>Take <code>clk32</code> from its divider first.</strong> <a href="../architecture/decisions/0027-internal-clocks-from-design-state.html">Decision 0027</a>
-derives a divided clock’s edges from the divider flop. It corrects how
-signals cross between the two clocks, and it frees both falling edges.</li>
+<li><strong>Take <code>clk32</code> from its divider.</strong> Done:
+<a href="../architecture/decisions/0027-internal-clocks-from-design-state.html">Decision 0027</a>
+derives a divided clock’s edges from the divider flop. <code>clk32</code> now rises with
+<code>clk_pad</code> as in the table, which leaves both falling edges free to drop. Before, only
+one evaluation in four changed no flop.</li>
 <li><strong>Drop the falling-edge evaluations.</strong> No flop uses a falling edge and neither clock
 feeds logic. The evaluation can’t simply be skipped, though. A rising-edge
 evaluation computes outputs from the flop values before the edge, so it is the falling
@@ -477,7 +477,7 @@ netlists for depth and major-stage count against post-PnR.</li>
 <tr><td>Selecting a kernel variant without timing and X work, if revisited</td><td>4</td><td>New record</td></tr>
 <tr><td>Single-threadgroup persistent kernel, if built</td><td>4</td><td>New record</td></tr>
 <tr><td>Traces from checkpoints and replay; live consumers become GPU device models</td><td>5</td><td>New record; narrows <a href="../architecture/decisions/0022-flow-controlled-io.html">Decision 0022</a>’s per-tap projection to a fallback</td></tr>
-<tr><td>Clocks made inside the design come from design state, not the scheduler</td><td>7</td><td><a href="../architecture/decisions/0027-internal-clocks-from-design-state.html">Decision 0027</a>, Accepted (partial)</td></tr>
+<tr><td>Clocks made inside the design come from design state, not the scheduler</td><td>7</td><td><a href="../architecture/decisions/0027-internal-clocks-from-design-state.html">Decision 0027</a>, Accepted</td></tr>
 <tr><td>Dropping evaluations on edges no flop uses</td><td>7</td><td>Amends Decision 0017’s scheduler section</td></tr>
 </tbody>
 </table>

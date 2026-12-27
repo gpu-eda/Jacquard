@@ -36,7 +36,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-a81c99e1.js";
+            window.path_to_searchindex_js = "../../searchindex-70615d0b.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-3083b4bb.js"></script>
@@ -179,7 +179,7 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="decision-0027--clocks-made-inside-the-design-come-from-design-state"><a class="header" href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027 — Clocks made inside the design come from design state</a></h1>
-<p><strong>Status:</strong> Accepted (partial)</p>
+<p><strong>Status:</strong> Accepted</p>
 <p><strong>Current architecture:</strong> <a href="../cosim-runtime.html">Cosim runtime</a> and
 <a href="../simulation-engine.html">Simulation engine</a>.</p>
 <p><strong>Relates to:</strong> <a href="0017-cosim-execution-model.html">Decision 0017</a> (the edge scheduler, which
@@ -187,8 +187,6 @@ keeps external clocks), <a href="0012-cdc-jitter-injection.html">Decision 0012</
 jitter), the <a href="../../plans/multi-clock-and-stimulus-architecture.html">multi-clock plan</a>,
 and Phase 7 of the
 <a href="../../plans/small-design-cosim-throughput.html">small-design cosim throughput plan</a>.</p>
-<h2 id="implementation-status"><a class="header" href="#implementation-status">Implementation status</a></h2>
-<p>Accepted 2026-12-27. Not built yet: cosim still drives divided clocks from the scheduler.</p>
 <h2 id="context"><a class="header" href="#context">Context</a></h2>
 <p>Cosim cuts an on-die clock divider out of the clock path and drives the divided clock
 from the scheduler, as a domain with its own period
@@ -234,20 +232,24 @@ evaluation. That is checked per design.</li>
 its 6,057 flops can change on a given edge is known on the GPU, from the divider’s
 state, instead of from the schedule. The same test serves ordinary clock enables.</li>
 <li><strong>Configuration gets simpler.</strong> The divide ratio of a flop-driven clock no longer sets
-its edges. <code>net</code>, <code>derived_from</code> and <code>divide_by</code> stay accepted. A <code>phase_offset_ps</code> on
-such a clock is an error, because it can’t be honoured.</li>
+its edges. <code>net</code>, <code>derived_from</code> and <code>divide_by</code> stay accepted. A <code>phase_offset_ps</code> or
+<code>jitter_ps</code> on such a clock is an error, because it can’t be honoured.</li>
 <li><strong>Jitter follows the parent.</strong> A divided clock has no domain of its own to jitter,
 which matches a clock made from its parent on the same die.</li>
 <li><strong>An unreset divider under <code>--xprop</code></strong> starts unknown, and so would its clock. Cosim
-refuses that combination unless <code>reg_init</code> gives the divider a value.</li>
+stops if a divider is still unknown when reset ends, unless <code>reg_init</code> gives it a
+value. A run with no reset cycles only gets a warning, at its end, because something
+else in the design may reset the divider.</li>
+<li><strong>The divided clock stops while its divider is held in reset</strong>, as on the chip. A
+domain that relied on clock edges during reset starts later than it did.</li>
 <li><strong>More logic on enables.</strong> Each divided clock adds a few gates, and its flops’ enables
 gain the divider’s depth.</li>
 </ul>
 <h2 id="test"><a class="header" href="#test">Test</a></h2>
-<p>The spike’s design joins the cosim fixtures on every backend: crossings in both
-directions, flops on both divided edges, two reset lengths, and a reset while the
-divider is high. The expected values come from Icarus with a delay on the data flops, not
-from Jacquard. A second fixture uses the parent’s falling edge.</p>
+<p><code>tests/derived_clock_crossing</code> runs on every backend: crossings in both directions, flops
+on both divided edges, a divider on the parent’s falling edge, a ÷4 made from the ÷2, two
+reset lengths, and a reset while the divider is high. The expected values come from
+Icarus with a delay on the data flops, not from Jacquard.</p>
 <h2 id="alternatives-rejected"><a class="header" href="#alternatives-rejected">Alternatives rejected</a></h2>
 <ul>
 <li><strong>A better default phase.</strong> Aligning the divided clock to its parent’s rising edge fixes

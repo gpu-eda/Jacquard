@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-a81c99e1.js";
+            window.path_to_searchindex_js = "searchindex-70615d0b.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-3083b4bb.js"></script>
@@ -6925,6 +6925,11 @@ baud dividers, reset duration, and the <code>--max-clock-edges</code> flag all c
 not cycles — conflating the two is a real bug class, not a pedantic distinction.
 The schedule length is capped at one million ticks, which rejects
 non-commensurable clock ratios rather than building an unbounded schedule.</p>
+<p>The scheduler drives clocks that come from outside the design. A clock divided on the
+die, declared by its <code>net</code> in <code>clocks[]</code>, takes its edges from the flop that drives it:
+rising when that flop is updating from 0 to 1, falling from 1 to 0. Its flops are then
+gated by those edges on the parent’s tick. A declared net that no flop drives falls back
+to a scheduler domain, and cosim warns that its phase may be wrong.</p>
 <h2 id="constraints-3"><a class="header" href="#constraints-3">Constraints</a></h2>
 <ul>
 <li>Synchronous logic only, inherited from the simulation engine.</li>
@@ -7753,7 +7758,7 @@ retired as the records are reframed to the immutable model.</em></p>
 <tr><td><a href="#decision-0024--cosim-traces-from-checkpoints-and-replay">0024</a></td><td>Cosim traces from checkpoints and replay</td><td>Accepted (partial)</td></tr>
 <tr><td><a href="#decision-0025--deterministic-partitioning">0025</a></td><td>Deterministic partitioning</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">0026</a></td><td>Metal cosim keeps per-stage dispatches</td><td>Accepted (partial)</td></tr>
-<tr><td><a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">0027</a></td><td>Clocks made inside the design come from design state</td><td>Accepted (partial)</td></tr>
+<tr><td><a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">0027</a></td><td>Clocks made inside the design come from design state</td><td>Accepted</td></tr>
 </tbody>
 </table>
 </div>
@@ -11937,7 +11942,7 @@ per dispatch as one encoder each.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0027--clocks-made-inside-the-design-come-from-design-state"><a class="header" href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027 — Clocks made inside the design come from design state</a></h1>
-<p><strong>Status:</strong> Accepted (partial)</p>
+<p><strong>Status:</strong> Accepted</p>
 <p><strong>Current architecture:</strong> <a href="#cosim-runtime">Cosim runtime</a> and
 <a href="#simulation-engine">Simulation engine</a>.</p>
 <p><strong>Relates to:</strong> <a href="#decision-0017--cosim-execution-model">Decision 0017</a> (the edge scheduler, which
@@ -11945,8 +11950,6 @@ keeps external clocks), <a href="#decision-0012--reproducible-cdc-jitter-injecti
 jitter), the <a href="#multi-clock-and-stimulus-architecture--exploratory-roadmap">multi-clock plan</a>,
 and Phase 7 of the
 <a href="#small-design-cosim-throughput">small-design cosim throughput plan</a>.</p>
-<h2 id="implementation-status-17"><a class="header" href="#implementation-status-17">Implementation status</a></h2>
-<p>Accepted 2026-12-27. Not built yet: cosim still drives divided clocks from the scheduler.</p>
 <h2 id="context-24"><a class="header" href="#context-24">Context</a></h2>
 <p>Cosim cuts an on-die clock divider out of the clock path and drives the divided clock
 from the scheduler, as a domain with its own period
@@ -11992,20 +11995,24 @@ evaluation. That is checked per design.</li>
 its 6,057 flops can change on a given edge is known on the GPU, from the divider’s
 state, instead of from the schedule. The same test serves ordinary clock enables.</li>
 <li><strong>Configuration gets simpler.</strong> The divide ratio of a flop-driven clock no longer sets
-its edges. <code>net</code>, <code>derived_from</code> and <code>divide_by</code> stay accepted. A <code>phase_offset_ps</code> on
-such a clock is an error, because it can’t be honoured.</li>
+its edges. <code>net</code>, <code>derived_from</code> and <code>divide_by</code> stay accepted. A <code>phase_offset_ps</code> or
+<code>jitter_ps</code> on such a clock is an error, because it can’t be honoured.</li>
 <li><strong>Jitter follows the parent.</strong> A divided clock has no domain of its own to jitter,
 which matches a clock made from its parent on the same die.</li>
 <li><strong>An unreset divider under <code>--xprop</code></strong> starts unknown, and so would its clock. Cosim
-refuses that combination unless <code>reg_init</code> gives the divider a value.</li>
+stops if a divider is still unknown when reset ends, unless <code>reg_init</code> gives it a
+value. A run with no reset cycles only gets a warning, at its end, because something
+else in the design may reset the divider.</li>
+<li><strong>The divided clock stops while its divider is held in reset</strong>, as on the chip. A
+domain that relied on clock edges during reset starts later than it did.</li>
 <li><strong>More logic on enables.</strong> Each divided clock adds a few gates, and its flops’ enables
 gain the divider’s depth.</li>
 </ul>
 <h2 id="test-1"><a class="header" href="#test-1">Test</a></h2>
-<p>The spike’s design joins the cosim fixtures on every backend: crossings in both
-directions, flops on both divided edges, two reset lengths, and a reset while the
-divider is high. The expected values come from Icarus with a delay on the data flops, not
-from Jacquard. A second fixture uses the parent’s falling edge.</p>
+<p><code>tests/derived_clock_crossing</code> runs on every backend: crossings in both directions, flops
+on both divided edges, a divider on the parent’s falling edge, a ÷4 made from the ÷2, two
+reset lengths, and a reset while the divider is high. The expected values come from
+Icarus with a delay on the data flops, not from Jacquard.</p>
 <h2 id="alternatives-rejected-4"><a class="header" href="#alternatives-rejected-4">Alternatives rejected</a></h2>
 <ul>
 <li><strong>A better default phase.</strong> Aligning the divided clock to its parent’s rising edge fixes
@@ -14228,12 +14235,12 @@ shows what each one is for:</p>
 </tbody>
 </table>
 </div>
-<p>The table describes the chip. Cosim today puts <code>clk32</code>’s edges half a <code>clk_pad</code> cycle
-late, on falling edges, so only one evaluation in four changes no flop.</p>
 <ul>
-<li><strong>Take <code>clk32</code> from its divider first.</strong> <a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027</a>
-derives a divided clock’s edges from the divider flop. It corrects how
-signals cross between the two clocks, and it frees both falling edges.</li>
+<li><strong>Take <code>clk32</code> from its divider.</strong> Done:
+<a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027</a>
+derives a divided clock’s edges from the divider flop. <code>clk32</code> now rises with
+<code>clk_pad</code> as in the table, which leaves both falling edges free to drop. Before, only
+one evaluation in four changed no flop.</li>
 <li><strong>Drop the falling-edge evaluations.</strong> No flop uses a falling edge and neither clock
 feeds logic. The evaluation can’t simply be skipped, though. A rising-edge
 evaluation computes outputs from the flop values before the edge, so it is the falling
@@ -14283,7 +14290,7 @@ netlists for depth and major-stage count against post-PnR.</li>
 <tr><td>Selecting a kernel variant without timing and X work, if revisited</td><td>4</td><td>New record</td></tr>
 <tr><td>Single-threadgroup persistent kernel, if built</td><td>4</td><td>New record</td></tr>
 <tr><td>Traces from checkpoints and replay; live consumers become GPU device models</td><td>5</td><td>New record; narrows <a href="#decision-0022--flow-controlled-external-io-across-the-batch-boundary">Decision 0022</a>’s per-tap projection to a fallback</td></tr>
-<tr><td>Clocks made inside the design come from design state, not the scheduler</td><td>7</td><td><a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027</a>, Accepted (partial)</td></tr>
+<tr><td>Clocks made inside the design come from design state, not the scheduler</td><td>7</td><td><a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027</a>, Accepted</td></tr>
 <tr><td>Dropping evaluations on edges no flop uses</td><td>7</td><td>Amends Decision 0017’s scheduler section</td></tr>
 </tbody>
 </table>
