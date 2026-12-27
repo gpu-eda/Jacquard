@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-40274022.js";
+            window.path_to_searchindex_js = "searchindex-2fdd79ec.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-a4ca1b58.js"></script>
@@ -6716,11 +6716,30 @@ a ring buffer. UART TX decode and bus trace.</li>
 <li><strong>Bidirectional</strong> — a pre-simulate kernel injecting into input state plus a
 post-simulate kernel sampling and advancing the FSM. SPI flash and QSPI PSRAM.</li>
 </ul>
-<p>Three tiers back each peripheral. Tier 1 is the CPU <code>PeripheralModel</code> (always
-present, the semantic ground truth). Tier 2 is a hand-written GPU kernel for the
-core set — flash, UART, bus trace — one shared <code>*_impl.cuh</code> for CUDA and HIP plus
-one <code>.metal</code>. Tier 3, single-source peripheral compilation for user-defined
-peripherals, is <a href="#implementation-status-3">not yet built</a>.</p>
+<p>Three tiers back each peripheral. Tier 1 is the CPU <code>PeripheralModel</code>. Tier 2 is
+a GPU kernel for the core set: flash, UART and bus trace. Tier 3, single-source
+peripheral compilation for user-defined peripherals, is
+<a href="#implementation-status-3">not yet built</a>.</p>
+<p>The QSPI memory model has one source. Its state machine, state struct and params
+structs live in <code>csrc/peripherals/qspi_memory.h</code>, a portable C++ header that
+<code>kernel_v1.metal</code>, the shared CUDA/HIP <code>kernel_v1_impl.cuh</code> and the host
+<code>csrc/spiflash_model.cc</code> all include. <code>csrc/peripherals/jq_portable.h</code> maps Metal
+address spaces and function qualifiers onto macros (<code>JQ_DEVICE</code>, <code>JQ_CONSTANT</code>,
+<code>JQ_THREAD</code>, <code>JQ_FN</code>). The kernels <code>gpu_apply_flash_din</code> and
+<code>gpu_flash_model_step</code> only bind buffers and call <code>jq_qspi_apply_din_all</code> and
+<code>jq_qspi_model_step_all</code>. The CPU backend steps each memory through
+<code>CppSpiFlash::edge_step</code>, which runs the same <code>jq_qspi_edge_step</code>. The header
+<code>static_assert</code>s the size and every field offset of each shared struct, and the
+<code>#[repr(C)]</code> mirrors in <code>src/sim/cosim/mod.rs</code> assert the same numbers. The
+approach is <a href="#decision-0023--single-source-gpu-peripherals-in-a-portable-c-header">Decision 0023</a>.</p>
+<p>With one source, cross-backend equivalence can’t catch a bug in the QSPI model.
+<code>src/testbench/qspi_differential.rs</code> checks it instead: it drives the host build
+and a protocol-level reference written separately in Rust with the same
+randomized pin streams, and requires identical MISO on every step and identical
+memory contents. It runs under <code>cargo test --lib</code>.</p>
+<p>UART decode and bus trace are still written once per substrate: a CPU model in
+Rust, one kernel in <code>kernel_v1.metal</code>, and one in <code>kernel_v1_impl.cuh</code> for CUDA
+and HIP.</p>
 <p>Config is plural where instances can repeat, following one back-compat pattern
 (a legacy singular key folds into instance 0 of a new <code>Vec</code>):</p>
 <div class="table-wrapper">
@@ -11367,9 +11386,10 @@ peripheral model; this record chooses how its Tier 3 is reached), <a href="#deci
 (Phase 3), and <a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026</a> (the merged
 small-kernel dispatch, which calls peripherals as functions).</p>
 <h2 id="implementation-status-14"><a class="header" href="#implementation-status-14">Implementation status</a></h2>
-<p>Accepted 2026-12-27. No peripheral on <code>main</code> uses a shared header yet.
-<a href="https://github.com/gpu-eda/Jacquard/pull/265">#265</a> moves the QSPI memory model
-first. UART decode and bus trace follow.</p>
+<p>Accepted 2026-12-27. The QSPI memory model has one source,
+<code>csrc/peripherals/qspi_memory.h</code>
+(<a href="https://github.com/gpu-eda/Jacquard/pull/265">#265</a>). UART decode and bus trace
+are still written once per substrate.</p>
 <h2 id="context-20"><a class="header" href="#context-20">Context</a></h2>
 <p>Each GPU peripheral was written by hand once per substrate. The QSPI flash model
 had three copies: <code>flash_process_byte</code> and its callers in <code>csrc/kernel_v1.metal</code>,

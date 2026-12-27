@@ -36,7 +36,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-40274022.js";
+            window.path_to_searchindex_js = "../../searchindex-2fdd79ec.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-a4ca1b58.js"></script>
@@ -189,9 +189,10 @@ peripheral model; this record chooses how its Tier 3 is reached), <a href="0013-
 (Phase 3), and <a href="0026-metal-cosim-dependent-dispatches.html">Decision 0026</a> (the merged
 small-kernel dispatch, which calls peripherals as functions).</p>
 <h2 id="implementation-status"><a class="header" href="#implementation-status">Implementation status</a></h2>
-<p>Accepted 2026-12-27. No peripheral on <code>main</code> uses a shared header yet.
-<a href="https://github.com/gpu-eda/Jacquard/pull/265">#265</a> moves the QSPI memory model
-first. UART decode and bus trace follow.</p>
+<p>Accepted 2026-12-27. The QSPI memory model has one source,
+<code>csrc/peripherals/qspi_memory.h</code>
+(<a href="https://github.com/gpu-eda/Jacquard/pull/265">#265</a>). UART decode and bus trace
+are still written once per substrate.</p>
 <h2 id="context"><a class="header" href="#context">Context</a></h2>
 <p>Each GPU peripheral was written by hand once per substrate. The QSPI flash model
 had three copies: <code>flash_process_byte</code> and its callers in <code>csrc/kernel_v1.metal</code>,
