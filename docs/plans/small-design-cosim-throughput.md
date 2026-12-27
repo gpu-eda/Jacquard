@@ -279,12 +279,11 @@ shows what each one is for:
 | `clk_pad` rising, with `clk32` falling | the 167 flops of the PSRAM controller and divider |
 | `clk_pad` falling, twice | no flop, but outputs settle to the new flop values |
 
-The table describes the chip. Cosim today puts `clk32`'s edges half a `clk_pad` cycle
-late, on falling edges, so only one evaluation in four changes no flop.
-
-- **Take `clk32` from its divider first.** [Decision 0027](../architecture/decisions/0027-internal-clocks-from-design-state.md)
-  derives a divided clock's edges from the divider flop. It corrects how
-  signals cross between the two clocks, and it frees both falling edges.
+- **Take `clk32` from its divider.** Done:
+  [Decision 0027](../architecture/decisions/0027-internal-clocks-from-design-state.md)
+  derives a divided clock's edges from the divider flop. `clk32` now rises with
+  `clk_pad` as in the table, which leaves both falling edges free to drop. Before, only
+  one evaluation in four changed no flop.
 - **Drop the falling-edge evaluations.** No flop uses a falling edge and neither clock
   feeds logic. The evaluation can't simply be skipped, though. A rising-edge
   evaluation computes outputs from the flop values before the edge, so it is the falling
@@ -335,7 +334,7 @@ Each lands as a Proposed record before the code that implements it.
 | Selecting a kernel variant without timing and X work, if revisited | 4 | New record |
 | Single-threadgroup persistent kernel, if built | 4 | New record |
 | Traces from checkpoints and replay; live consumers become GPU device models | 5 | New record; narrows [Decision 0022](../architecture/decisions/0022-flow-controlled-io.md)'s per-tap projection to a fallback |
-| Clocks made inside the design come from design state, not the scheduler | 7 | [Decision 0027](../architecture/decisions/0027-internal-clocks-from-design-state.md), Accepted (partial) |
+| Clocks made inside the design come from design state, not the scheduler | 7 | [Decision 0027](../architecture/decisions/0027-internal-clocks-from-design-state.md), Accepted |
 | Dropping evaluations on edges no flop uses | 7 | Amends Decision 0017's scheduler section |
 
 Phase 1 and the raster sink's config need no decision record.
