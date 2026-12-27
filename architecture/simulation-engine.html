@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-e752be25.js";
+            window.path_to_searchindex_js = "../searchindex-0e9bb901.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-96942001.js"></script>
+        <script src="../toc-2dafe1ce.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -363,10 +363,15 @@ every block that needs the signal, which pairwise edges cannot express. The cut
 minimises Sum-of-External-Degrees, which is exactly that cross-block read count.</p>
 <p>mt-kahypar deliberately over-partitions (≈2× the block count); <code>process_partitions()</code>
 in <code>src/pe.rs</code> then greedily <strong>merges partitions back</strong>, scoring merge candidates by
-AIG-node-bitset overlap, trying merges speculatively in parallel with
-cancel-on-success, and rejecting any merge that would add boomerang stages beyond a
-degradation bound. The result is 2–4× fewer partitions than the raw solution, each
-validated to fit the boomerang’s resource limits (<a href="#constraints">Constraints</a>).</p>
+AIG-node-bitset overlap, trying merges speculatively in parallel, and rejecting any
+merge that would add boomerang stages beyond a degradation bound. The result is 2–4×
+fewer partitions than the raw solution, each validated to fit the boomerang’s
+resource limits (<a href="#constraints">Constraints</a>).</p>
+<p>Partitioning is deterministic: the same gate-level netlist and settings give the same
+partitions on every run. mt-kahypar runs with its <code>Deterministic</code> preset, and a
+successful merge trial cancels only lower-ranked ones, so the best-ranked merge wins
+whatever order the trials finish in. Benchmarks rely on this, because the partition
+count and boomerang depth set the cost of each edge.</p>
 <h2 id="the-boomerang-execution-model"><a class="header" href="#the-boomerang-execution-model">The boomerang execution model</a></h2>
 <p>One GPU block (CUDA/HIP) or threadgroup (Metal) evaluates one partition by reducing
 its endpoint groups’ fan-in cones through a hierarchical binary tree — the
