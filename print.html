@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-c9330cec.js";
+            window.path_to_searchindex_js = "searchindex-e752be25.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-96942001.js"></script>
@@ -3297,7 +3297,8 @@ a flat JSON record for CI to log and track.</p>
 <p>The cosim loop batches edges into GPU command buffers (<code>BATCH_SIZE</code>
 edges each). Per batch, the CPU: builds the command buffer (<em>encode</em>),
 commits it, then waits for the GPU to finish (<em>spin</em>), then drains ring
-buffers (<em>VCD/UART</em>). The existing summary times these CPU phases with
+buffers (<em>UART</em>, and the per-edge <em>snapshot ring</em> that VCDs and signal-stream
+taps read). The existing summary times these CPU phases with
 <code>Instant</code> deltas. This report adds the <strong>GPU-side</strong> truth:</p>
 <ul>
 <li><strong>Metal</strong>: <code>MTLCommandBuffer.GPUStartTime</code>/<code>GPUEndTime</code> — host-clock
@@ -3317,13 +3318,30 @@ report assembly; each backend supplies only its GPU clock.</p>
 <pre><code>=== Profiling Breakdown ===
   Batch encode + commit             7.6μs/tick   10.3%
   GPU wait (spin)                  66.3μs/tick   89.3%
-  ...
+  UART channel drain                0.0μs/tick    0.0%
+  Signal-stream taps                0.0μs/tick    0.0%
+  Stimulus VCD write                0.0μs/tick    0.0%
+  Output VCD write                  0.4μs/tick    0.5%
   TOTAL (instrumented)             74.2μs/tick  100.0%
   GPU exec (device ts)             65.8μs/tick   88.7%  (GPU-busy share of wall)
+  Snapshot drain (CPU)              0.4μs/tick    0.5%  (CPU walk of the snapshot ring)
 </code></pre>
 <p><code>GPU exec</code> is a <em>separate</em> measure from the CPU categories — it overlaps
 the <code>GPU wait (spin)</code> line (the CPU wall spent waiting <em>is</em> the GPU
 execution). Its <code>%</code> is the GPU-busy share of the instrumented wall.</p>
+<h2 id="snapshot-cost"><a class="header" href="#snapshot-cost">Snapshot cost</a></h2>
+<p>Any VCD output or signal-stream tap turns on the per-edge snapshot ring: the
+GPU copies the whole <code>[input | output]</code> state into a ring slot after every edge,
+and the CPU walks every slot after the batch. The report splits the two halves:</p>
+<ul>
+<li><strong>CPU walk.</strong> <code>Snapshot drain (CPU)</code> times the whole walk over the ring. The
+<code>Signal-stream taps</code>, <code>Stimulus VCD write</code> and <code>Output VCD write</code> lines are
+its parts; the remainder is the walk itself. The line appears only when the
+ring is on.</li>
+<li><strong>GPU copy.</strong> The copy runs inside the batch’s command buffer, so it lands in
+<code>GPU exec</code>. Measure it as the <code>GPU exec</code> difference between a run with a
+snapshot consumer and the same run without one.</li>
+</ul>
 <h2 id="json-schema-report-only"><a class="header" href="#json-schema-report-only">JSON schema (report-only)</a></h2>
 <pre><code class="language-json">{
   "backend": "metal",
@@ -3336,11 +3354,17 @@ execution). Its <code>%</code> is the GPU-busy share of the instrumented wall.</
   "cpu_encode_us_per_edge": 7.56,
   "gpu_wait_spin_us_per_edge": 66.31,
   "drain_us_per_edge": 0.001,
+  "snapshot_drain_us_per_edge": 0.38,
+  "snapshot_taps_us_per_edge": 0.0,
+  "stimulus_vcd_us_per_edge": 0.0,
   "output_vcd_us_per_edge": 0.36,
   "batches": 550,
   "mean_batch": 909.1
 }
 </code></pre>
+<p><code>total_us_per_edge</code> sums the CPU categories: encode, spin, UART drain, taps,
+stimulus VCD and output VCD. <code>snapshot_drain_us_per_edge</code> overlaps the last
+three and is not added to the total.</p>
 <p>This is a report format, not a stable contract — it may gain fields.</p>
 <h2 id="ci"><a class="header" href="#ci">CI</a></h2>
 <p>The <code>mcu-soc-metal</code> job runs the mcu_soc cosim with <code>--cosim-perf-json</code>
@@ -3365,7 +3389,7 @@ throughput; reserve full traces for one-off per-dispatch investigation
 <h2 id="overview-5"><a class="header" href="#overview-5">Overview</a></h2>
 <p><code>jacquard cosim</code> (Metal backend) can emit an Xcode <strong><code>.gputrace</code></strong> document
 capturing the exact Metal command stream of the GPU simulation — every
-compute dispatch, buffer binding, and blit for a bounded window of edge
+compute dispatch and buffer binding for a bounded window of edge
 batches. This is the detailed counterpart to a system-level
 <code>xctrace --template "Metal System Trace"</code> recording: the system trace shows
 <em>when</em> GPU work runs relative to the CPU, while a <code>.gputrace</code> shows <em>what</em>
@@ -3407,9 +3431,12 @@ open /tmp/cosim.gputrace   # opens in Xcode's GPU debugger
 <h2 id="how-it-works"><a class="header" href="#how-it-works">How it works</a></h2>
 <p>The Metal backend commits <strong>one command buffer per edge batch</strong>
 (<code>MetalSimulator::encode_and_commit_gpu_batch</code>). Each batch encodes, for
-every edge in it, the full per-edge dispatch chain:</p>
-<pre><code>state_prep → apply_flash_din → simulate_v1_stage × N → flash_model_step → io_step → VCD blit
+every edge in it, the full per-edge dispatch chain, all in one serial compute
+encoder:</p>
+<pre><code>state_prep → apply_flash_din → simulate_v1_stage × N → flash_model_step → io_step → snapshot_copy
 </code></pre>
+<p><code>io_step</code> is left out when no UART, Wishbone trace or bus trace is configured,
+and <code>snapshot_copy</code> when no consumer reads the per-edge snapshot ring.</p>
 <p>Capture brackets an <code>MTLCaptureManager</code> scope (destination
 <code>GpuTraceDocument</code>, scoped to the simulator’s command queue) around the
 window <code>[SKIP, SKIP + BATCHES)</code>:</p>

@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-c9330cec.js";
+            window.path_to_searchindex_js = "searchindex-e752be25.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-96942001.js"></script>
@@ -182,7 +182,7 @@
 <h2 id="overview"><a class="header" href="#overview">Overview</a></h2>
 <p><code>jacquard cosim</code> (Metal backend) can emit an Xcode <strong><code>.gputrace</code></strong> document
 capturing the exact Metal command stream of the GPU simulation — every
-compute dispatch, buffer binding, and blit for a bounded window of edge
+compute dispatch and buffer binding for a bounded window of edge
 batches. This is the detailed counterpart to a system-level
 <code>xctrace --template "Metal System Trace"</code> recording: the system trace shows
 <em>when</em> GPU work runs relative to the CPU, while a <code>.gputrace</code> shows <em>what</em>
@@ -224,9 +224,12 @@ open /tmp/cosim.gputrace   # opens in Xcode's GPU debugger
 <h2 id="how-it-works"><a class="header" href="#how-it-works">How it works</a></h2>
 <p>The Metal backend commits <strong>one command buffer per edge batch</strong>
 (<code>MetalSimulator::encode_and_commit_gpu_batch</code>). Each batch encodes, for
-every edge in it, the full per-edge dispatch chain:</p>
-<pre><code>state_prep → apply_flash_din → simulate_v1_stage × N → flash_model_step → io_step → VCD blit
+every edge in it, the full per-edge dispatch chain, all in one serial compute
+encoder:</p>
+<pre><code>state_prep → apply_flash_din → simulate_v1_stage × N → flash_model_step → io_step → snapshot_copy
 </code></pre>
+<p><code>io_step</code> is left out when no UART, Wishbone trace or bus trace is configured,
+and <code>snapshot_copy</code> when no consumer reads the per-edge snapshot ring.</p>
 <p>Capture brackets an <code>MTLCaptureManager</code> scope (destination
 <code>GpuTraceDocument</code>, scoped to the simulator’s command queue) around the
 window <code>[SKIP, SKIP + BATCHES)</code>:</p>
