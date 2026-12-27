@@ -9,6 +9,23 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ## [Unreleased]
 
+### Performance
+
+- **Fewer, cheaper dispatches per cosim edge on Metal.** A batch now encodes all
+  its dispatches into one compute encoder, skips `gpu_io_step` when no UART,
+  Wishbone trace or bus trace is configured, and copies the per-edge VCD snapshot
+  with a compute kernel instead of a blit. On the C64 tapeout on an M4 Pro this
+  takes a run with the video tap from about 59 to 35 µs per edge, and one without
+  a snapshot consumer from about 39 to 35. Output is byte-identical.
+
+### Changed
+
+- **The cosim perf report times the snapshot drain.** The summary gains
+  `Signal-stream taps` and `Snapshot drain (CPU)` lines, and
+  `--cosim-perf-json` gains `snapshot_drain_us_per_edge`,
+  `snapshot_taps_us_per_edge` and `stimulus_vcd_us_per_edge`. Tap time now counts
+  toward `total_us_per_edge`. See `docs/cosim-perf-report.md`.
+
 ### Documentation
 
 - **A logo.** A 4×4 weave carrying an and-inverter graph: two ANDs and two NOTs,

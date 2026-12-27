@@ -17,7 +17,8 @@ a flat JSON record for CI to log and track.
 The cosim loop batches edges into GPU command buffers (`BATCH_SIZE`
 edges each). Per batch, the CPU: builds the command buffer (*encode*),
 commits it, then waits for the GPU to finish (*spin*), then drains ring
-buffers (*VCD/UART*). The existing summary times these CPU phases with
+buffers (*UART*, and the per-edge *snapshot ring* that VCDs and signal-stream
+taps read). The existing summary times these CPU phases with
 `Instant` deltas. This report adds the **GPU-side** truth:
 
 - **Metal**: `MTLCommandBuffer.GPUStartTime`/`GPUEndTime` — host-clock
@@ -41,14 +42,32 @@ report assembly; each backend supplies only its GPU clock.
 === Profiling Breakdown ===
   Batch encode + commit             7.6μs/tick   10.3%
   GPU wait (spin)                  66.3μs/tick   89.3%
-  ...
+  UART channel drain                0.0μs/tick    0.0%
+  Signal-stream taps                0.0μs/tick    0.0%
+  Stimulus VCD write                0.0μs/tick    0.0%
+  Output VCD write                  0.4μs/tick    0.5%
   TOTAL (instrumented)             74.2μs/tick  100.0%
   GPU exec (device ts)             65.8μs/tick   88.7%  (GPU-busy share of wall)
+  Snapshot drain (CPU)              0.4μs/tick    0.5%  (CPU walk of the snapshot ring)
 ```
 
 `GPU exec` is a *separate* measure from the CPU categories — it overlaps
 the `GPU wait (spin)` line (the CPU wall spent waiting *is* the GPU
 execution). Its `%` is the GPU-busy share of the instrumented wall.
+
+## Snapshot cost
+
+Any VCD output or signal-stream tap turns on the per-edge snapshot ring: the
+GPU copies the whole `[input | output]` state into a ring slot after every edge,
+and the CPU walks every slot after the batch. The report splits the two halves:
+
+- **CPU walk.** `Snapshot drain (CPU)` times the whole walk over the ring. The
+  `Signal-stream taps`, `Stimulus VCD write` and `Output VCD write` lines are
+  its parts; the remainder is the walk itself. The line appears only when the
+  ring is on.
+- **GPU copy.** The copy runs inside the batch's command buffer, so it lands in
+  `GPU exec`. Measure it as the `GPU exec` difference between a run with a
+  snapshot consumer and the same run without one.
 
 ## JSON schema (report-only)
 
@@ -64,11 +83,18 @@ execution). Its `%` is the GPU-busy share of the instrumented wall.
   "cpu_encode_us_per_edge": 7.56,
   "gpu_wait_spin_us_per_edge": 66.31,
   "drain_us_per_edge": 0.001,
+  "snapshot_drain_us_per_edge": 0.38,
+  "snapshot_taps_us_per_edge": 0.0,
+  "stimulus_vcd_us_per_edge": 0.0,
   "output_vcd_us_per_edge": 0.36,
   "batches": 550,
   "mean_batch": 909.1
 }
 ```
+
+`total_us_per_edge` sums the CPU categories: encode, spin, UART drain, taps,
+stimulus VCD and output VCD. `snapshot_drain_us_per_edge` overlaps the last
+three and is not added to the total.
 
 This is a report format, not a stable contract — it may gain fields.
 

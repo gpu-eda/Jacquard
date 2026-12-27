@@ -3387,6 +3387,11 @@ fn run_cosim_generic<B: CosimBackend>(
     let mut prof_drain: u64 = 0;
     let mut prof_stimulus_vcd: u64 = 0;
     let mut prof_output_vcd: u64 = 0;
+    // Signal-stream taps sampling the per-edge snapshot ring (#184).
+    let mut prof_snapshot_taps: u64 = 0;
+    // Whole CPU drain of the per-edge snapshot ring: taps + stimulus VCD +
+    // output VCD + the walk itself. Overlaps those three categories.
+    let mut prof_snapshot_drain: u64 = 0;
     // Ground-truth GPU-execution time (device timestamps), summed over batches.
     // Distinct from `prof_gpu_wait` (CPU wall spent spinning), which is a CPU
     // measurement; this is the GPU-side clock and is 0 when the backend has none.
@@ -3625,6 +3630,7 @@ fn run_cosim_generic<B: CosimBackend>(
 
         // ── Drain VCD ring buffer (stimulus + timing) ──────────────────────
         if vcd_enabled {
+            let t_snapshot = std::time::Instant::now();
             let mut timed_transitions: Vec<(u64, usize, u32)> = Vec::new();
 
             for edge_in_batch in 0..batch {
@@ -3634,8 +3640,12 @@ fn run_cosim_generic<B: CosimBackend>(
                 let edge_tick = tick + edge_in_batch;
 
                 // Signal-stream taps: sample this edge (trigger-gated).
-                for tap in stream_taps.iter_mut() {
-                    tap.on_edge(output_state, edge_tick as u64);
+                if !stream_taps.is_empty() {
+                    let t_taps = std::time::Instant::now();
+                    for tap in stream_taps.iter_mut() {
+                        tap.on_edge(output_state, edge_tick as u64);
+                    }
+                    prof_snapshot_taps += t_taps.elapsed().as_nanos() as u64;
                 }
 
                 // Stimulus VCD
@@ -3759,9 +3769,12 @@ fn run_cosim_generic<B: CosimBackend>(
             }
 
             // Stream this batch's samples to any connected renderer.
+            let t_taps = std::time::Instant::now();
             for tap in stream_taps.iter_mut() {
                 tap.flush_batch();
             }
+            prof_snapshot_taps += t_taps.elapsed().as_nanos() as u64;
+            prof_snapshot_drain += t_snapshot.elapsed().as_nanos() as u64;
         }
 
         // ── Dump DFF states (if active for this cycle) ──
@@ -4239,8 +4252,12 @@ fn run_cosim_generic<B: CosimBackend>(
     }
 
     // Print profiling results
-    let total_ns =
-        prof_batch_encode + prof_gpu_wait + prof_drain + prof_stimulus_vcd + prof_output_vcd;
+    let total_ns = prof_batch_encode
+        + prof_gpu_wait
+        + prof_drain
+        + prof_snapshot_taps
+        + prof_stimulus_vcd
+        + prof_output_vcd;
     // GPU-busy share of the instrumented wall — computed once, used by both the
     // human summary line and the JSON report.
     let gpu_util_pct = if total_ns > 0 {
@@ -4262,6 +4279,7 @@ fn run_cosim_generic<B: CosimBackend>(
     print_prof("Batch encode + commit", prof_batch_encode);
     print_prof("GPU wait (spin)", prof_gpu_wait);
     print_prof("UART channel drain", prof_drain);
+    print_prof("Signal-stream taps", prof_snapshot_taps);
     print_prof("Stimulus VCD write", prof_stimulus_vcd);
     print_prof("Output VCD write", prof_output_vcd);
     println!(
@@ -4278,6 +4296,20 @@ fn run_cosim_generic<B: CosimBackend>(
         println!(
             "  {:<32} {:>8.1}μs/tick  {:>5.1}%  (GPU-busy share of wall)",
             "GPU exec (device ts)", us, gpu_util_pct
+        );
+    }
+    // The CPU half of the per-edge snapshot cost: the whole walk over the
+    // snapshot ring, which overlaps the taps / stimulus / output VCD lines.
+    if prof_snapshot_drain > 0 {
+        let us = prof_snapshot_drain as f64 / 1000.0 / max_edges as f64;
+        let pct = if total_ns > 0 {
+            100.0 * prof_snapshot_drain as f64 / total_ns as f64
+        } else {
+            0.0
+        };
+        println!(
+            "  {:<32} {:>8.1}μs/tick  {:>5.1}%  (CPU walk of the snapshot ring)",
+            "Snapshot drain (CPU)", us, pct
         );
     }
     println!();
@@ -4316,6 +4348,9 @@ fn run_cosim_generic<B: CosimBackend>(
             "cpu_encode_us_per_edge": per_edge(prof_batch_encode),
             "gpu_wait_spin_us_per_edge": per_edge(prof_gpu_wait),
             "drain_us_per_edge": per_edge(prof_drain),
+            "snapshot_drain_us_per_edge": per_edge(prof_snapshot_drain),
+            "snapshot_taps_us_per_edge": per_edge(prof_snapshot_taps),
+            "stimulus_vcd_us_per_edge": per_edge(prof_stimulus_vcd),
             "output_vcd_us_per_edge": per_edge(prof_output_vcd),
             "batches": total_batches,
             "mean_batch": mean_batch,
