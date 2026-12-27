@@ -1,6 +1,6 @@
 # Decision 0027 — Clocks made inside the design come from design state
 
-**Status:** Proposed
+**Status:** Accepted (partial)
 
 **Current architecture:** [Cosim runtime](../cosim-runtime.md) and
 [Simulation engine](../simulation-engine.md).
@@ -10,6 +10,10 @@ keeps external clocks), [Decision 0012](0012-cdc-jitter-injection.md) (per-domai
 jitter), the [multi-clock plan](../../plans/multi-clock-and-stimulus-architecture.md),
 and Phase 7 of the
 [small-design cosim throughput plan](../../plans/small-design-cosim-throughput.md).
+
+## Implementation status
+
+Accepted 2026-12-27. Not built yet: cosim still drives divided clocks from the scheduler.
 
 ## Context
 

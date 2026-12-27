@@ -107,7 +107,7 @@ retired as the records are reframed to the immutable model.*
 | [0024](0024-traces-from-checkpoints.md) | Cosim traces from checkpoints and replay | Accepted (partial) |
 | [0025](0025-deterministic-partitioning.md) | Deterministic partitioning | Accepted |
 | [0026](0026-metal-cosim-dependent-dispatches.md) | Metal cosim keeps per-stage dispatches | Accepted (partial) |
-| [0027](0027-internal-clocks-from-design-state.md) | Clocks made inside the design come from design state | Proposed |
+| [0027](0027-internal-clocks-from-design-state.md) | Clocks made inside the design come from design state | Accepted (partial) |
 
 ## How the decisions relate
 

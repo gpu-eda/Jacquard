@@ -10,11 +10,10 @@ whole plan; check with him only at real decision points.
 | PR | What | Merge rule |
 |---|---|---|
 | #266 | Phase 5: checkpoint and restore (Decision 0024, accepted) | CI green on every backend |
-| Decision 0027 PR | divided clocks take their edges from the divider flop | Rob (decision) |
 
 #262 (the plan, Decision 0026), #263 (Decision 0023), #264 (Decision 0024), #265 (QSPI
-model in `csrc/peripherals/qspi_memory.h`), #267 (Phase 1), #268 (Decision 0025) and #269
-(plan changes) merged on 2026-12-27.
+model in `csrc/peripherals/qspi_memory.h`), #267 (Phase 1), #268 (Decision 0025) #269
+(plan changes) and #270 (Decision 0027) merged on 2026-12-27.
 
 ## Next up
 
@@ -28,8 +27,8 @@ model in `csrc/peripherals/qspi_memory.h`), #267 (Phase 1), #268 (Decision 0025)
    and X work in the kernel: Rob wants both, so the variant without them waits until
    after this. The prototypes are on the local branch `spike/kernel-variants` (not
    pushed), with the scripts that generate, check and time them.
-3. Phase 7, alongside Phase 4. First Decision 0027 (divided clocks from their divider),
-   once accepted. Then the Metal version of dropping falling-edge evaluations. The CPU
+3. Phase 7, alongside Phase 4. First implement Decision 0027 (divided clocks from their
+   divider). Then the Metal version of dropping falling-edge evaluations. The CPU
    prototype is on the local branch `spike/skip-falling-edges` (not pushed). Then split
    the `clk_pad` logic, 1,132 of 26,423 gates.
 4. Phase 3 steps 2–3 (UART, bus trace) and the Phase 5 replay half.
