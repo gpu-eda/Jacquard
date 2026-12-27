@@ -186,10 +186,11 @@ The state comes from three places:
 
 - **The design state and SRAM** are saved by the orchestration through
   `checkpoint::DesignLayout`, keyed by the AIG pins in the script's `input_map`
-  and `output_map` and by SRAM cell id rather than by position. Partitioning
-  isn't deterministic across runs, so the same netlist can place its flops at
-  different state positions in each invocation; keying by pin makes a
-  checkpoint restore into any partitioning of the same design.
+  and `output_map` and by SRAM cell id rather than by position. The
+  block count, the level split and the partitioner all move flops around, and keying
+  by pin makes a checkpoint restore into any partitioning of the same design.
+  `checkpoint::design_hash` covers those pins and the logic that drives them, so a
+  design with one gate changed is rejected.
 - **The backend** writes its peripheral state as named blobs through
   `CosimBackend::save_checkpoint`: each GPU peripheral's state struct and
   backing store, the ring buffers with their write heads, and the host-side ring

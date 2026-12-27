@@ -3151,7 +3151,7 @@ fn run_cosim_generic<B: CosimBackend>(
     let design_layout = checkpointing.then(|| checkpoint::DesignLayout::new(script));
     let checkpoint_ids: Option<(String, String)> = design_layout.as_ref().map(|layout| {
         (
-            layout.hash(),
+            checkpoint::design_hash(layout, aig),
             checkpoint::config_hash(
                 config,
                 &per_edge_ops,
@@ -4547,7 +4547,7 @@ fn run_cosim_generic<B: CosimBackend>(
     // The CPU half of the per-edge snapshot cost: the whole walk over the
     // snapshot ring, which overlaps the taps / stimulus / output VCD lines.
     if prof_snapshot_drain > 0 {
-        let us = prof_snapshot_drain as f64 / 1000.0 / max_edges as f64;
+        let us = prof_snapshot_drain as f64 / 1000.0 / edges_run as f64;
         let pct = if total_ns > 0 {
             100.0 * prof_snapshot_drain as f64 / total_ns as f64
         } else {

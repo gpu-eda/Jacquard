@@ -23,6 +23,7 @@ use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
 
 use super::CosimBackend;
+use crate::aig::{DriverType, RAMBlock, AIG, DFF};
 use crate::flatten::FlattenedScriptV1;
 use crate::sim::models::PeripheralModel;
 use crate::testbench::TestbenchConfig;
@@ -88,7 +89,7 @@ impl fmt::Display for CheckpointError {
             CheckpointError::DesignMismatch { found, expected } => write!(
                 f,
                 "checkpoint: design differs (checkpoint {found}, this run {expected}); \
-                 restore with the same netlist, top module and --xprop setting"
+                 restore with the same netlist, top module, --xprop setting and --trace-signals list"
             ),
             CheckpointError::ConfigMismatch { found, expected } => write!(
                 f,
@@ -156,6 +157,9 @@ impl StableHasher {
     pub(crate) fn u64(&mut self, v: u64) {
         self.bytes(&v.to_le_bytes());
     }
+    pub(crate) fn usize(&mut self, v: usize) {
+        self.u64(v as u64);
+    }
     /// Length-prefixed, so `("ab", "c")` and `("a", "bc")` hash differently.
     pub(crate) fn str(&mut self, s: &str) {
         self.u64(s.len() as u64);
@@ -179,10 +183,10 @@ const KEY_OUTPUT: u64 = 1 << 63;
 /// Maps the design's persistent state between the state buffer and a
 /// checkpoint by AIG pin rather than by buffer position.
 ///
-/// Partitioning isn't deterministic across runs, so the same netlist can land
-/// its flops and SRAMs at different state positions and storage offsets from
-/// one invocation to the next. A checkpoint keyed by position would restore
-/// only into a run that happened to partition identically. Keying by the AIG
+/// The same netlist lands its flops and SRAMs at different state positions and
+/// storage offsets when the block count, the level split or the partitioner
+/// changes. A checkpoint keyed by position would restore only into a run that
+/// partitioned identically. Keying by the AIG
 /// pins in the script's `input_map` and `output_map` and by SRAM cell id makes a
 /// checkpoint independent of the partitioning, so it also survives a change of
 /// `--num-blocks` or `--level-split`.
@@ -250,11 +254,10 @@ impl DesignLayout {
         }
     }
 
-    /// Hash of the keyed state: which pins and SRAM cells carry state, and
-    /// whether X-masks are on. Two runs with the same hash can exchange
-    /// checkpoints whatever their partitioning.
-    pub(crate) fn hash(&self) -> String {
-        let mut h = StableHasher::new();
+    /// Hash the keyed state: which pins and SRAM cells carry state, and
+    /// whether X-masks are on. It says nothing about the logic between them;
+    /// see [`design_hash`].
+    fn hash_into(&self, h: &mut StableHasher) {
         h.u32(self.xprop as u32);
         h.u64(self.entries.len() as u64);
         for &(key, _) in &self.entries {
@@ -264,7 +267,6 @@ impl DesignLayout {
         for &(cell, _) in &self.sram_cells {
             h.u64(cell);
         }
-        h.finish_hex()
     }
 
     /// Save the design state and SRAM contents. `state` is the full
@@ -821,6 +823,64 @@ impl CheckpointPlan {
     }
 }
 
+/// Hash of the design, for checkpoint validation: the state it carries and the
+/// logic that computes the next state. Two runs with the same hash can exchange
+/// checkpoints whatever their partitioning.
+///
+/// The logic matters as much as the state pins. Editing a gate without adding or
+/// removing one leaves every AIG pin number alone, so a hash of the state pins
+/// would accept a checkpoint from a design that behaves differently. Primary
+/// outputs, `$display` and `$finish` nodes only observe, so they aren't hashed
+/// as logic (a pin they add to the state is covered by the layout).
+pub(super) fn design_hash(layout: &DesignLayout, aig: &AIG) -> String {
+    let mut h = StableHasher::new();
+    layout.hash_into(&mut h);
+    h.usize(aig.drivers.len());
+    for driver in &aig.drivers {
+        let (tag, a, b) = match *driver {
+            DriverType::AndGate(a, b) => (0, a, b),
+            DriverType::InputPort(pin) => (1, pin, 0),
+            DriverType::InputClockFlag(pin, edge) => (2, pin, edge as usize),
+            DriverType::DFF(cell) => (3, cell, 0),
+            DriverType::SRAM(cell) => (4, cell, 0),
+            DriverType::Tie0 => (5, 0, 0),
+        };
+        h.u32(tag);
+        h.usize(a);
+        h.usize(b);
+    }
+    // Destructured without `..`, so a new field can't be left out unnoticed.
+    h.usize(aig.dffs.len());
+    for (&cell, &DFF { d_iv, en_iv, q }) in &aig.dffs {
+        for v in [cell, d_iv, en_iv, q] {
+            h.usize(v);
+        }
+    }
+    h.usize(aig.srams.len());
+    for (&cell, ram) in &aig.srams {
+        let RAMBlock {
+            port_r_addr_iv,
+            port_r_en_iv,
+            port_r_rd_data,
+            port_w_addr_iv,
+            port_w_wr_en_iv,
+            port_w_wr_data_iv,
+        } = ram;
+        h.usize(cell);
+        h.usize(*port_r_en_iv);
+        for &v in port_r_addr_iv
+            .iter()
+            .chain(port_r_rd_data)
+            .chain(port_w_addr_iv)
+            .chain(port_w_wr_en_iv)
+            .chain(port_w_wr_data_iv)
+        {
+            h.usize(v);
+        }
+    }
+    h.finish_hex()
+}
+
 /// Hash of the config that shapes a run's state and per-edge behaviour, for
 /// checkpoint validation (Decision 0024). It covers the built schedule (clocks,
 /// reset and constant-input positions, model-driven placeholders), the reset
@@ -1118,6 +1178,62 @@ mod tests {
         assert_eq!(back.blobs.get("flash_data").unwrap(), &[0xa5; 16][..]);
         back.validate("cpu", "00000000000000aa", "00000000000000bb", 2)
             .unwrap();
+    }
+
+    #[test]
+    fn design_hash_covers_the_logic() {
+        let layout = DesignLayout {
+            entries: vec![(KEY_INPUT | 3, 0)],
+            sram_cells: vec![(9, 0)],
+            xprop: false,
+            rio: 1,
+            state_size: 1,
+            sram_len: SRAM_WORDS_PER_CELL,
+        };
+        // Tie0, two inputs, a flop and the AND gate that feeds it.
+        let build = |edit: &dyn Fn(&mut AIG)| {
+            let mut aig = AIG {
+                num_aigpins: 4,
+                drivers: vec![
+                    DriverType::Tie0,
+                    DriverType::InputPort(1),
+                    DriverType::InputPort(2),
+                    DriverType::DFF(7),
+                    DriverType::AndGate(1 << 1, 3 << 1),
+                ],
+                ..Default::default()
+            };
+            let (d_iv, en_iv, q) = (4 << 1, 2 << 1, 3);
+            aig.dffs.insert(7, DFF { d_iv, en_iv, q });
+            aig.srams.insert(9, RAMBlock::default());
+            edit(&mut aig);
+            design_hash(&layout, &aig)
+        };
+        let base = build(&|_| {});
+        assert_eq!(base, build(&|_| {}));
+        // A traced net becomes a primary output, which changes no next state.
+        assert_eq!(
+            base,
+            build(&|a| {
+                a.primary_outputs.insert(4 << 1);
+            })
+        );
+        let edits: [(&str, &dyn Fn(&mut AIG)); 5] = [
+            ("gate input inverted", &|a| {
+                a.drivers[4] = DriverType::AndGate(1 << 1 | 1, 3 << 1)
+            }),
+            ("gate input moved", &|a| {
+                a.drivers[4] = DriverType::AndGate(2 << 1, 3 << 1)
+            }),
+            ("flop D inverted", &|a| a.dffs[0].d_iv ^= 1),
+            ("flop enable inverted", &|a| a.dffs[0].en_iv ^= 1),
+            ("SRAM write enable moved", &|a| {
+                a.srams[0].port_w_wr_en_iv[5] = 4 << 1
+            }),
+        ];
+        for (what, edit) in edits {
+            assert_ne!(base, build(edit), "{what}");
+        }
     }
 
     #[test]

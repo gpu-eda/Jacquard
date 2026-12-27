@@ -86,6 +86,20 @@ check() {
     fi
 }
 
+# Restoring checkpoint `ck` into the given cosim run must fail the design check.
+restore_rejected() {
+    local label="$1" ck="$2"; shift 2
+    local log="$OUT/$label.log"
+    total=$((total + 1))
+    if ! "$BIN" cosim "$@" --max-clock-edges 1000 --restore "$ck" >"$log" 2>&1 \
+        && grep -q "checkpoint: design differs" "$log"; then
+        pass "$label"
+    else
+        fail "$label"
+        tail -5 "$log" >&2
+    fi
+}
+
 # Checkpoint/resume equivalence (Decision 0024). Run EDGES edges straight with
 # an output VCD; run SPLIT edges with a checkpoint at SPLIT; resume to EDGES with
 # an output VCD. The resumed VCD, after its restored-values block, must be a
@@ -293,15 +307,20 @@ json.dump(c, open(sys.argv[1], "w"))' "$OUT/jitter_config.json"
         fail resume_apb_trace
     fi
 
-    # A checkpoint restores only into the design that wrote it.
-    total=$((total + 1))
-    if ! "$BIN" cosim tests/derived_clock/div2_clock_dut_synth.gv \
-        --config tests/derived_clock/sim_config.json --top-module div2_clock_dut \
-        --max-clock-edges 40 --restore "$OUT/resume_qspi_psram/ck" \
-        >"$d/mismatch.log" 2>&1 && grep -q "checkpoint: design differs" "$d/mismatch.log"; then
-        pass resume_rejects_other_design
+    # A checkpoint restores only into the design that wrote it: not into another
+    # design, nor into the same one with a single gate changed.
+    restore_rejected resume_rejects_other_design "$OUT/resume_qspi_psram/ck" \
+        tests/derived_clock/div2_clock_dut_synth.gv \
+        --config tests/derived_clock/sim_config.json --top-module div2_clock_dut
+    gate=tests/xprop_cosim/xprop_demo_synth.gv
+    sed 's/AND2_10_0 _26_/AND2_00_0 _26_/' "$gate" >"$OUT/edited_gate.gv"
+    if cmp -s "$gate" "$OUT/edited_gate.gv"; then
+        total=$((total + 1))
+        fail "resume_rejects_edited_gate (the edit no longer matches $gate)"
     else
-        fail resume_rejects_other_design
+        restore_rejected resume_rejects_edited_gate "$OUT/resume_xprop/ck" \
+            "$OUT/edited_gate.gv" \
+            --config tests/xprop_cosim/sim_config.json --top-module xprop_demo --xprop
     fi
 fi
 

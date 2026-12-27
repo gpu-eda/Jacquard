@@ -72,11 +72,12 @@ checks three things and stops with an error naming the mismatch:
   Metal checkpoint restores on Metal and a CPU-backend checkpoint on the CPU
   backend.
 - **The design.** The design state is saved by AIG pin and SRAM cell, not by
-  state-buffer position, because partitioning isn't deterministic: two runs of
-  the same netlist can place their flops differently. Restore checks that the
-  same pins and SRAM cells carry state, which holds for the same netlist, top
-  module and `--xprop` setting. A different `--level-split` or `--num-blocks`
-  still restores.
+  state-buffer position, so a different `--level-split` or `--num-blocks` still
+  restores. Restore checks the state-carrying pins and SRAM cells and the logic
+  between them, so the netlist, top module and `--xprop` setting must be the same.
+  Editing the RTL so that its logic changes invalidates the checkpoint. A Jacquard
+  upgrade that synthesises the same RTL differently does too. To keep using a
+  checkpoint after an upgrade, save the netlist with `--emit-synth` and run that.
 - **The simulation config.** A second hash covers the clock schedule, reset,
   constant inputs, UARTs, QSPI memory geometry and the CPU peripheral models.
   Firmware paths, `reg_init` and `sram_init` aren't included, because they only
@@ -114,6 +115,11 @@ something it can't capture:
 - **A CPU model without checkpoint support.** The GPIO and UART RX models
   support it; the JTAG replay and `--jtag-server` models don't.
 - **A clock driven by a CPU model**, such as JTAG TCK.
+
+A traced net becomes part of the saved state, so a restore is refused unless the
+resumed run uses the same `--trace-signals` list as the run that wrote the
+checkpoint. Tracing other nets from an existing checkpoint is what the replay half of
+Decision 0024 needs, and it isn't built.
 
 Signal-stream taps keep running after a restore, but an `every` tap restarts its
 counter, so its sampling phase can differ from an uninterrupted run.
