@@ -72,6 +72,18 @@ pub struct CosimOpts {
     /// cost is negligible — one command-buffer completion read per ~1024-edge
     /// batch.)
     pub cosim_perf_json: Option<std::path::PathBuf>,
+    /// Directory to write a checkpoint to (Decision 0024), at the edges in
+    /// `checkpoint_at` and every `checkpoint_every` edges. See
+    /// [`checkpoint::CheckpointPlan::path_for`] for how several checkpoints
+    /// are named.
+    pub checkpoint_out: Option<std::path::PathBuf>,
+    /// Absolute scheduler edges to checkpoint at (each > 0).
+    pub checkpoint_at: Vec<usize>,
+    /// Checkpoint every N edges (at N, 2N, …).
+    pub checkpoint_every: Option<usize>,
+    /// Checkpoint directory to resume from. The run continues edge numbering
+    /// from the checkpoint's edge; `max_clock_edges` stays an absolute end.
+    pub restore: Option<std::path::PathBuf>,
 }
 
 /// Result of a co-simulation run.
@@ -2137,6 +2149,14 @@ trait CosimBackend {
     /// SRAM backing store, `sram_storage_size` words (may be empty for a
     /// SRAM-less design). For final dump / equivalence compare.
     fn sram(&self) -> &[u32];
+    /// Mutable SRAM backing store, the same `sram_storage_size` words as
+    /// [`CosimBackend::sram`] (checkpoint restore).
+    fn sram_mut(&mut self) -> &mut [u32];
+    /// SRAM X-mask shadow: `sram_storage_size` words under xprop, else a
+    /// one-word dummy. Read only when xprop is on.
+    fn sram_xmask(&self) -> &[u32];
+    /// Mutable SRAM X-mask shadow (checkpoint restore).
+    fn sram_xmask_mut(&mut self) -> &mut [u32];
 
     /// Set the SPI-flash reset line for the upcoming batch. Both the GPU flash
     /// kernel and the CPU `CppSpiFlash` model honour it. Called before
@@ -2203,6 +2223,23 @@ trait CosimBackend {
     fn run_edges(&self, batch: usize, schedule_offset: usize) -> u64;
     /// Block until the dispatch identified by `token` has completed.
     fn wait(&self, token: u64);
+
+    // ── Checkpoint and restore (Decision 0024) ────────────────────────────
+
+    /// Copy the backend's peripheral state into `blobs`: each GPU
+    /// peripheral's state struct and backing store, and the ring buffers and
+    /// cursors. The design state and SRAM are saved by the orchestration
+    /// through [`checkpoint::DesignLayout`], keyed by AIG pin rather than
+    /// position. Called between batches, after the orchestration drained the
+    /// rings, so no decoded record is in flight.
+    fn save_checkpoint(&self, blobs: &mut checkpoint::BlobMap);
+    /// Overwrite the backend's mutable state from blobs written by
+    /// [`CosimBackend::save_checkpoint`] on the same backend. Called once,
+    /// after `init_schedule` and before the first `run_edges`.
+    fn restore_checkpoint(
+        &mut self,
+        blobs: &checkpoint::BlobMap,
+    ) -> Result<(), checkpoint::CheckpointError>;
 }
 
 // ── Free-function ops patchers ─────────────────────────────────────────────
@@ -2289,6 +2326,56 @@ fn patch_model_clock_edges(
             }
         }
     }
+}
+
+/// The VCD level of one output-VCD signal: 0, 1, or 2 for X. `output_pos` is
+/// `u32::MAX` for a constant net, whose level is its AIG pin (0 or 1). Under
+/// xprop the slot is `[value | xmask | …]`, so the X bit sits `rio` words
+/// after the value bit.
+#[inline]
+fn output_vcd_level(
+    output_state: &[u32],
+    output_aigpin: usize,
+    output_pos: u32,
+    xprop: bool,
+    rio: usize,
+) -> u32 {
+    match output_pos {
+        u32::MAX => {
+            assert!(output_aigpin <= 1);
+            output_aigpin as u32
+        }
+        pos => {
+            let w = (pos >> 5) as usize;
+            let v = (output_state[w] >> (pos & 31)) & 1;
+            if xprop && (output_state[rio + w] >> (pos & 31)) & 1 != 0 {
+                2
+            } else {
+                v
+            }
+        }
+    }
+}
+
+/// Draw one edge's CDC jitter (Decision 0012). Every jittered domain draws on
+/// every edge, so each stream's position depends only on the edge count; the
+/// displacement applied is the draw of a domain with an edge at this tick.
+fn draw_jitter(
+    domain_rngs: &mut [Option<(rand_chacha::ChaCha8Rng, i64)>],
+    tick_edges: &TickEdges,
+) -> i64 {
+    use rand::Rng;
+    let mut displacement: i64 = 0;
+    for (di, rng_opt) in domain_rngs.iter_mut().enumerate() {
+        if let Some((ref mut rng, budget)) = rng_opt {
+            let b = *budget;
+            let d: i64 = rng.gen_range(-b..=b);
+            if di < tick_edges.domain_edges.len() && tick_edges.domain_edges[di].1 {
+                displacement = d;
+            }
+        }
+    }
+    displacement
 }
 
 /// Backend-generic co-simulation driver (ADR 0017). Drives the entire run
@@ -3057,6 +3144,25 @@ fn run_cosim_generic<B: CosimBackend>(
 
     clilog::finish!(timer_prep);
 
+    // Checkpoint identity (Decision 0024), hashed before `init_schedule`
+    // consumes the schedule. The layout keys the design state by AIG pin, so
+    // a checkpoint survives a different partitioning of the same design.
+    let checkpointing = opts.checkpoint_out.is_some() || opts.restore.is_some();
+    let design_layout = checkpointing.then(|| checkpoint::DesignLayout::new(script));
+    let checkpoint_ids: Option<(String, String)> = design_layout.as_ref().map(|layout| {
+        (
+            layout.hash(),
+            checkpoint::config_hash(
+                config,
+                &per_edge_ops,
+                scheduler.gcd_ps,
+                reset_edges,
+                &uart_configs,
+                &models,
+            ),
+        )
+    });
+
     // ── Materialise the per-edge schedule ────────────────────────────────
     //
     // `init_schedule` builds the backend's native per-edge buffers once from
@@ -3082,6 +3188,70 @@ fn run_cosim_generic<B: CosimBackend>(
             uart_events: Vec::new(),
             edges_simulated: 0,
         };
+    }
+
+    // ── Checkpoint plan and restore (Decision 0024) ──────────────────────
+    //
+    // A checkpoint is taken between batches, with the batch clipped to end on
+    // the requested edge. The orchestration's own loop-carried state is
+    // either restored here (edge, schedule offset, CPU models, jitter
+    // streams), re-derived from the restored design state (the VCD writers'
+    // previous values, below), or recomputed each batch from the edge number
+    // (the reset patch and the flash reset line). What can't be captured is
+    // refused up front rather than resumed wrongly.
+    let checkpoint_fail = |e: checkpoint::CheckpointError| -> ! { panic!("{e}") };
+    if checkpointing {
+        checkpoint::check_supported(config, &models, &model_driven_positions, &gpio_map)
+            .unwrap_or_else(|e| checkpoint_fail(e));
+    }
+    let checkpoint_plan: Option<checkpoint::CheckpointPlan> =
+        opts.checkpoint_out.as_ref().map(|path| {
+            checkpoint::CheckpointPlan::new(
+                path.clone(),
+                &opts.checkpoint_at,
+                opts.checkpoint_every,
+            )
+            .unwrap_or_else(|e| checkpoint_fail(e))
+        });
+
+    let (start_tick, start_schedule_offset) = match opts.restore {
+        Some(ref path) => {
+            let (design_hash, config_hash) =
+                checkpoint_ids.as_ref().expect("hashed when restoring");
+            let restored = checkpoint::restore(
+                path,
+                &mut backend,
+                design_layout.as_ref().expect("built when restoring"),
+                design_hash,
+                config_hash,
+                &mut models,
+                &mut domain_rngs,
+            )
+            .unwrap_or_else(|e| checkpoint_fail(e));
+            if restored.edge >= max_edges {
+                checkpoint_fail(checkpoint::CheckpointError::Unsupported(format!(
+                    "restore point is edge {}, at or past --max-clock-edges {max_edges} \
+                     (an absolute edge, not a count); nothing to run",
+                    restored.edge
+                )));
+            }
+            if !config.effective_signal_streams().is_empty() {
+                clilog::warn!(
+                    "signal-stream taps restart their trigger state on --restore; an \
+                     `every` tap's phase may differ from an uninterrupted run"
+                );
+            }
+            (restored.edge, restored.schedule_offset)
+        }
+        None => (0, 0),
+    };
+    for &edge in &opts.checkpoint_at {
+        if edge <= start_tick || edge > max_edges {
+            clilog::warn!(
+                "--checkpoint-at {edge} is outside this run's edges ({start_tick}, \
+                 {max_edges}]; no checkpoint will be taken there"
+            );
+        }
     }
 
     // ── Stimulus VCD setup (optional) ─────────────────────────────────────
@@ -3169,6 +3339,40 @@ fn run_cosim_generic<B: CosimBackend>(
     } else {
         None
     };
+
+    // ── Resumed VCDs: dump the restored values ───────────────────────────
+    //
+    // The writers only emit changes against `prev_values`. A resumed run
+    // writes every signal's restored value at the time of the last edge before
+    // the checkpoint, the edge that produced it, and seeds `prev_values` from
+    // it. From the checkpoint edge on, the file then matches an uninterrupted
+    // run's byte for byte.
+    if start_tick > 0 {
+        let t_restored = (start_tick as u64 - 1) * backend.gcd_ps();
+        let st = backend.state();
+        if let Some((ref mut writer, ref mapping, ref mut prev_values)) = stimulus_vcd_state {
+            writer.timestamp(t_restored).unwrap();
+            for (sig_idx, &(pos, vid, _)) in mapping.signals.iter().enumerate() {
+                let val = ((st[(pos >> 5) as usize] >> (pos & 31)) & 1) as u8;
+                writer.change_scalar(vid, bit_to_vcd_value(val)).unwrap();
+                prev_values[sig_idx] = val;
+            }
+        }
+        if let Some((ref mut writer, ref mapping, ref mut prev_values)) = output_vcd_state {
+            writer.timestamp(t_restored).unwrap();
+            let output_state = &st[state_size..];
+            for (i, &(aigpin, pos, vid)) in mapping.out2vcd.iter().enumerate() {
+                let level = output_vcd_level(output_state, aigpin, pos, script.xprop_enabled, rio);
+                let vcd_val = match level {
+                    0 => vcd_ng::Value::V0,
+                    1 => vcd_ng::Value::V1,
+                    _ => vcd_ng::Value::X,
+                };
+                writer.change_scalar(vid, vcd_val).unwrap();
+                prev_values[i] = level;
+            }
+        }
+    }
 
     // ── VCD ring buffer (enables batched-mode VCD capture) ─────────────────
     //
@@ -3382,10 +3586,11 @@ fn run_cosim_generic<B: CosimBackend>(
     }
 
     // Track schedule position across batches
-    let mut schedule_offset: usize = 0;
+    let mut schedule_offset: usize = start_schedule_offset;
 
-    // Verify flash state hasn't been corrupted before main loop
-    {
+    // Verify flash state hasn't been corrupted before main loop. A restored
+    // run's MISO is whatever the checkpoint held.
+    if start_tick == 0 {
         let fs = backend.flash_debug_snapshot();
         clilog::info!(
             "FlashState before main loop: d_i=0x{:02X}, data_width={}, prev_csn={}, in_reset={}",
@@ -3459,7 +3664,7 @@ fn run_cosim_generic<B: CosimBackend>(
 
     let mut post_reset_state_snapshot: Option<Vec<u32>> = None;
 
-    let mut tick: usize = 0;
+    let mut tick: usize = start_tick;
     let mut stop_triggered = false;
     let mut models = models; // re-bind as mutable for the loop
 
@@ -3601,6 +3806,15 @@ fn run_cosim_generic<B: CosimBackend>(
             batch
         };
 
+        // End the batch exactly on the next checkpoint edge, so the checkpoint
+        // is taken between batches with no mid-batch capture.
+        let checkpoint_due = checkpoint_plan.as_ref().and_then(|p| p.next_after(tick));
+        let batch = match checkpoint_due {
+            Some(edge) if tick + batch > edge => edge - tick,
+            _ => batch,
+        };
+        debug_assert!(batch > 0);
+
         // Update reset value and flash in_reset for this batch
         let in_reset = tick < reset_edges;
         let current_reset_val = if in_reset {
@@ -3665,6 +3879,16 @@ fn run_cosim_generic<B: CosimBackend>(
                 let input_state = &slot_base[..state_size];
                 let output_state = &slot_base[state_size..];
                 let edge_tick = tick + edge_in_batch;
+                // Draw on every edge whether or not an output VCD consumes it,
+                // so the streams' positions depend only on the edge count and
+                // a checkpoint taken without a VCD resumes them correctly.
+                let jitter_displacement = if jitter_active {
+                    let sched_idx =
+                        (batch_schedule_start + edge_in_batch) % backend.edges_per_period();
+                    draw_jitter(&mut domain_rngs, &scheduler.schedule[sched_idx])
+                } else {
+                    0
+                };
 
                 // Signal-stream taps: sample this edge (trigger-gated).
                 if !stream_taps.is_empty() {
@@ -3704,26 +3928,6 @@ fn run_cosim_generic<B: CosimBackend>(
                     let base_timestamp = edge_tick as u64 * backend.gcd_ps();
 
                     // ADR 0012: apply jitter displacement to base timestamp.
-                    // Draw from each domain's PRNG at every tick to keep
-                    // streams stable regardless of which domain fires.
-                    let sched_idx =
-                        (batch_schedule_start + edge_in_batch) % backend.edges_per_period();
-                    let mut jitter_displacement: i64 = 0;
-                    if jitter_active {
-                        use rand::Rng;
-                        let tick_edges = &scheduler.schedule[sched_idx];
-                        for (di, rng_opt) in domain_rngs.iter_mut().enumerate() {
-                            if let Some((ref mut rng, budget)) = rng_opt {
-                                let b = *budget;
-                                let d: i64 = rng.gen_range(-b..=b);
-                                if di < tick_edges.domain_edges.len()
-                                    && tick_edges.domain_edges[di].1
-                                {
-                                    jitter_displacement = d;
-                                }
-                            }
-                        }
-                    }
                     let base_timestamp = if jitter_displacement >= 0 {
                         base_timestamp + jitter_displacement as u64
                     } else {
@@ -3734,26 +3938,13 @@ fn run_cosim_generic<B: CosimBackend>(
                     for (i, &(output_aigpin, output_pos, _vid)) in
                         mapping.out2vcd.iter().enumerate()
                     {
-                        // value_new encodes the VCD level: 0, 1, or 2 = X.
-                        // Under xprop the output slot is [value | xmask | …];
-                        // the xmask bit sits `rio` words after the value bit.
-                        let value_new = match output_pos {
-                            u32::MAX => {
-                                assert!(output_aigpin <= 1);
-                                output_aigpin as u32
-                            }
-                            pos => {
-                                let w = (pos >> 5) as usize;
-                                let v = (output_state[w] >> (pos & 31)) & 1;
-                                if script.xprop_enabled
-                                    && (output_state[rio + w] >> (pos & 31)) & 1 != 0
-                                {
-                                    2 // X
-                                } else {
-                                    v
-                                }
-                            }
-                        };
+                        let value_new = output_vcd_level(
+                            output_state,
+                            output_aigpin,
+                            output_pos,
+                            script.xprop_enabled,
+                            rio,
+                        );
 
                         if value_new == prev_values[i] {
                             continue;
@@ -3802,6 +3993,13 @@ fn run_cosim_generic<B: CosimBackend>(
             }
             prof_snapshot_taps += t_taps.elapsed().as_nanos() as u64;
             prof_snapshot_drain += t_snapshot.elapsed().as_nanos() as u64;
+        } else if jitter_active {
+            // No snapshot consumer: still advance the jitter streams one draw
+            // per edge (see the drain loop above).
+            for edge_in_batch in 0..batch {
+                let sched_idx = (batch_schedule_start + edge_in_batch) % backend.edges_per_period();
+                draw_jitter(&mut domain_rngs, &scheduler.schedule[sched_idx]);
+            }
         }
 
         // ── Dump DFF states (if active for this cycle) ──
@@ -4268,6 +4466,24 @@ fn run_cosim_generic<B: CosimBackend>(
                 uart_tx_val, uart_dec_state, uart_dec_cycle
             );
         }
+        if let (Some(edge), Some(plan)) = (checkpoint_due, checkpoint_plan.as_ref()) {
+            if tick == edge {
+                let (design_hash, config_hash) =
+                    checkpoint_ids.as_ref().expect("hashed when checkpointing");
+                checkpoint::save(
+                    &plan.path_for(tick),
+                    &backend,
+                    design_layout.as_ref().expect("built when checkpointing"),
+                    design_hash,
+                    config_hash,
+                    tick,
+                    schedule_offset,
+                    &models,
+                    &domain_rngs,
+                )
+                .unwrap_or_else(|e| checkpoint_fail(e));
+            }
+        }
         if tick >= reset_edges && tick - batch < reset_edges {
             clilog::info!("Reset released at tick {}", reset_edges);
             // Snapshot output state just after reset for change detection
@@ -4277,6 +4493,9 @@ fn run_cosim_generic<B: CosimBackend>(
             }
         }
     }
+
+    // Edges this invocation ran: a restored run starts at `start_tick`.
+    let edges_run = (tick - start_tick).max(1);
 
     // Print profiling results
     let total_ns = prof_batch_encode
@@ -4293,7 +4512,7 @@ fn run_cosim_generic<B: CosimBackend>(
         0.0
     };
     let print_prof = |name: &str, ns: u64| {
-        let us = ns as f64 / 1000.0 / max_edges as f64;
+        let us = ns as f64 / 1000.0 / edges_run as f64;
         let pct = if total_ns > 0 {
             100.0 * ns as f64 / total_ns as f64
         } else {
@@ -4312,14 +4531,14 @@ fn run_cosim_generic<B: CosimBackend>(
     println!(
         "  {:<32} {:>8.1}μs/tick  100.0%",
         "TOTAL (instrumented)",
-        total_ns as f64 / 1000.0 / max_edges as f64
+        total_ns as f64 / 1000.0 / edges_run as f64
     );
     // Ground-truth GPU-execution time from device timestamps — a *separate*
     // measure from the CPU categories above (it overlaps the "GPU wait (spin)"
     // line, which is the CPU wall spent waiting). The % is GPU-busy share of the
     // instrumented wall. Absent on the CPU backend.
     if prof_gpu_exec_ns > 0 {
-        let us = prof_gpu_exec_ns as f64 / 1000.0 / max_edges as f64;
+        let us = prof_gpu_exec_ns as f64 / 1000.0 / edges_run as f64;
         println!(
             "  {:<32} {:>8.1}μs/tick  {:>5.1}%  (GPU-busy share of wall)",
             "GPU exec (device ts)", us, gpu_util_pct
@@ -4341,7 +4560,7 @@ fn run_cosim_generic<B: CosimBackend>(
     }
     println!();
     println!("  Total batches:                 {}", total_batches);
-    let total_edges = tick.max(1);
+    let total_edges = edges_run;
     let batched_edges = total_edges.saturating_sub(single_edge_batches as usize);
     let mean_batch = total_edges as f64 / total_batches.max(1) as f64;
     println!(
@@ -4363,10 +4582,10 @@ fn run_cosim_generic<B: CosimBackend>(
     // `gpu_*` fields are 0 / `gpu_exec_recorded:false` on the CPU backend (no
     // device clock). Report format, not a stable contract — may gain fields.
     if let Some(json_path) = opts.cosim_perf_json.as_ref() {
-        let per_edge = |ns: u64| ns as f64 / 1000.0 / max_edges.max(1) as f64;
+        let per_edge = |ns: u64| ns as f64 / 1000.0 / edges_run as f64;
         let report = serde_json::json!({
             "backend": backend.backend_name(),
-            "edges": max_edges,
+            "edges": edges_run,
             "wall_seconds": sim_elapsed.as_secs_f64(),
             "total_us_per_edge": per_edge(total_ns),
             "gpu_exec_us_per_edge": per_edge(prof_gpu_exec_ns),
@@ -4483,7 +4702,7 @@ fn run_cosim_generic<B: CosimBackend>(
 
     println!();
     println!("=== GPU Simulation Results ===");
-    let edges_actually_simulated = if stop_triggered { tick } else { max_edges };
+    let edges_actually_simulated = (if stop_triggered { tick } else { max_edges }) - start_tick;
     if stop_triggered {
         println!(
             "Edges simulated: {} (stopped early via input.json `stop`)",
@@ -5193,6 +5412,16 @@ impl CosimBackend for CpuBackend {
         let sram: &Vec<u32> = unsafe { &*self.sram.get() };
         &sram[..self.sram_len]
     }
+    fn sram_mut(&mut self) -> &mut [u32] {
+        &mut self.sram.get_mut()[..self.sram_len]
+    }
+    fn sram_xmask(&self) -> &[u32] {
+        // SAFETY: sequential dispatch — no concurrent borrow.
+        unsafe { &*self.sram_xmask.get() }
+    }
+    fn sram_xmask_mut(&mut self) -> &mut [u32] {
+        self.sram_xmask.get_mut()
+    }
 
     fn flash_set_in_reset(&mut self, in_reset: bool) {
         self.flash_in_reset = in_reset;
@@ -5534,6 +5763,98 @@ impl CosimBackend for CpuBackend {
     fn backend_name(&self) -> &'static str {
         "cpu"
     }
+
+    fn save_checkpoint(&self, blobs: &mut checkpoint::BlobMap) {
+        // SAFETY: sequential dispatch — no batch is running.
+        let (uart_states, uart_decoded, bus_beats) = unsafe {
+            (
+                &*self.uart_states.get(),
+                &*self.uart_decoded.get(),
+                &*self.bus_beats.get(),
+            )
+        };
+        assert!(
+            uart_decoded.is_empty() && bus_beats.is_empty(),
+            "CpuBackend checkpoint with undrained UART bytes or bus beats"
+        );
+        let uart_words: Vec<u32> = uart_states
+            .iter()
+            .flat_map(|u| {
+                [
+                    u.state,
+                    u.last_tx,
+                    u.start_cycle,
+                    u.bits_received,
+                    u.value,
+                    u.current_cycle,
+                ]
+            })
+            .collect();
+        blobs.insert_u32s("uart_state", &uart_words);
+        // SAFETY: as above.
+        let bus = unsafe { [*self.bus_prev_gate.get(), *self.bus_current_tick.get()] };
+        blobs.insert_u32s("bus_trace", &bus);
+        for (i, inst) in self.flashes.iter().enumerate() {
+            // SAFETY: as above.
+            let (pins, model) = unsafe {
+                (
+                    [
+                        *inst.d_i.get() as u32,
+                        *inst.prev_csn.get(),
+                        *inst.prev_d_out.get() as u32,
+                    ],
+                    &*inst.model.get(),
+                )
+            };
+            blobs.insert_u32s(&format!("flash{i}.pins"), &pins);
+            blobs.insert(&format!("flash{i}.model"), model.save_state());
+            blobs.insert(&format!("flash{i}.data"), model.data().to_vec());
+        }
+    }
+
+    fn restore_checkpoint(
+        &mut self,
+        blobs: &checkpoint::BlobMap,
+    ) -> Result<(), checkpoint::CheckpointError> {
+        let n_uarts = self.uart_states.get_mut().len();
+        let words = blobs.get_u32s("uart_state", 6 * n_uarts)?;
+        for (u, w) in self
+            .uart_states
+            .get_mut()
+            .iter_mut()
+            .zip(words.chunks_exact(6))
+        {
+            u.state = w[0];
+            u.last_tx = w[1];
+            u.start_cycle = w[2];
+            u.bits_received = w[3];
+            u.value = w[4];
+            u.current_cycle = w[5];
+        }
+        let bus = blobs.get_u32s("bus_trace", 2)?;
+        *self.bus_prev_gate.get_mut() = bus[0];
+        *self.bus_current_tick.get_mut() = bus[1];
+        for (i, inst) in self.flashes.iter_mut().enumerate() {
+            let pins = blobs.get_u32s(&format!("flash{i}.pins"), 3)?;
+            *inst.d_i.get_mut() = pins[0] as u8;
+            *inst.prev_csn.get_mut() = pins[1];
+            *inst.prev_d_out.get_mut() = pins[2] as u8;
+            let name = format!("flash{i}.model");
+            let model_bytes = blobs.get(&name)?;
+            let model = inst.model.get_mut();
+            model.restore_state(model_bytes).map_err(|expected| {
+                checkpoint::CheckpointError::BlobSize {
+                    name,
+                    found: model_bytes.len(),
+                    expected,
+                }
+            })?;
+            blobs.restore_into(&format!("flash{i}.data"), model.data_mut())?;
+        }
+        self.uart_decoded.get_mut().clear();
+        self.bus_beats.get_mut().clear();
+        Ok(())
+    }
     // last_batch_gpu_seconds: default None — the CPU reference backend has no
     // GPU clock; the perf report's gpu_* fields stay 0 / gpu_exec_recorded=false.
 }
@@ -5550,6 +5871,7 @@ pub fn run_cosim_cpu(
     run_cosim_generic::<CpuBackend>(design, config, opts, timing_constraints)
 }
 
+pub mod checkpoint;
 mod signal_stream;
 
 #[cfg(feature = "metal")]
