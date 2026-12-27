@@ -25,12 +25,12 @@ first, then rebase them. #267 (Phase 1) and #268
    bring-up ROM (c64-tapeout branch `feat/bringup-rom`, commit `0c67373`, not
    pushed) gives colour by about edge 8.8k, plus an expected-frame JSON and a
    checker script.
-2. Phase 4, first step: a kernel variant without timing and X work, selected when
-   both are off. Write its decision record first. The prototype took the C64 from 33.2 to 23.6 µs/edge. Its
-   generator script and a `JQ_METALLIB` override are on the local branch
-   `spike/kernel-variants` (not pushed). Then re-measure the per-stage shares,
-   fold the small kernels (an estimated 2.6–7 µs/edge), and default `--num-blocks` to at least the partition
-   count.
+2. Phase 4. First, a kernel variant without timing and X work, selected when both are
+   off. Write its decision record first. Then merge the small kernels into one
+   dispatch (Decision 0026). Prototypes of both took the C64 from 33.5 to
+   22.0 µs/edge. They are on the local branch `spike/kernel-variants` (not pushed),
+   with the scripts that generate, check and time them. After that, look at the small
+   kernels' own work (about 5 µs) and the stage kernels' fixed cost (about 8 µs).
 3. Phase 3 steps 2–3 (UART, bus trace), Phase 7 (edge elision), the Phase 5
    replay half.
 
