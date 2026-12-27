@@ -25,6 +25,18 @@ the public contracts in `docs/release-process.md` follow stricter rules).
   `--cosim-perf-json` gains `snapshot_drain_us_per_edge`,
   `snapshot_taps_us_per_edge` and `stimulus_vcd_us_per_edge`. Tap time now counts
   toward `total_us_per_edge`. See `docs/cosim-perf-report.md`.
+- **One source for the QSPI memory model.** The flash and PSRAM state machine
+  lives in `csrc/peripherals/qspi_memory.h`, which the Metal kernel, the CUDA/HIP
+  kernel and the host model all include, instead of three hand-kept copies
+  ([#243](https://github.com/gpu-eda/Jacquard/issues/243)). GPU output is
+  unchanged. A randomized differential test against a separately written
+  protocol reference runs under `cargo test --lib`.
+- **The CPU backend's QSPI memory now matches the GPU through reset.** It used
+  to leave the model's clock and chip-select history untouched while in reset,
+  so a reset released with SCK high, or asserted mid-transaction, could differ
+  from the GPU. Its flash diagnostics now report the real FSM state, and an
+  unknown command shows up as the end-of-run warning instead of a stderr line
+  per occurrence.
 
 ### Fixed
 

@@ -8,9 +8,13 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::File;
+use std::os::raw::c_int;
 use std::path::Path;
 
-// ── FFI bindings to C++ SPI flash model (from chipflow-lib) ──────────────────
+// ── FFI bindings to the host build of the QSPI memory model ──────────────────
+//
+// `csrc/spiflash_model.cc` wraps `csrc/peripherals/qspi_memory.h`, the state
+// machine the GPU kernels run (Decision 0023).
 
 pub mod spiflash_ffi {
     use std::os::raw::c_int;
@@ -30,6 +34,17 @@ pub mod spiflash_ffi {
             offset: usize,
         ) -> c_int;
         pub fn spiflash_step(flash: *mut SpiFlashModel, clk: c_int, csn: c_int, d_o: u8) -> u8;
+        pub fn spiflash_edge_step(
+            flash: *mut SpiFlashModel,
+            clk: c_int,
+            csn: c_int,
+            d_o: u8,
+            in_reset: c_int,
+        ) -> u8;
+        pub(crate) fn spiflash_get_state(
+            flash: *const SpiFlashModel,
+            out: *mut crate::sim::cosim::FlashState,
+        );
         pub fn spiflash_set_ram_mode(
             flash: *mut SpiFlashModel,
             writable: c_int,
@@ -66,10 +81,14 @@ impl CppSpiFlash {
         let mut file = File::open(path)?;
         let mut data = Vec::new();
         file.read_to_end(&mut data)?;
+        self.load_bytes(&data, offset)
+    }
 
+    /// Copy `data` into the backing store at `offset`, truncated at the end of
+    /// the store. Returns the number of bytes copied.
+    pub fn load_bytes(&mut self, data: &[u8], offset: usize) -> std::io::Result<usize> {
         let result =
             unsafe { spiflash_ffi::spiflash_load(self.ptr, data.as_ptr(), data.len(), offset) };
-
         if result < 0 {
             Err(std::io::Error::other("Failed to load firmware into flash"))
         } else {
@@ -77,6 +96,8 @@ impl CppSpiFlash {
         }
     }
 
+    /// One evaluate-and-commit against the pins, with no setup delay. Returns
+    /// the MISO nibble (`d[1]` in 1-lane mode, `d[3:0]` in 4-lane mode).
     pub fn step(&mut self, clk: bool, csn: bool, d_o: u8) -> u8 {
         unsafe {
             spiflash_ffi::spiflash_step(
@@ -85,6 +106,33 @@ impl CppSpiFlash {
                 if csn { 1 } else { 0 },
                 d_o,
             )
+        }
+    }
+
+    /// One cosim edge, exactly as the GPU `gpu_flash_model_step` steps it: the
+    /// setup-delay dual step on the design's post-edge outputs, and in reset
+    /// only pin tracking with MISO held high. Returns the MISO nibble to drive
+    /// on the next edge. Don't mix with [`Self::step`] on one model.
+    pub fn edge_step(&mut self, clk: bool, csn: bool, d_o: u8, in_reset: bool) -> u8 {
+        unsafe {
+            spiflash_ffi::spiflash_edge_step(
+                self.ptr,
+                c_int::from(clk),
+                c_int::from(csn),
+                d_o,
+                c_int::from(in_reset),
+            )
+        }
+    }
+
+    /// Copy of the model's state, in the layout the GPU kernels share.
+    pub(crate) fn state(&self) -> crate::sim::cosim::FlashState {
+        let mut out = std::mem::MaybeUninit::<crate::sim::cosim::FlashState>::uninit();
+        // SAFETY: `spiflash_get_state` writes a whole `FlashState` (layout
+        // asserted on both sides of the FFI) through a non-null pointer.
+        unsafe {
+            spiflash_ffi::spiflash_get_state(self.ptr, out.as_mut_ptr());
+            out.assume_init()
         }
     }
 
@@ -870,6 +918,9 @@ impl WatchlistEntry {
         }
     }
 }
+
+#[cfg(test)]
+mod qspi_differential;
 
 #[cfg(test)]
 mod tests {

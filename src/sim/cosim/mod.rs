@@ -319,45 +319,43 @@ const _: () = {
     assert!(size_of::<BusTraceChannel>() == 16);
 };
 
-// ── SPI-flash GPU structs (Stage C) ─────────────────────────────────────────
+// ── QSPI memory structs ─────────────────────────────────────────────────────
 //
-// Mirror `csrc/kernel_v1.metal` (FlashState :738, FlashDinParams :758,
-// FlashModelParams :764) and the device structs in `kernel_v1_impl.cuh`. The GPU
-// flash kernels (`gpu_apply_flash_din`, `gpu_flash_model_step`) are a GPU
-// reimplementation of the CPU `CppSpiFlash` FSM; these structs cross the FFI as
-// `UVec<u8>` byte buffers on CUDA/HIP. Lifted from `metal.rs` (Stage C) so all
-// three GPU backends share one ABI definition.
+// Mirror the structs in `csrc/peripherals/qspi_memory.h`, the one source of the
+// QSPI memory state machine (Decision 0023). The Metal and CUDA/HIP kernels and
+// the host `CppSpiFlash` all run that header. These cross to the GPU as buffers
+// (`UVec<u8>` bytes on CUDA/HIP) and to the host model over FFI. The header
+// `static_assert`s the same sizes and offsets as the `const` block below.
 
-/// GPU-side flash decode state (persistent across edges).
-#[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
+/// QSPI memory state (persistent across edges). The CPU backend reads it back
+/// from the host model, so it isn't GPU-gated.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct FlashState {
-    bit_count: i32,
-    byte_count: i32,
-    data_width: u32,
-    addr: u32,
-    curr_byte: u8,
-    command: u8,
-    out_buffer: u8,
+pub(crate) struct FlashState {
+    pub(crate) bit_count: i32,
+    pub(crate) byte_count: i32,
+    pub(crate) data_width: u32,
+    pub(crate) addr: u32,
+    pub(crate) curr_byte: u8,
+    pub(crate) command: u8,
+    pub(crate) out_buffer: u8,
     _pad1: u8,
-    prev_clk: u32,
-    prev_csn: u32,
-    d_i: u8,
+    pub(crate) prev_clk: u32,
+    pub(crate) prev_csn: u32,
+    pub(crate) d_i: u8,
     _pad2: [u8; 3],
-    prev_d_out: u8,
+    pub(crate) prev_d_out: u8,
     _pad3: [u8; 3],
-    in_reset: u32,
-    last_error_cmd: u32,
-    model_prev_csn: u32,
-    /// QSPI PSRAM mode latch: 1 → command bytes sample 4-lane. Appended last so
-    /// existing field offsets (`FLASH_STATE_D_I_OFF`, `_IN_RESET_OFF`) are
-    /// unchanged. Mirrors `FlashState::qpi` in the CUDA/HIP/Metal kernels.
-    qpi: u32,
+    pub(crate) in_reset: u32,
+    pub(crate) last_error_cmd: u32,
+    pub(crate) model_prev_csn: u32,
+    /// QSPI PSRAM mode latch: 1 → command bytes sample 4-lane.
+    pub(crate) qpi: u32,
 }
 
-/// Maximum number of QSPI memory instances a single GPU cosim can drive.
-/// Mirrors `MAX_BUS_TRACES`; the `*All` param blocks carry a fixed-size array.
+/// Maximum number of QSPI memory instances a single GPU cosim can drive
+/// (`MAX_QSPI_MEMS` in `qspi_memory.h`); the `*All` param blocks carry a
+/// fixed-size array.
 #[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
 pub(crate) const MAX_QSPI_MEMS: usize = 4;
 
@@ -419,15 +417,52 @@ struct FlashModelParamsAll {
     flashes: [FlashModelParams; MAX_QSPI_MEMS],
 }
 
+// Layout of the shared structs: the same sizes and offsets the header
+// `static_assert`s.
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    assert!(size_of::<FlashState>() == 52);
+    assert!(offset_of!(FlashState, bit_count) == 0);
+    assert!(offset_of!(FlashState, byte_count) == 4);
+    assert!(offset_of!(FlashState, data_width) == 8);
+    assert!(offset_of!(FlashState, addr) == 12);
+    assert!(offset_of!(FlashState, curr_byte) == 16);
+    assert!(offset_of!(FlashState, command) == 17);
+    assert!(offset_of!(FlashState, out_buffer) == 18);
+    assert!(offset_of!(FlashState, prev_clk) == 20);
+    assert!(offset_of!(FlashState, prev_csn) == 24);
+    assert!(offset_of!(FlashState, d_i) == 28);
+    assert!(offset_of!(FlashState, prev_d_out) == 32);
+    assert!(offset_of!(FlashState, in_reset) == 36);
+    assert!(offset_of!(FlashState, last_error_cmd) == 40);
+    assert!(offset_of!(FlashState, model_prev_csn) == 44);
+    assert!(offset_of!(FlashState, qpi) == 48);
+};
+
 #[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
 const _: () = {
-    use std::mem::size_of;
-    assert!(size_of::<FlashState>() == 52);
+    use std::mem::{offset_of, size_of};
     assert!(size_of::<FlashDinParams>() == 24);
-    assert!(size_of::<FlashModelParams>() == 52);
+    assert!(offset_of!(FlashDinParams, d_in_pos) == 0);
+    assert!(offset_of!(FlashDinParams, has_flash) == 16);
+    assert!(offset_of!(FlashDinParams, xmask_state_offset) == 20);
     // n_flashes(4) + _pad(12) + N * per-instance.
     assert!(size_of::<FlashDinParamsAll>() == 16 + MAX_QSPI_MEMS * 24);
+    assert!(offset_of!(FlashDinParamsAll, flashes) == 16);
+
+    assert!(size_of::<FlashModelParams>() == 52);
+    assert!(offset_of!(FlashModelParams, state_size) == 0);
+    assert!(offset_of!(FlashModelParams, clk_out_pos) == 4);
+    assert!(offset_of!(FlashModelParams, csn_out_pos) == 8);
+    assert!(offset_of!(FlashModelParams, d_out_pos) == 12);
+    assert!(offset_of!(FlashModelParams, flash_data_size) == 28);
+    assert!(offset_of!(FlashModelParams, data_offset) == 32);
+    assert!(offset_of!(FlashModelParams, writable) == 36);
+    assert!(offset_of!(FlashModelParams, enter_qpi_cmd) == 40);
+    assert!(offset_of!(FlashModelParams, quad_write_cmd) == 44);
+    assert!(offset_of!(FlashModelParams, qpi_read_dummy) == 48);
     assert!(size_of::<FlashModelParamsAll>() == 16 + MAX_QSPI_MEMS * 52);
+    assert!(offset_of!(FlashModelParamsAll, flashes) == 16);
 };
 
 /// The QSPI PSRAM (RAM-mode) subset of `FlashModelParams`, resolved once from a
@@ -1331,18 +1366,10 @@ pub(crate) fn build_flash_buffers_dev(
     )
 }
 
-// `FlashState` field byte offsets (mirror the `#[repr(C)]` layout above; the
-// `UVec<u8>` host backing is byte-aligned so we read via `rd_u32` / `b[off]`
-// rather than a `*const FlashState` cast, which would be UB).
-//   bit_count i32 @0, byte_count i32 @4, data_width u32 @8, addr u32 @12,
-//   curr_byte u8 @16, command u8 @17, out_buffer u8 @18, _pad1 @19,
-//   prev_clk u32 @20, prev_csn u32 @24, d_i u8 @28, _pad2[3] @29,
-//   prev_d_out u8 @32, _pad3[3] @33, in_reset u32 @36, last_error_cmd u32 @40,
-//   model_prev_csn u32 @44.
-// Offsets are derived from the `#[repr(C)] FlashState` definition via
-// `offset_of!` so any field reorder/resize that would break these raw-byte
-// reads is a compile error rather than silent ABI drift (the #1 CI failure
-// mode for this CI-only-validated port).
+// `FlashState` field byte offsets. The `UVec<u8>` host backing is byte-aligned,
+// so CUDA/HIP read it via `rd_u32` / `b[off]` rather than a `*const FlashState`
+// cast, which would be UB. The offsets come from `offset_of!` on the asserted
+// `#[repr(C)]` layout above.
 #[cfg(any(feature = "cuda", feature = "hip"))]
 pub(crate) const FLASH_STATE_D_I_OFF: usize = std::mem::offset_of!(FlashState, d_i);
 #[cfg(any(feature = "cuda", feature = "hip"))]
@@ -4739,18 +4766,17 @@ impl CpuUartDecoderState {
     }
 }
 
-/// One CPU-side QSPI-memory oracle instance (Stage A plurality).
+/// One CPU-side QSPI memory instance.
 ///
-/// The single-flash path was a flat set of `flash_*` fields on `CpuBackend`;
-/// making QSPI memory plural (`Vec<QspiMemoryConfig>`) means each configured
-/// instance gets its own `CppSpiFlash` model (its own backing buffer), its own
-/// resolved pin positions, and its own per-edge decode state. `run_edges` steps
-/// every instance independently, routing each one's pins in isolation, so two
-/// memories with different firmware read back independent data.
+/// Each configured memory gets its own `CppSpiFlash` (the host build of
+/// `csrc/peripherals/qspi_memory.h`, so the same state machine the GPU runs)
+/// with its own backing buffer and resolved pin positions. `run_edges` steps
+/// every instance independently, so two memories with different firmware read
+/// back independent data.
 struct CpuFlashInstance {
-    /// `CppSpiFlash` model with this instance's own backing buffer. `UnsafeCell`
-    /// because `CppSpiFlash::step` is `&mut` but `run_edges` is `&self`
-    /// (dispatch is sequential).
+    /// The model, which also holds the per-edge state (`d_i`, delayed csn and
+    /// d_out). `UnsafeCell` because stepping is `&mut` but `run_edges` is
+    /// `&self` (dispatch is sequential).
     model: UnsafeCell<CppSpiFlash>,
     /// Pin positions resolved in `new` (mirror `build_flash_buffers`):
     /// clk/csn/d_out are OUTPUT-slot bit positions, d_in are INPUT-slot (MISO).
@@ -4758,12 +4784,33 @@ struct CpuFlashInstance {
     csn_out_pos: u32,
     d_out_pos: [u32; 4],
     d_in_pos: [u32; 4],
-    /// Current MISO nibble injected by `apply_flash_din` (mirrors `FlashState.d_i`).
-    d_i: UnsafeCell<u8>,
-    /// Delayed (previous-edge) output csn / d_out for the setup-delay dual-step
-    /// (mirror `FlashState.prev_csn` / `prev_d_out`).
-    prev_csn: UnsafeCell<u32>,
-    prev_d_out: UnsafeCell<u8>,
+}
+
+impl CpuFlashInstance {
+    fn state(&self) -> FlashState {
+        // SAFETY: sequential dispatch, no concurrent `&mut` borrow of the model.
+        unsafe { (*self.model.get()).state() }
+    }
+}
+
+/// Copy a QSPI memory state into the backend-agnostic diagnostic record.
+fn flash_debug_from_state(fs: &FlashState) -> FlashDebug {
+    FlashDebug {
+        d_i: fs.d_i,
+        data_width: fs.data_width,
+        prev_csn: fs.prev_csn,
+        in_reset: fs.in_reset,
+        bit_count: fs.bit_count,
+        byte_count: fs.byte_count,
+        addr: fs.addr,
+        curr_byte: fs.curr_byte,
+        command: fs.command,
+        out_buffer: fs.out_buffer,
+        prev_clk: fs.prev_clk,
+        prev_d_out: fs.prev_d_out,
+        last_error_cmd: fs.last_error_cmd,
+        model_prev_csn: fs.model_prev_csn,
+    }
 }
 
 /// Inject one QSPI instance's MISO nibble into its `d_in` bit positions —
@@ -5014,14 +5061,10 @@ impl CosimBackend for CpuBackend {
         let (bus_positions, bus_lanes) =
             build_bus_trace(aig, netlistdb, script, config.effective_bus_traces());
 
-        // QSPI-memory CPU oracle (Stage A: plural). Build one CppSpiFlash per
-        // configured memory + resolve each one's GPIO positions exactly as
-        // MetalBackend::build_flash_buffers does for the single instance. Each
-        // instance's MISO (d_i) starts 0x0F (idle high) — matching the GPU
-        // FlashState init and the patched CppSpiFlash p_d_i default — so
-        // instance 0 stays byte-identical to the single-flash GPU path through
-        // reset and the command/address phases. Instances >0 are independent
-        // oracles with their own backing buffers and pins.
+        // QSPI memories: one CppSpiFlash per configured memory, with each one's
+        // GPIO positions resolved exactly as MetalBackend::build_flash_buffers
+        // does. The model state starts as the GPU FlashState does (MISO idle
+        // high, deselected).
         let flashes: Vec<CpuFlashInstance> = config
             .effective_qspi_memory()
             .iter()
@@ -5074,11 +5117,6 @@ impl CosimBackend for CpuBackend {
                     csn_out_pos,
                     d_out_pos,
                     d_in_pos,
-                    // Idle MISO high (mirror GPU FlashState.d_i / patched CppSpiFlash).
-                    d_i: UnsafeCell::new(0x0F),
-                    // CSN starts high (deselected); d_out starts low (mirror FlashState).
-                    prev_csn: UnsafeCell::new(1),
-                    prev_d_out: UnsafeCell::new(0),
                 }
             })
             .collect();
@@ -5175,40 +5213,36 @@ impl CosimBackend for CpuBackend {
     }
 
     fn flash_d_i(&self) -> u8 {
-        // Current MISO nibble from the primary (instance 0) CppSpiFlash oracle;
-        // 0x0F idle when no memory is configured. Single-instance diagnostic
-        // used by `--check-with-cpu` (which requires N<=1).
-        // SAFETY: sequential dispatch — no concurrent borrow of the cell.
-        self.flashes
-            .first()
-            .map(|f| unsafe { *f.d_i.get() })
-            .unwrap_or(0x0F)
+        // Current MISO nibble from the primary (instance 0) memory; 0x0F idle
+        // when no memory is configured. Single-instance diagnostic used by
+        // `--check-with-cpu` (which requires N<=1).
+        self.flashes.first().map(|f| f.state().d_i).unwrap_or(0x0F)
     }
 
     fn flash_debug_snapshot(&self) -> FlashDebug {
-        // CPU flash oracle: report the primary instance's live MISO + reset
-        // flag; the remaining FSM internals live inside CppSpiFlash (not
-        // mirrored here).
-        FlashDebug {
-            d_i: self
-                .flashes
-                .first()
-                .map(|f| unsafe { *f.d_i.get() })
-                .unwrap_or(0x0F),
-            data_width: 0,
-            prev_csn: 0,
-            in_reset: self.flash_in_reset as u32,
-            bit_count: 0,
-            byte_count: 0,
-            addr: 0,
-            curr_byte: 0,
-            command: 0,
-            out_buffer: 0,
-            prev_clk: 0,
-            prev_d_out: 0,
-            last_error_cmd: 0,
-            model_prev_csn: 0,
-        }
+        // The primary instance's full state. The host model only latches the
+        // reset line when it steps, so report the backend's current one.
+        let mut fs = match self.flashes.first() {
+            Some(f) => flash_debug_from_state(&f.state()),
+            None => FlashDebug {
+                d_i: 0x0F,
+                data_width: 0,
+                prev_csn: 0,
+                in_reset: 0,
+                bit_count: 0,
+                byte_count: 0,
+                addr: 0,
+                curr_byte: 0,
+                command: 0,
+                out_buffer: 0,
+                prev_clk: 0,
+                prev_d_out: 0,
+                last_error_cmd: 0,
+                model_prev_csn: 0,
+            },
+        };
+        fs.in_reset = self.flash_in_reset as u32;
+        fs
     }
 
     fn drain_uart_tx(&mut self) -> Vec<(usize, u8)> {
@@ -5272,17 +5306,15 @@ impl CosimBackend for CpuBackend {
                     state[xmask_off + word_idx] &= !bit_mask;
                 }
             }
-            // ── CPU apply_flash_din (mirror gpu_apply_flash_din, shader:904) ─
+            // ── CPU apply_flash_din (mirror gpu_apply_flash_din) ─────────────
             // Inject each memory's current MISO nibble into ITS input-state
             // d_in bits BEFORE simulate, clearing their X-mask (driven ⇒ known,
             // #95 ph3). Gated on selection (prev_csn low) so a deselected memory
             // presents high-Z and can't clobber a shared SIO bus — see
             // `apply_flash_din_gated`.
             for inst in &self.flashes {
-                // SAFETY: sequential dispatch — no concurrent borrow.
-                let d_i = unsafe { *inst.d_i.get() };
-                let csn = unsafe { *inst.prev_csn.get() };
-                apply_flash_din_gated(state, xmask_off, d_i, csn, &inst.d_in_pos);
+                let fs = inst.state();
+                apply_flash_din_gated(state, xmask_off, fs.d_i, fs.prev_csn, &inst.d_in_pos);
             }
 
             // ── Simulate every partition for this edge ─────────────────────
@@ -5324,13 +5356,12 @@ impl CosimBackend for CpuBackend {
                 }
             }
 
-            // ── CPU flash_model_step (mirror gpu_flash_model_step, shader:943) ─
-            // For EACH memory: read its clk/csn/d_out from the OUTPUT slot, then
-            // dual-step ITS CppSpiFlash with delayed CSN (setup-delay model) to
-            // compute the next MISO d_i. Runs after simulate (output fresh) on
+            // ── CPU flash_model_step (mirror gpu_flash_model_step) ──────────
+            // For EACH memory: read its clk/csn/d_out from the OUTPUT slot and
+            // step it one edge with the shared `jq_qspi_edge_step` (setup-delay
+            // dual step, reset handling). Runs after simulate (output fresh) on
             // every edge, mirroring the Metal `encode_flash_model_step` cadence
-            // (before io_step / UART). Each instance keeps its own delayed
-            // csn/d_out so the memories advance fully independently.
+            // (before io_step / UART).
             for inst in &self.flashes {
                 let read_out = |pos: u32| -> u32 {
                     if pos == 0xFFFFFFFF {
@@ -5345,29 +5376,9 @@ impl CosimBackend for CpuBackend {
                 for i in 0..4usize {
                     d_out |= (read_out(inst.d_out_pos[i]) as u8) << i;
                 }
-                // SAFETY: sequential dispatch — these cells are only touched here.
-                let d_i_cell = unsafe { &mut *inst.d_i.get() };
-                let prev_csn = unsafe { &mut *inst.prev_csn.get() };
-                let prev_d_out = unsafe { &mut *inst.prev_d_out.get() };
-                if self.flash_in_reset {
-                    // Reset branch (shader:974): force MISO high, update the
-                    // delayed values, do NOT step the model.
-                    *d_i_cell = 0x0F;
-                    *prev_csn = csn;
-                    *prev_d_out = d_out;
-                } else {
-                    let fl = unsafe { &mut *inst.model.get() };
-                    // Dual-step with delayed CSN (matches the GPU setup-delay
-                    // model): step 1 = delayed csn + delayed d_out, step 2 =
-                    // delayed csn + current d_out. CppSpiFlash::step does one
-                    // eval()+commit() (CXXRTL agent.step semantics).
-                    let pcsn = *prev_csn != 0;
-                    fl.step(clk != 0, pcsn, *prev_d_out);
-                    let d_i = fl.step(clk != 0, pcsn, d_out);
-                    *d_i_cell = d_i;
-                    *prev_csn = csn; // current output csn → next edge's delayed csn
-                    *prev_d_out = d_out;
-                }
+                // SAFETY: sequential dispatch — the model is only stepped here.
+                let model = unsafe { &mut *inst.model.get() };
+                model.edge_step(clk != 0, csn != 0, d_out, self.flash_in_reset);
             }
 
             // ── UART-TX decoder (ported from gpu_io_step, kernel_v1.metal ──

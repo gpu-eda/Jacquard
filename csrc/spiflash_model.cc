@@ -1,49 +1,21 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
-// SPI Flash model for timing simulation
-// Matches chipflow-lib/chipflow/models/spiflash.cc behavior exactly
+// Host build of the QSPI memory model behind the Rust `CppSpiFlash`.
+//
+// The state machine itself is csrc/peripherals/qspi_memory.h, the same source
+// the Metal and CUDA/HIP kernels run (Decision 0023). This file only owns the
+// backing store and the host-side diagnostics (edge counters, verbose log).
 
 #include "spiflash_model.h"
-#include <vector>
-#include <cstring>
-#include <cstdio>
-#include <array>
+#include "peripherals/qspi_memory.h"
+
 #include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <vector>
 
 struct SpiFlashModel {
-    // State pattern matching CXXRTL: s = current state, sn = next state
-    struct State {
-        int bit_count = 0;
-        int byte_count = 0;
-        unsigned data_width = 1;
-        uint32_t addr = 0;
-        uint8_t curr_byte = 0;
-        uint8_t command = 0;
-        uint8_t out_buffer = 0;
-        unsigned qpi = 0;      // QPI mode latch (set by enter_qpi_cmd, e.g. 0x35)
-    } s, sn;
-
-    // ── QSPI PSRAM (RAM) mode configuration (constant after set_ram_mode) ──
-    // All zero/-1 by default → byte-identical original SPI-flash behaviour.
-    bool ram_writable = false;      // writable backing store + quad-write
-    int  enter_qpi_cmd = -1;        // command that latches QPI mode (e.g. 0x35)
-    int  quad_write_cmd = -1;       // command that quad-writes the store (0x38)
-    unsigned qpi_read_dummy = 0;    // dummy SCK cycles for QPI 0xEB reads (6)
-
-    // Signals (matching CXXRTL p_* naming)
-    bool p_clk_o = false;      // Clock output from controller
-    bool p_csn_o = true;       // Chip select (active low) output from controller
-    uint8_t p_d_o = 0;         // Data from controller (4 bits)
-    uint8_t p_d_i = 0x0F;      // Data to controller (4 bits); idle MISO high to
-                               // match the GPU FlashState.d_i=0x0F init, so the
-                               // CpuBackend flash oracle is byte-identical to the
-                               // GPU flash kernel during command/address phases
-                               // (d_i persists until a read command drives it).
-
-    // Previous signal values for edge detection
-    bool prev_clk_o = false;
-    bool prev_csn_o = true;
-
-    // Flash data
+    FlashState s;
+    FlashModelParams p;
     std::vector<uint8_t> data;
 
     // Debug counters
@@ -52,185 +24,51 @@ struct SpiFlashModel {
     uint32_t step_count = 0;
     bool verbose = false;
 
-    SpiFlashModel(size_t size) : data(size, 0xFF) {}
+    explicit SpiFlashModel(size_t size) : data(size, 0xFF) {
+        jq_qspi_init(&s);
+        // The host model starts out of reset: spiflash_step has no reset input,
+        // and spiflash_edge_step takes the reset line on every call.
+        s.in_reset = 0;
+        std::memset(&p, 0, sizeof(p));
+        p.flash_data_size = (uint32_t)size;
+        p.enter_qpi_cmd = JQ_QSPI_NONE;
+        p.quad_write_cmd = JQ_QSPI_NONE;
+    }
 
-    void process_byte() {
-        sn.out_buffer = 0;
-        if (sn.byte_count == 0) {
-            sn.addr = 0;
-            // In QPI mode even the command byte is sampled 4-lane; otherwise
-            // 1-lane (original flash behaviour). The latch is set below.
-            sn.data_width = (sn.qpi != 0) ? 4U : 1U;
-            sn.command = sn.curr_byte;
-            if (enter_qpi_cmd >= 0 && sn.command == (uint8_t)enter_qpi_cmd) {
-                // Enter-QPI (single-lane): all later commands sample 4-lane.
-                sn.qpi = 1;
-            } else if (ram_writable && quad_write_cmd >= 0
-                && sn.command == (uint8_t)quad_write_cmd) {
-                // Quad write: address + data phases are 4-lane.
-                sn.data_width = 4;
-            } else if (sn.command == 0xab) {
-                // power up
-            } else if (sn.command == 0x03 || sn.command == 0x9f || sn.command == 0xff
-                || sn.command == 0x35 || sn.command == 0x31 || sn.command == 0x50
-                || sn.command == 0x05 || sn.command == 0x01 || sn.command == 0x06) {
-                // nothing to do
-            } else if (sn.command == 0xeb) {
-                sn.data_width = 4;
-            } else {
-                fprintf(stderr, "flash: unknown command %02x\n", sn.command);
-            }
-        } else {
-            if (sn.command == 0x03) {
-                // Single read
-                if (sn.byte_count <= 3) {
-                    sn.addr |= (uint32_t(sn.curr_byte) << ((3 - sn.byte_count) * 8));
-                }
-                if (sn.byte_count >= 3) {
-                    size_t idx = sn.addr & 0x00FFFFFF;
-                    if (idx < data.size()) {
-                        sn.out_buffer = data[idx];
-                    } else {
-                        sn.out_buffer = 0xFF;
-                    }
-                    sn.addr = (sn.addr + 1) & 0x00FFFFFF;
-                }
-            } else if (sn.command == 0xeb) {
-                // Quad read
-                if (sn.byte_count <= 3) {
-                    sn.addr |= (uint32_t(sn.curr_byte) << ((3 - sn.byte_count) * 8));
-                }
-                // In QPI mode the transaction is uniform 4-lane: cmd@posedges
-                // 0-1, 24-bit addr@2-7, then qpi_read_dummy dummy posedges,
-                // then data. out_buffer must be loaded on the posedge *before*
-                // the first data posedge (driven on the following negedge,
-                // sampled next posedge), so the threshold is 3 +
-                // qpi_read_dummy/2 (= 6 for the APS6404L QRD_DUMMY=6). The
-                // original (non-QPI) flash path keeps its byte_count>=6.
-                unsigned data_start = (sn.qpi != 0)
-                    ? (3U + (qpi_read_dummy >> 1)) : 6U;
-                if ((unsigned)sn.byte_count >= data_start) {
-                    size_t idx = sn.addr & 0x00FFFFFF;
-                    if (idx < data.size()) {
-                        sn.out_buffer = data[idx];
-                    } else {
-                        sn.out_buffer = 0xFF;
-                    }
-                    sn.addr = (sn.addr + 1) & 0x00FFFFFF;
-                }
-            } else if (ram_writable && quad_write_cmd >= 0
-                && sn.command == (uint8_t)quad_write_cmd) {
-                // Quad write: 24-bit address in bytes 1..3 (MSB first), then
-                // data bytes stored into the backing memory (4-lane).
-                if (sn.byte_count <= 3) {
-                    sn.addr |= (uint32_t(sn.curr_byte) << ((3 - sn.byte_count) * 8));
-                }
-                if (sn.byte_count >= 4) {
-                    size_t idx = sn.addr & 0x00FFFFFF;
-                    if (idx < data.size()) {
-                        data[idx] = sn.curr_byte;
-                    }
-                    sn.addr = (sn.addr + 1) & 0x00FFFFFF;
-                }
-            }
+    // Diagnostics around one spiflash_step: edge counters, and with verbose
+    // on, deselects, completed bytes and unknown commands.
+    void observe(uint32_t clk, uint32_t csn, const FlashState& before) {
+        if (clk && !before.prev_clk) posedge_count++;
+        if (!clk && before.prev_clk) negedge_count++;
+        if (!verbose) return;
+        if (csn && !before.model_prev_csn) {
+            fprintf(stderr,
+                    "flash: CSN HIGH (deselect), cmd=0x%02x, bytes=%d, addr=0x%06x, posedges=%u\n",
+                    before.command, before.byte_count, before.addr, posedge_count);
         }
-        if (sn.command == 0x9f) {
-            // Read ID
-            static const std::array<uint8_t, 4> flash_id{0xCA, 0x7C, 0xA7, 0xFF};
-            sn.out_buffer = flash_id[sn.byte_count % 4];
+        if (s.byte_count != before.byte_count + 1) return;
+        if (before.byte_count == 0 && !jq_qspi_command_known(s.command, &p)) {
+            fprintf(stderr, "flash: unknown command %02x\n", s.command);
+        }
+        if (s.byte_count <= 20 || s.byte_count % 100 == 0) {
+            fprintf(stderr, "  -> byte complete #%d: cmd=0x%02x, addr=0x%06x, out_buf=0x%02x\n",
+                    s.byte_count, s.command, s.addr, s.out_buffer);
         }
     }
 
-    // Edge detection helpers (matching CXXRTL)
-    bool posedge_clk() const { return p_clk_o && !prev_clk_o; }
-    bool negedge_clk() const { return !p_clk_o && prev_clk_o; }
-    bool posedge_csn() const { return p_csn_o && !prev_csn_o; }
-
-    // Evaluate combinational logic (like CXXRTL eval())
-    void eval() {
-        sn = s;  // Start with current state
-
-        // Count edges for debugging
-        if (posedge_clk()) posedge_count++;
-        if (negedge_clk()) negedge_count++;
-
-        if (posedge_csn()) {
-            // Rising edge of CSN - deselect, reset state
-            if (verbose) {
-                fprintf(stderr, "flash: CSN HIGH (deselect), cmd=0x%02x, bytes=%d, addr=0x%06x, posedges=%u\n",
-                        s.command, s.byte_count, s.addr, posedge_count);
-            }
-            sn.bit_count = 0;
-            sn.byte_count = 0;
-            // In QPI mode the next transaction's command byte is 4-lane; the
-            // qpi latch itself persists across CS# (mode change, not a reset).
-            sn.data_width = (sn.qpi != 0) ? 4U : 1U;
-        } else if (posedge_clk() && !p_csn_o) {
-            // Rising clock edge while selected - sample input
-            // Sample current data - the Rust caller is responsible for passing
-            // the appropriately delayed data value to model setup time.
-            uint8_t sample_d = p_d_o;
-            if (sn.data_width == 4) {
-                sn.curr_byte = (sn.curr_byte << 4U) | (sample_d & 0xF);
-            } else {
-                sn.curr_byte = (sn.curr_byte << 1U) | (sample_d & 0x1);
-            }
-            sn.out_buffer = sn.out_buffer << sn.data_width;
-            sn.bit_count += sn.data_width;
-
-            // Debug: log bit sampling for first 50 posedges
-            if (sn.bit_count >= 8) {
-                process_byte();
-                ++sn.byte_count;
-                sn.bit_count = 0;
-                // Log every byte completion for first 20 bytes, then every 100th
-                if (verbose && (sn.byte_count <= 20 || sn.byte_count % 100 == 0)) {
-                    fprintf(stderr, "  -> byte complete #%d: cmd=0x%02x, addr=0x%06x, out_buf=0x%02x\n",
-                            sn.byte_count, sn.command, sn.addr, sn.out_buffer);
-                }
-            }
-        } else if (negedge_clk() && !p_csn_o) {
-            // Falling clock edge while selected - drive output
-            if (sn.data_width == 4) {
-                p_d_i = (sn.out_buffer >> 4U) & 0xFU;
-            } else {
-                // MISO on d[1] for single SPI mode
-                p_d_i = ((sn.out_buffer >> 7U) & 0x1U) << 1U;
-            }
-        }
-    }
-
-    // Commit state changes (like CXXRTL commit())
-    void commit() {
-        s = sn;
-        prev_clk_o = p_clk_o;
-        prev_csn_o = p_csn_o;
-    }
-
-    // Step the simulation: set inputs, eval, commit, return output
-    // This matches CXXRTL's agent.step() which calls eval() then commit()
-    uint8_t step(bool clk, bool csn, uint8_t d_o) {
+    uint8_t step(uint32_t clk, uint32_t csn, uint8_t d_o) {
         step_count++;
-
-        // Set input signals
-        p_clk_o = clk;
-        p_csn_o = csn;
-        p_d_o = d_o;
-
-        // Evaluate (computes next state and output)
-        eval();
-
-        // Commit (atomically update state)
-        commit();
-
-        // Return output value
-        return p_d_i;
+        const FlashState before = s;
+        jq_qspi_eval_commit(&s, clk, csn, d_o, &p, data.data());
+        observe(clk, csn, before);
+        return s.d_i;
     }
 };
 
 extern "C" {
 
 SpiFlashModel* spiflash_new(size_t size_bytes) {
+    if (size_bytes > 0xFFFFFFFFull) return nullptr;
     return new SpiFlashModel(size_bytes);
 }
 
@@ -256,6 +94,19 @@ uint8_t spiflash_step(SpiFlashModel* flash, int clk, int csn, uint8_t d_o) {
     return flash->step(clk != 0, csn != 0, d_o);
 }
 
+uint8_t spiflash_edge_step(SpiFlashModel* flash, int clk, int csn, uint8_t d_o, int in_reset) {
+    if (!flash) return 0;
+    flash->step_count++;
+    flash->s.in_reset = (in_reset != 0) ? 1u : 0u;
+    jq_qspi_edge_step(&flash->s, clk != 0, csn != 0, d_o, &flash->p, flash->data.data());
+    return flash->s.d_i;
+}
+
+void spiflash_get_state(const SpiFlashModel* flash, FlashState* out) {
+    if (!flash || !out) return;
+    *out = flash->s;
+}
+
 void spiflash_set_verbose(SpiFlashModel* flash, int verbose) {
     if (flash) flash->verbose = (verbose != 0);
 }
@@ -264,11 +115,11 @@ void spiflash_set_ram_mode(SpiFlashModel* flash, int writable,
                            int enter_qpi_cmd, int quad_write_cmd,
                            unsigned qpi_read_dummy) {
     if (!flash) return;
-    flash->ram_writable = (writable != 0);
-    flash->enter_qpi_cmd = enter_qpi_cmd;
-    flash->quad_write_cmd = quad_write_cmd;
-    flash->qpi_read_dummy = qpi_read_dummy;
-    if (flash->ram_writable) {
+    flash->p.writable = (writable != 0) ? 1u : 0u;
+    flash->p.enter_qpi_cmd = (enter_qpi_cmd >= 0) ? (uint32_t)enter_qpi_cmd : JQ_QSPI_NONE;
+    flash->p.quad_write_cmd = (quad_write_cmd >= 0) ? (uint32_t)quad_write_cmd : JQ_QSPI_NONE;
+    flash->p.qpi_read_dummy = qpi_read_dummy;
+    if (flash->p.writable) {
         // RAM power-on: zero-fill the store (cocotb `bytearray(size)`), matching
         // the GPU RAM-mode zero init. spiflash_load may overlay a preload after.
         std::fill(flash->data.begin(), flash->data.end(), (uint8_t)0x00);
