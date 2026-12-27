@@ -1,6 +1,6 @@
 # Decision 0023 — Single-source GPU peripherals in a portable C++ header
 
-**Status:** Proposed
+**Status:** Accepted (partial)
 
 **Current architecture:** [Cosim runtime](../cosim-runtime.md).
 
@@ -11,6 +11,12 @@ peripheral model; this record chooses how its Tier 3 is reached), [Decision 0013
 [small-design cosim throughput plan](../../plans/small-design-cosim-throughput.md)
 (Phase 3), and [Decision 0026](0026-metal-cosim-dependent-dispatches.md) (the merged
 small-kernel dispatch, which calls peripherals as functions).
+
+## Implementation status
+
+Accepted 2026-12-27. No peripheral on `main` uses a shared header yet.
+[#265](https://github.com/gpu-eda/Jacquard/pull/265) moves the QSPI memory model
+first. UART decode and bus trace follow.
 
 ## Context
 
