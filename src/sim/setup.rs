@@ -92,10 +92,10 @@ pub struct DesignArgs {
     pub timed: bool,
     /// Internal net names of config-declared *derived* (on-die divided) clocks
     /// (gpu-eda/Jacquard#185). Populated by `cmd_cosim` from the testbench
-    /// `clocks[]` entries with a `net`. The AIG cuts each of these nets' driver
-    /// FF out of downstream clock cones (see `AIG::derived_clock_netids`); the
-    /// scheduler then drives them as commensurable ÷N domains. Empty = no
-    /// derived clocks (every non-cosim path and any cosim without them).
+    /// `clocks[]` entries with a `net`. The clock tracer stops at each of these
+    /// nets and takes the clock's edges from its divider (see
+    /// `AIG::derived_clocks`). Empty = no derived clocks (every non-cosim path
+    /// and any cosim without them).
     pub derived_clock_nets: Vec<String>,
 }
 

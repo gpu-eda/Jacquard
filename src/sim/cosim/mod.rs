@@ -673,8 +673,8 @@ pub(crate) fn build_bus_trace(
 /// posedge/negedge flag bits that gate DFF writeout for that domain.
 struct ClockDomainFlags {
     /// Netlistdb pin ID for this clock (key from `clock_pin2aigpins`). For a
-    /// derived clock (#185) this is the divider net's driver pin, which the
-    /// scheduler resolves the domain by.
+    /// derived clock that no flop drives (#185) this is the net's driver pin,
+    /// which the scheduler resolves the domain by.
     clock_pinid: usize,
     /// Human-readable name from pin (e.g. "io$clk$i").
     name: String,
@@ -1518,11 +1518,22 @@ fn lcm(a: u64, b: u64) -> u64 {
     a / gcd(a, b) * b
 }
 
+/// The flop that drives a config-declared derived clock, if a flop drives it.
+fn derived_clock_divider(
+    aig: &AIG,
+    netlistdb: &NetlistDB,
+    clk_cfg: &crate::testbench::ClockConfig,
+) -> Option<crate::aig::DividerFlop> {
+    let netid = crate::sim::trace_signals::resolve_net_id(netlistdb, clk_cfg.net.as_deref()?)?;
+    *aig.derived_clocks.get(&netid)?
+}
+
 /// Resolve a derived (on-die divided) clock config to its scheduler timing
 /// (gpu-eda/Jacquard#185).
 ///
-/// The AIG cut (see `AIG::derived_clock_netids` / `trace_clock_pin`) has already
-/// minted an `InputClockFlag` on the derived net's driver pin, and
+/// Only for a net that no flop drives: a flop-driven one has no scheduler domain
+/// (Decision 0027). The AIG cut (see `AIG::derived_clocks` / `trace_clock_pin`)
+/// has minted an `InputClockFlag` on the derived net's driver pin, and
 /// `build_gpio_mapping` grouped it into a `clock_domains` entry keyed by that
 /// pinid. This resolves the config's `net` → netlistdb net → driver pin → domain
 /// index, then computes the domain's half-period as a commensurable ÷N of the
@@ -1549,10 +1560,7 @@ fn derived_clock_timing(
     };
     // The driver pin the AIG cut minted the clock flag on: the net's output
     // (Direction::O) pin, or a primary input if the net is top-driven.
-    let driver_pin = netlistdb
-        .net2pin
-        .iter_set(netid)
-        .find(|&p| netlistdb.pindirect[p] == Direction::O || netlistdb.pin2cell[p] == 0);
+    let driver_pin = AIG::net_driver_pin(netlistdb, netid);
     let Some(driver_pin) = driver_pin else {
         clilog::warn!(
             "Clock config[{}] ({:?}): derived net '{}' has no driver pin; skipping",
@@ -1691,12 +1699,11 @@ impl MultiClockScheduler {
 
             for timing in timings.iter() {
                 let hp = timing.half_period_ps;
-                let offset = timing.phase_offset_ps;
-                // Adjust tick_ps by phase offset
-                if tick_ps < offset {
-                    continue;
-                }
-                let adjusted = tick_ps - offset;
+                // The schedule repeats every `lcm_ps`, a whole number of this
+                // domain's periods, so an edge before the offset is one that
+                // wraps round from the end of the schedule.
+                let offset = timing.phase_offset_ps % lcm_ps;
+                let adjusted = (tick_ps + lcm_ps - offset) % lcm_ps;
                 if adjusted % hp != 0 {
                     continue;
                 }
@@ -2375,6 +2382,34 @@ fn output_vcd_level(
     }
 }
 
+/// The nets of the derived clocks whose divider is unknown (X), under xprop.
+/// Every flop such a clock drives goes unknown too, which hides the cause.
+fn unknown_dividers(
+    aig: &AIG,
+    netlistdb: &NetlistDB,
+    script: &FlattenedScriptV1,
+    states: &[u32],
+) -> Vec<String> {
+    if !script.xprop_enabled {
+        return Vec::new();
+    }
+    let rio = script.reg_io_state_size as usize;
+    let output_state = &states[script.effective_state_size() as usize..];
+    let is_unknown = |flop: &crate::aig::DividerFlop| {
+        let q = aig.dffs[&flop.cellid].q;
+        let pos = *script
+            .input_map
+            .get(&q)
+            .unwrap_or_else(|| panic!("divider flop {} has no state slot", flop.cellid));
+        output_vcd_level(output_state, q, pos, true, rio) == 2
+    };
+    aig.derived_clocks
+        .iter()
+        .filter(|(_, divider)| divider.as_ref().is_some_and(is_unknown))
+        .map(|(&netid, _)| netlistdb.netnames[netid].dbg_fmt_pin())
+        .collect()
+}
+
 /// Draw one edge's CDC jitter (Decision 0012). Every jittered domain draws on
 /// every edge, so each stream's position depends only on the edge count; the
 /// displacement applied is the draw of a domain with an edge at this tick.
@@ -2602,13 +2637,20 @@ fn run_cosim_generic<B: CosimBackend>(
         .iter()
         .enumerate()
         .filter_map(|(cfg_idx, clk_cfg)| {
-            // Derived (on-die divided) clocks (gpu-eda/Jacquard#185): the AIG has
-            // cut the divider FF out of downstream clock cones and minted an
-            // `InputClockFlag` on the derived net's driver pin, which
-            // `build_gpio_mapping` grouped into a clock domain keyed by that
-            // pinid (no GPIO, no primary-input value slot). Resolve the domain by
-            // net → driver pin, and drive it as a commensurable ÷N of its parent.
             if clk_cfg.is_derived() {
+                // The design makes this clock's edges itself, so the scheduler has
+                // nothing to drive and no phase to shift or jitter.
+                if derived_clock_divider(aig, netlistdb, clk_cfg).is_some() {
+                    assert!(
+                        clk_cfg.phase_offset_ps == 0 && clk_cfg.jitter_ps == 0,
+                        "Clock config[{}] ({:?}): phase_offset_ps and jitter_ps can't be set \
+                         on a clock driven by a flop. Its edges come from that flop \
+                         (Decision 0027); set them on the parent clock instead.",
+                        cfg_idx,
+                        clk_cfg.name
+                    );
+                    return None;
+                }
                 return derived_clock_timing(
                     &effective_clocks,
                     &gpio_map,
@@ -4504,12 +4546,30 @@ fn run_cosim_generic<B: CosimBackend>(
         }
         if tick >= reset_edges && tick - batch < reset_edges {
             clilog::info!("Reset released at tick {}", reset_edges);
+            let unknown = unknown_dividers(aig, netlistdb, script, backend.state());
+            assert!(
+                unknown.is_empty(),
+                "--xprop: the divider of derived clock {} is still unknown when reset ends. \
+                 Reset it, or give it a value with reg_init.",
+                unknown.join(", ")
+            );
             // Snapshot output state just after reset for change detection
             if post_reset_state_snapshot.is_none() {
                 let st = backend.state();
                 post_reset_state_snapshot = Some(st[state_size..2 * state_size].to_vec());
             }
         }
+    }
+
+    // A run with no reset has no point at which a divider must be known, so it
+    // isn't stopped, only told.
+    let unknown = unknown_dividers(aig, netlistdb, script, backend.state());
+    if !unknown.is_empty() {
+        clilog::warn!(
+            "--xprop: the divider of derived clock {} is unknown at the end of the run, \
+             and so are the flops it clocks",
+            unknown.join(", ")
+        );
     }
 
     // Edges this invocation ran: a restored run starts at `start_tick`.
@@ -5952,5 +6012,36 @@ mod flash_din_tests {
         state2[4 + 1] |= 1 << (34 & 31);
         apply_flash_din_gated(&mut state2, 4, 0b0010, 1, &[33, 34, 35, 36]);
         assert_eq!((state2[4 + 1] >> (34 & 31)) & 1, 1); // deselected → untouched
+    }
+}
+
+#[cfg(test)]
+mod scheduler_tests {
+    use super::*;
+
+    fn rising_ticks(timings: &[ClockDomainTiming], domain: usize) -> Vec<usize> {
+        let scheduler = MultiClockScheduler::new(timings);
+        (0..scheduler.schedule.len())
+            .filter(|&t| scheduler.schedule[t].domain_edges[domain].1)
+            .collect()
+    }
+
+    fn timing(half_period_ps: u64, phase_offset_ps: u64, domain_index: usize) -> ClockDomainTiming {
+        ClockDomainTiming {
+            half_period_ps,
+            phase_offset_ps,
+            domain_index,
+        }
+    }
+
+    /// A phase offset moves a domain's edges round the schedule. It loses none,
+    /// however large it is.
+    #[test]
+    fn phase_offset_keeps_every_edge() {
+        for (offset, rising) in [(0, 2), (100, 3), (200, 0), (300, 1), (400, 2), (700, 1)] {
+            let timings = [timing(100, 0, 0), timing(200, offset, 1)];
+            assert_eq!(rising_ticks(&timings, 0), [1, 3], "offset {offset}");
+            assert_eq!(rising_ticks(&timings, 1), [rising], "offset {offset}");
+        }
     }
 }

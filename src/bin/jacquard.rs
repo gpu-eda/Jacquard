@@ -715,8 +715,7 @@ fn cmd_sim(args: SimArgs) {
         extra_observable_signals: Vec::new(),
         corner: args.corner.clone(),
         timed: args.timed,
-        // Derived clocks are a cosim-only concept (they need the reactive
-        // scheduler); the static `sim` path never cuts a divider.
+        // Derived clocks are declared in a cosim config, which `sim` doesn't take.
         derived_clock_nets: Vec::new(),
     };
 
@@ -2353,9 +2352,8 @@ fn cmd_cosim(args: CosimArgs) {
         }
 
         // Derived (on-die divided) clocks (gpu-eda/Jacquard#185): collect the
-        // `net` of every `clocks[]` entry that declares one, so the AIG can cut
-        // that net's divider FF out of downstream clock cones. The scheduler
-        // then drives each as a commensurable ÷N of its parent clock.
+        // `net` of every `clocks[]` entry that declares one, so the clock
+        // tracer stops there and takes the clock's edges from its divider.
         let derived_clock_nets: Vec<String> = config
             .effective_clocks()
             .iter()

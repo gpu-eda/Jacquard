@@ -372,7 +372,11 @@ pub fn resolve_to_input_state_pos(
             return Some(pos);
         }
     }
-    None
+    // A flop with a live async set or reset reads through the overlay gate, so
+    // its net's aigpin isn't `dff.q`. Go through the driving cell instead.
+    let driver = AIG::net_driver_pin(netlistdb, netid)?;
+    let dff = aig.dffs.get(&netlistdb.pin2cell[driver])?;
+    script.input_map.get(&dff.q).copied()
 }
 
 #[cfg(test)]

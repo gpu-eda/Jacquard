@@ -232,6 +232,12 @@ not cycles — conflating the two is a real bug class, not a pedantic distinctio
 The schedule length is capped at one million ticks, which rejects
 non-commensurable clock ratios rather than building an unbounded schedule.
 
+The scheduler drives clocks that come from outside the design. A clock divided on the
+die, declared by its `net` in `clocks[]`, takes its edges from the flop that drives it:
+rising when that flop is updating from 0 to 1, falling from 1 to 0. Its flops are then
+gated by those edges on the parent's tick. A declared net that no flop drives falls back
+to a scheduler domain, and cosim warns that its phase may be wrong.
+
 ## Constraints
 
 - Synchronous logic only, inherited from the simulation engine.

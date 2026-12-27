@@ -29,6 +29,16 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Changed
 
+- **Divided clocks take their edges from the divider flop in cosim.** A `clocks[]`
+  entry with a `net` used to run on the scheduler, half a parent cycle late and, for
+  some reset lengths, on the wrong parent edge. Its edges now come from the flop that
+  drives the net, so they follow the design's reset. Signals crossing between the clock
+  and its parent take the value from before the shared edge, as on a chip that meets
+  hold timing, so results change for designs with such crossings. The clock no longer
+  runs while its divider is held in reset. Setting `phase_offset_ps` or `jitter_ps` on
+  such a clock is now an error, and `--xprop` stops if the divider is still unknown when
+  reset ends. `reg_init` now also reaches flops that have an async set or reset. A net that no flop drives stays on the scheduler, with a warning. See
+  Decision 0027.
 - **The cosim perf report times the snapshot drain.** The summary gains
   `Signal-stream taps` and `Snapshot drain (CPU)` lines, and
   `--cosim-perf-json` gains `snapshot_drain_us_per_edge`,
