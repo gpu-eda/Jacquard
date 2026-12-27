@@ -1,16 +1,24 @@
 # Decision 0024 — Cosim traces from checkpoints and replay
 
-**Status:** Proposed
+**Status:** Accepted (partial)
 
 **Current architecture:** [Cosim runtime](../cosim-runtime.md).
 
 **Relates to:** [Decision 0022](0022-flow-controlled-io.md) (flow-controlled I/O;
 this record narrows its per-tap projection to a fallback), [Decision 0013](0013-plural-peripheral-configs.md)
-(GPU peripherals, which live consumers become), [Decision 0017](0017-cosim-execution-model.md)
+(GPU peripherals, which live consumers become), [Decision 0021](0021-behavioral-rtl-support.md)
+(the RTL on-ramp, which makes edit-and-rerun a normal way to work), [Decision 0017](0017-cosim-execution-model.md)
 (batch dispatch and determinism), the multi-clock plan's MC.5 record-and-replay
 ([plan](../../plans/multi-clock-and-stimulus-architecture.md)), and the
 [small-design cosim throughput plan](../../plans/small-design-cosim-throughput.md)
 (Phase 5).
+
+## Implementation status
+
+Accepted 2026-12-27. Nothing here is on `main` yet.
+[#266](https://github.com/gpu-eda/Jacquard/pull/266) adds checkpoint and restore. Its
+design check does not cover the logic yet, and must before it merges. The override log,
+replay of a window and the raster sink are unbuilt.
 
 ## Context
 
@@ -74,9 +82,13 @@ for resume, but replay of windows that model affects is refused rather than
 silently wrong.
 
 State is stored by AIG pin and SRAM cell, not by position in the state buffer.
-The format carries a header with a format version and a hash of the design's
-state-carrying pins and SRAM cells, and restore rejects a checkpoint whose layout
-hash doesn't match. A hash of the compiled script would reject valid checkpoints,
+The format carries a header with a format version and a hash of the design, and
+restore rejects a checkpoint whose design hash doesn't match. The hash covers the
+state-carrying pins and SRAM cells and the logic between them: every AND gate's inputs
+and inversions, and what drives each flop, SRAM port and output. Hashing the state pins
+alone is not enough. An edit that changes a gate without adding or removing one leaves
+them all in place, and the old checkpoint would restore into a design that may never
+reach that state. A hash of the compiled script would reject valid checkpoints,
 because the same design compiles to a different script when the block count, the level
 split or the partitioner changes. The format is not a stable
 contract across versions until a later decision says so.
@@ -91,6 +103,13 @@ contract across versions until a later decision says so.
   short runs.
 - **Resume comes for free.** Restoring a checkpoint taken at the C64's BASIC
   READY prompt replaces hours of boot.
+- **A checkpoint belongs to one netlist.** With the RTL on-ramp (Decision 0021), an
+  RTL edit that changes the logic invalidates it, and so can a Jacquard upgrade that
+  changes the synthesis script or the pinned Yosys. Keeping the `--emit-synth` netlist
+  beside a long-lived checkpoint avoids the second case. Carrying state across an edit
+  by register name is possible later, but it would be a separate, explicit operation.
+- **Replay shows the nets that survive synthesis.** A net that synthesis removed or
+  merged is not in the netlist, so no replay can produce it.
 - **Replay equivalence becomes a contract.** A replayed window's VCD must be
   byte-identical to the same window traced live, and that is tested, not assumed.
 - **MC.5 builds on this.** Record-and-replay for regressions uses the same

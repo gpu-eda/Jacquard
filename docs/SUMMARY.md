@@ -61,7 +61,7 @@
   - [0021 — Behavioral RTL support via an embedded synthesis front-end](architecture/decisions/0021-behavioral-rtl-support.md)
   - [0022 — Flow-controlled external I/O across the batch boundary (Proposed)](architecture/decisions/0022-flow-controlled-io.md)
   - [0023 — Single-source GPU peripherals in a portable C++ header](architecture/decisions/0023-single-source-peripherals.md)
-  - [0024 — Cosim traces from checkpoints and replay (Proposed)](architecture/decisions/0024-traces-from-checkpoints.md)
+  - [0024 — Cosim traces from checkpoints and replay](architecture/decisions/0024-traces-from-checkpoints.md)
   - [0025 — Deterministic partitioning](architecture/decisions/0025-deterministic-partitioning.md)
   - [0026 — Metal cosim keeps per-stage dispatches](architecture/decisions/0026-metal-cosim-dependent-dispatches.md)
   - [Archive]()
