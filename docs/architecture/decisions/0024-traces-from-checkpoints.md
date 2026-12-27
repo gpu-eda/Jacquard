@@ -17,10 +17,15 @@ this record narrows its per-tap projection to a fallback), [Decision 0013](0013-
 Every trace consumer in cosim rode on one mechanism. When an output VCD, a
 stimulus VCD or a signal-stream tap was configured, each edge blitted the whole
 `[input_state | output_state]` buffer into a ring, and after each batch the CPU
-walked every edge's snapshot. On the C64 (a 1282-word state buffer) the video tap
-alone cost 17.7 µs/edge of a 55.1 µs edge: 12.7 µs of GPU blit and about 5 µs of
-CPU walk. The VCD writer already wrote only changed values, so the output files
-were small. The cost was moving the state, not writing it.
+walked the snapshots. On the C64 the video tap cost about 1 µs of a 34.6 µs edge, after
+[#267](https://github.com/gpu-eda/Jacquard/pull/267) cut it from 17 µs. So speed on the
+C64 was not the main reason for this decision. Three limits remained:
+
+- A waveform existed only for nets chosen before the run. Looking at anything else meant
+  running again from the start.
+- A run could not be resumed, so reaching the C64's BASIC READY prompt meant repeating
+  the whole boot.
+- The copy moved the full state on every edge, so its cost grew with the design.
 
 Decision 0022 proposed per-tap projection: the GPU packs only a tap's signals at
 the tap's cadence. That shrinks each record but still crosses the boundary once
@@ -72,9 +77,8 @@ State is stored by AIG pin and SRAM cell, not by position in the state buffer.
 The format carries a header with a format version and a hash of the design's
 state-carrying pins and SRAM cells, and restore rejects a checkpoint whose layout
 hash doesn't match. A hash of the compiled script would reject valid checkpoints,
-because partitioning isn't deterministic
-([#127](https://github.com/gpu-eda/Jacquard/issues/127)) and the same design
-compiles to a different script from run to run. The format is not a stable
+because the same design compiles to a different script when the block count, the level
+split or the partitioner changes. The format is not a stable
 contract across versions until a later decision says so.
 
 ## Consequences
