@@ -414,7 +414,7 @@ struct FlashDinParamsAll {
     flashes: [FlashDinParams; MAX_QSPI_MEMS],
 }
 
-/// Per-instance parameters for the `gpu_flash_model_step` kernel.
+/// Per-instance parameters for the `gpu_model_step` kernel.
 #[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -440,7 +440,7 @@ struct FlashModelParams {
     qpi_read_dummy: u32,
 }
 
-/// All-instance `gpu_flash_model_step` params (plural; mirrors `BusTraceParamsAll`).
+/// All-instance `gpu_model_step` params (plural; mirrors `BusTraceParamsAll`).
 #[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
 #[repr(C)]
 struct FlashModelParamsAll {
@@ -1232,7 +1232,6 @@ pub(crate) fn host_bytes_to_dev(bytes: Vec<u8>, device: ulib::Device) -> ulib::U
 }
 
 /// Copy a slice of `#[repr(C)]` POD values to a `Vec<u8>` of their raw bytes.
-#[cfg(any(feature = "cuda", feature = "hip"))]
 fn pod_slice_bytes<T>(v: &[T]) -> Vec<u8> {
     // SAFETY: `T` is a `#[repr(C)]` POD struct; reading the slice bytes is sound.
     unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) }
@@ -1249,6 +1248,59 @@ pub(crate) fn struct_to_dev<T>(v: &T, device: ulib::Device) -> ulib::UVec<u8> {
 #[cfg(any(feature = "cuda", feature = "hip"))]
 pub(crate) fn slice_to_dev<T>(v: &[T], device: ulib::Device) -> ulib::UVec<u8> {
     host_bytes_to_dev(pod_slice_bytes(v), device)
+}
+
+/// Copy words to device memory.
+#[cfg(any(feature = "cuda", feature = "hip"))]
+pub(crate) fn words_to_dev(words: Vec<u32>, device: ulib::Device) -> ulib::UVec<u32> {
+    use ulib::AsUPtrMut;
+    let mut u: ulib::UVec<u32> = words.into();
+    u.as_mut_uptr(device);
+    u
+}
+
+/// The CUDA/HIP device buffers that only `gpu_model_step` uses.
+#[cfg(any(feature = "cuda", feature = "hip"))]
+struct ModelStepBuffers {
+    /// The skip plan's cone, or an empty one.
+    cone: ulib::UVec<u32>,
+    raster_params: ulib::UVec<u8>,
+    /// `RasterSinkState[MAX_RASTER_SINKS]`, persistent across edges.
+    raster_state: UnsafeCell<ulib::UVec<u8>>,
+    /// Each sink's ring of frames (GPU writes, host drains).
+    raster_pixels: UnsafeCell<ulib::UVec<u8>>,
+}
+
+#[cfg(any(feature = "cuda", feature = "hip"))]
+impl ModelStepBuffers {
+    fn new(cone: Vec<u32>, raster: RasterBuffers, device: ulib::Device) -> Self {
+        Self {
+            cone: words_to_dev(cone, device),
+            raster_params: struct_to_dev(&raster.params, device),
+            raster_state: UnsafeCell::new(slice_to_dev(&raster.state, device)),
+            raster_pixels: UnsafeCell::new(host_bytes_to_dev(raster.pixels, device)),
+        }
+    }
+
+    fn set_raster(&mut self, raster: RasterBuffers, device: ulib::Device) {
+        *self = Self {
+            cone: std::mem::take(&mut self.cone),
+            ..Self::new(Vec::new(), raster, device)
+        };
+    }
+
+    fn raster_state(&self) -> [RasterSinkState; MAX_RASTER_SINKS] {
+        // SAFETY: sequential dispatch, with no batch in flight. Indexing copies
+        // the buffer to the host if the device wrote it.
+        let state = unsafe { &*self.raster_state.get() };
+        raster_sink::state_from_bytes(&state[..])
+    }
+
+    fn raster_pixels(&self) -> &[u8] {
+        // SAFETY: as for `raster_state`.
+        let pixels = unsafe { &*self.raster_pixels.get() };
+        &pixels[..]
+    }
 }
 
 /// Build a zeroed host byte buffer for `n_slots` GPU ring-buffer channels of
@@ -2190,6 +2242,14 @@ trait CosimBackend {
     /// evaluate its cone in their place. Called at most once, after
     /// `init_schedule`, and only when no per-edge consumer is active.
     fn set_edge_skip_plan(&mut self, plan: EdgeSkipPlan);
+    /// Set the raster sinks, with the state to start from. Called at most once,
+    /// before the first `run_edges`. Without it there are none.
+    fn set_raster_sinks(&mut self, buffers: RasterBuffers);
+    /// Every raster sink's state after the last batch.
+    fn raster_state(&self) -> [RasterSinkState; MAX_RASTER_SINKS];
+    /// The rings of frames, laid out by each sink's `pixel_offset`. On CUDA and
+    /// HIP this copies them from the device, so call it only for a finished frame.
+    fn raster_pixels(&self) -> &[u8];
     /// Whether the backend found a Wishbone bus to trace, which it samples on
     /// every edge.
     fn traces_wishbone(&self) -> bool;
@@ -3273,6 +3333,12 @@ fn run_cosim_generic<B: CosimBackend>(
         );
     }
 
+    let mut raster_sinks = RasterSinks::new(&config.raster_sinks, aig, netlistdb, script)
+        .unwrap_or_else(|e| {
+            clilog::error!("{}", e);
+            std::process::exit(1);
+        });
+
     // ── Edges that change no flop (Decision 0028) ────────────────────────
     let model_driven_clock = gpio_map.model_driven_clocks(&model_driven_positions).next();
     let every_edge_reader = [
@@ -3295,7 +3361,7 @@ fn run_cosim_generic<B: CosimBackend>(
     } else if let Some((clock, _)) = model_driven_clock {
         Err(format!("a peripheral model drives clock {}", clock.name))
     } else {
-        PeripheralPins::new(config, &gpio_map).and_then(|pins| {
+        PeripheralPins::new(config, &gpio_map, raster_sinks.positions()).and_then(|pins| {
             EdgeSkipPlan::new(
                 aig,
                 netlistdb,
@@ -3384,6 +3450,7 @@ fn run_cosim_generic<B: CosimBackend>(
                 config_hash,
                 &mut models,
                 &mut domain_rngs,
+                &mut raster_sinks,
             )
             .unwrap_or_else(|e| checkpoint_fail(e));
             if restored.edge >= max_edges {
@@ -3403,6 +3470,9 @@ fn run_cosim_generic<B: CosimBackend>(
         }
         None => (0, 0),
     };
+    if !raster_sinks.is_empty() {
+        backend.set_raster_sinks(raster_sinks.take_buffers(start_tick));
+    }
     for &edge in &opts.checkpoint_at {
         if edge <= start_tick || edge > max_edges {
             clilog::warn!(
@@ -4470,6 +4540,7 @@ fn run_cosim_generic<B: CosimBackend>(
                 d.on_event(name, "tx", &serde_json::json!(byte));
             }
         }
+        raster_sinks.drain(&backend);
         // Drain WB trace channel (legacy debug-only; backend-internal eprintln).
         backend.drain_wb_trace_debug();
         // Drain AHB/APB bus trace channel: route each raw beat to its
@@ -4634,6 +4705,7 @@ fn run_cosim_generic<B: CosimBackend>(
                     schedule_offset,
                     &models,
                     &domain_rngs,
+                    &raster_sinks,
                 )
                 .unwrap_or_else(|e| checkpoint_fail(e));
             }
@@ -4753,6 +4825,7 @@ fn run_cosim_generic<B: CosimBackend>(
 
     let sim_elapsed = sim_start.elapsed();
     clilog::finish!(timer_sim);
+    raster_sinks.finish(&backend);
 
     // ── Machine-readable perf report (--cosim-perf-json, report-only) ────
     // A flat JSON record of the per-edge timing breakdown for CI to log/track.
@@ -5266,6 +5339,7 @@ struct CpuBackend {
     /// Per-edge schedule: one `Vec<BitOp>` per scheduler edge.
     schedule: Vec<Vec<BitOp>>,
     edge_skip: Option<EdgeSkipPlan>,
+    raster: UnsafeCell<RasterBuffers>,
     edges_per_period: usize,
     gcd_ps: u64,
     /// Words per state slot (`effective_state_size()`).
@@ -5318,7 +5392,7 @@ struct CpuBackend {
     /// One `CppSpiFlash` oracle per configured QSPI memory
     /// (`config.effective_qspi_memory()`), each stepped per edge in `run_edges`
     /// with the GPU's dual-step + delayed-CSN convention so instance 0's `d_i`
-    /// matches `gpu_flash_model_step` byte-for-byte. Empty when no memory is
+    /// matches `gpu_model_step` byte-for-byte. Empty when no memory is
     /// configured; length 1 preserves the single-flash behaviour byte-for-byte.
     flashes: Vec<CpuFlashInstance>,
 }
@@ -5525,6 +5599,7 @@ impl CosimBackend for CpuBackend {
             sram_xmask: UnsafeCell::new(sram_xmask),
             schedule: Vec::new(),
             edge_skip: None,
+            raster: Default::default(),
             edges_per_period: 0,
             gcd_ps: 0,
             state_size,
@@ -5570,6 +5645,20 @@ impl CosimBackend for CpuBackend {
 
     fn traces_wishbone(&self) -> bool {
         false // This backend has no Wishbone trace.
+    }
+
+    fn set_raster_sinks(&mut self, buffers: RasterBuffers) {
+        *self.raster.get_mut() = buffers;
+    }
+
+    fn raster_state(&self) -> [RasterSinkState; MAX_RASTER_SINKS] {
+        // SAFETY: sequential dispatch; `run_edges` isn't running.
+        unsafe { &*self.raster.get() }.state
+    }
+
+    fn raster_pixels(&self) -> &[u8] {
+        // SAFETY: as for `raster_state`.
+        unsafe { &(*self.raster.get()).pixels }
     }
 
     #[inline]
@@ -5774,7 +5863,7 @@ impl CosimBackend for CpuBackend {
                 }
             }
 
-            // ── CPU flash_model_step (mirror gpu_flash_model_step) ──────────
+            // ── CPU flash_model_step (mirror gpu_model_step) ──────────
             // For EACH memory: read its clk/csn/d_out from the OUTPUT slot and
             // step it one edge with the shared `jq_qspi_edge_step` (setup-delay
             // dual step, reset handling). Runs after simulate (output fresh) on
@@ -5804,6 +5893,8 @@ impl CosimBackend for CpuBackend {
                     let model = unsafe { &mut *inst.model.get() };
                     model.edge_step(clk != 0, csn != 0, d_out, self.flash_in_reset);
                 }
+                // SAFETY: sequential dispatch; nothing else borrows the buffers.
+                unsafe { &mut *self.raster.get() }.step_host(state);
             }
 
             // ── UART-TX decoder (ported from gpu_io_step, kernel_v1.metal ──
@@ -6052,10 +6143,15 @@ pub fn run_cosim_cpu(
 
 pub mod checkpoint;
 mod edge_skip;
+mod raster_sink;
 mod signal_stream;
+mod stream_socket;
 
 pub use edge_skip::EdgeSkipping;
+#[cfg(any(feature = "cuda", feature = "hip"))]
+use edge_skip::EMPTY_CONE;
 use edge_skip::{evaluated_edges, EdgeSkipPlan, PeripheralPins};
+use raster_sink::{RasterBuffers, RasterSinkState, RasterSinks, MAX_RASTER_SINKS};
 
 #[cfg(feature = "metal")]
 mod metal;

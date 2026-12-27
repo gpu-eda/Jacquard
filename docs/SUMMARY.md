@@ -16,6 +16,7 @@
 - [Timing Model Extensions](timing-model-extensions.md)
 - [Signal Tracing](signal-tracing.md)
 - [Bus Transaction Tracing](bus-tracing.md)
+- [Raster Sinks](raster-sinks.md)
 - [Cosim Perf Report](cosim-perf-report.md)
 - [Cosim Checkpoints](checkpoints.md)
 - [GPU Frame Capture](gpu-capture.md)

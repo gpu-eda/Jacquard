@@ -32,7 +32,7 @@ partitioning. Details are in [Results](#results).
 
 Each edge is 5 dependent dispatches on the C64: `state_prep`,
 `gpu_apply_flash_din`, two major stages of `simulate_v1_stage`, and
-`gpu_flash_model_step`. `gpu_io_step` runs only when a UART or bus trace is
+`gpu_model_step`. `gpu_io_step` runs only when a UART or bus trace is
 configured.
 
 The C64 post-CTS netlist has 6.2k flops, all positive-edge (`dffq`/`dffrnq`),
@@ -265,6 +265,24 @@ the colour-index bit order the July run left open.
 
 **Exit:** the C64 renders frames with no snapshot ring enabled; frame CRCs match
 across CPU and Metal; a golden-frame test in CI on a small fixture.
+
+**Built (2026-12-27)**, with these departures. The guide is
+[Raster sinks](../raster-sinks.md).
+
+- The outputs are a socket and a JSONL log of checksums. There's no PNG output, which
+  would have added a dependency. `scripts/raster_view.py` shows or saves the frames.
+- The CPU computes the CRC-32 when it reads a finished frame. It's the same value, without
+  a long loop on one GPU thread.
+- Each sink has a ring of eight frames in place of two, because one batch can finish more
+  than one small frame. Frames with too few pixels are counted and discarded in place of
+  being sent as `unstable`.
+- It runs in the memory kernel in place of the observe kernel, because that's the one that
+  steps models for skipped edges. A run with a raster sink therefore still skips them.
+
+On the C64 with the bring-up ROM, three frames in a row match the ROM's expected picture at
+every pixel checked: 64,000 in the display window and 450 in the border bands. The colour
+index bits are therefore in the order `chip_core.sv` gives. A PAL frame takes 2,515,968
+scheduler edges.
 
 ### Phase 7 — fewer edges (Tier 1)
 

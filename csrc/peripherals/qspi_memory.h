@@ -4,7 +4,7 @@
 //
 // The one source of the QSPI memory state machine (Decision 0023, issue #243).
 // It is included by:
-//   - csrc/kernel_v1.metal        (Metal: gpu_apply_flash_din, gpu_flash_model_step)
+//   - csrc/kernel_v1.metal        (Metal: gpu_apply_flash_din, gpu_model_step)
 //   - csrc/kernel_v1_impl.cuh     (CUDA and HIP: the same two kernels)
 //   - csrc/spiflash_model.cc      (host build behind the Rust `CppSpiFlash`)
 //
@@ -33,7 +33,6 @@
 #define JQ_PERIPHERALS_QSPI_MEMORY_H
 
 #include "jq_portable.h"
-#include "output_cone.h"
 
 // Max QSPI memory instances in one cosim (mirror MAX_QSPI_MEMS in
 // src/sim/cosim/mod.rs).
@@ -80,7 +79,7 @@ struct FlashDinParamsAll {
     struct FlashDinParams flashes[MAX_QSPI_MEMS];
 };
 
-// Per-instance params for gpu_flash_model_step. The host model uses only the
+// Per-instance params for gpu_model_step. The host model uses only the
 // QPI/RAM-mode fields and `flash_data_size`.
 struct FlashModelParams {
     uint32_t state_size;       // words per state slot
@@ -346,10 +345,6 @@ JQ_FN void jq_qspi_edge_step(
 
 // ── Buffer-level entry points (the GPU kernels call these) ──────────────────
 
-JQ_FN uint32_t jq_qspi_read_bit(JQ_DEVICE const uint32_t* slot, uint32_t pos) {
-    return (slot[pos >> 5] >> (pos & 31u)) & 1u;
-}
-
 // Copy a stepped state back to its buffer slot. `in_reset` is owned by the
 // host, which writes it between batches, so it is not written back.
 JQ_FN void jq_qspi_store(JQ_DEVICE struct FlashState* dst, JQ_THREAD const struct FlashState* src) {
@@ -381,36 +376,17 @@ JQ_FN void jq_qspi_model_step_all(
     for (uint32_t f = 0; f < params->n_flashes && f < MAX_QSPI_MEMS; f++) {
         JQ_CONSTANT const struct FlashModelParams* fm = &params->flashes[f];
         JQ_DEVICE const uint32_t* out_slot = states + fm->state_size;
-        const uint32_t clk = jq_qspi_read_bit(out_slot, fm->clk_out_pos);
-        const uint32_t csn = jq_qspi_read_bit(out_slot, fm->csn_out_pos);
+        const uint32_t clk = jq_read_bit(out_slot, fm->clk_out_pos);
+        const uint32_t csn = jq_read_bit(out_slot, fm->csn_out_pos);
         uint8_t d_out = 0u;
         for (uint32_t i = 0; i < 4u; i++) {
             const uint32_t pos = fm->d_out_pos[i];
             if (pos == JQ_QSPI_NONE) continue;
-            d_out |= (uint8_t)(jq_qspi_read_bit(out_slot, pos) << i);
+            d_out |= (uint8_t)(jq_read_bit(out_slot, pos) << i);
         }
         struct FlashState s = flash_state[f];
         jq_qspi_edge_step(&s, clk, csn, d_out, fm, flash_data + fm->data_offset);
         jq_qspi_store(&flash_state[f], &s);
-    }
-}
-
-// Step every memory for one evaluated edge and the `n_skipped` edges after it,
-// which change no flop (Decision 0028). The pins move once, when the logic
-// behind them sees the flop values that the evaluated edge wrote.
-JQ_FN void jq_qspi_model_step_skipping(
-    JQ_DEVICE uint32_t* states,
-    JQ_DEVICE struct FlashState* flash_state,
-    JQ_CONSTANT const struct FlashModelParamsAll* params,
-    JQ_DEVICE uint8_t* flash_data,
-    JQ_CONSTANT const uint32_t* cone,
-    uint32_t n_skipped
-) {
-    jq_qspi_model_step_all(states, flash_state, params, flash_data);
-    if (n_skipped == 0u) return;
-    jq_output_cone_eval(states, cone);
-    for (uint32_t i = 0; i < n_skipped; i++) {
-        jq_qspi_model_step_all(states, flash_state, params, flash_data);
     }
 }
 

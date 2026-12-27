@@ -115,7 +115,7 @@ impl CppSpiFlash {
         }
     }
 
-    /// One cosim edge, exactly as the GPU `gpu_flash_model_step` steps it: the
+    /// One cosim edge, exactly as the GPU `gpu_model_step` steps it: the
     /// setup-delay dual step on the design's post-edge outputs, and in reset
     /// only pin tracking with MISO held high. Returns the MISO nibble to drive
     /// on the next edge. Don't mix with [`Self::step`] on one model.
@@ -406,6 +406,10 @@ pub struct TestbenchConfig {
     /// UNIX socket. See `src/sim/cosim/signal_stream.rs`.
     #[serde(default)]
     pub signal_streams: Vec<SignalStreamConfig>,
+    /// Video outputs to assemble into frames on the GPU. See
+    /// `docs/raster-sinks.md`.
+    #[serde(default)]
+    pub raster_sinks: Vec<RasterSinkConfig>,
 }
 
 impl TestbenchConfig {
@@ -466,6 +470,25 @@ impl TestbenchConfig {
     /// uniform across peripherals.
     pub fn effective_bus_traces(&self) -> &[BusTraceConfig] {
         &self.bus_traces
+    }
+
+    /// Every net that a bus trace, signal stream or raster sink reads. They have
+    /// to be registered as observable before partitioning, so that they get
+    /// output-state slots.
+    pub fn observed_nets(&self) -> Vec<String> {
+        let mut nets: Vec<String> = (self.bus_traces.iter())
+            .flat_map(crate::sim::models::bus_trace::observed_net_names)
+            .collect();
+        for tap in &self.signal_streams {
+            nets.extend(tap.signals.iter().cloned());
+            if let StreamTrigger::Strobe(net) = &tap.trigger {
+                nets.push(net.clone());
+            }
+        }
+        for sink in &self.raster_sinks {
+            nets.extend(sink.nets().cloned());
+        }
+        nets
     }
 
     /// Return the configured signal-streaming taps. No legacy singular form;
@@ -698,6 +721,50 @@ pub struct SignalStreamConfig {
     /// When to emit a sample. Defaults to every scheduler edge.
     #[serde(default)]
     pub trigger: StreamTrigger,
+}
+
+/// A video output whose frames cosim assembles (observe-only). Every net is
+/// sampled on the rising edge of `strobe`. See `docs/raster-sinks.md`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RasterSinkConfig {
+    /// Name, used in logs and in the frame log.
+    pub name: String,
+    /// Net that rises once per pixel.
+    pub strobe: String,
+    /// Net that goes active once per line.
+    pub hsync: String,
+    /// Net that goes active once per frame.
+    pub vsync: String,
+    #[serde(default)]
+    pub hsync_active_low: bool,
+    #[serde(default)]
+    pub vsync_active_low: bool,
+    /// The pixel's bits, least significant first. At most 8.
+    pub data: Vec<String>,
+    /// Most pixels per line and lines per frame, blanking included. Anything
+    /// beyond is counted and dropped.
+    pub max_width: u32,
+    pub max_height: u32,
+    /// Frames with fewer pixels are discarded as sync noise. Defaults to half of
+    /// `max_width * max_height`.
+    #[serde(default)]
+    pub min_pixels: Option<u32>,
+    /// UNIX socket to send frames on. Cosim listens; a viewer connects.
+    #[serde(default)]
+    pub socket: Option<String>,
+    /// File to write one JSON line per frame to, with its checksum.
+    #[serde(default)]
+    pub frame_log: Option<String>,
+}
+
+impl RasterSinkConfig {
+    /// Every net the sink samples.
+    pub fn nets(&self) -> impl Iterator<Item = &String> {
+        [&self.strobe, &self.hsync, &self.vsync]
+            .into_iter()
+            .chain(&self.data)
+    }
 }
 
 /// When a [`SignalStreamConfig`] emits a sample. Serialized externally

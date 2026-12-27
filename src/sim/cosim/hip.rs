@@ -10,10 +10,10 @@
 //!      default stream with a single end-of-batch `synchronize()` (mirrors
 //!      Metal's `encode_and_commit_gpu_batch`), not a per-edge sync. Per edge:
 //!      `cosim_state_prep` → `gpu_apply_flash_din` →
-//!      `cosim_simulate_stage × num_major_stages` → `gpu_flash_model_step` →
+//!      `cosim_simulate_stage × num_major_stages` → `gpu_model_step` →
 //!      `gpu_io_step` (UART + bus capture) → `cosim_snapshot` (VCD ring).
 //!   3. UART/bus peripherals run on the GPU (`gpu_io_step`); the SPI flash FSM
-//!      runs on the GPU (`gpu_apply_flash_din` + `gpu_flash_model_step`, Stage C),
+//!      runs on the GPU (`gpu_apply_flash_din` + `gpu_model_step`, Stage C),
 //!      with the persistent `FlashState` device-resident. `drain_uart_tx` /
 //!      `drain_bus_beats` read the device ring buffers; `flash_d_i` /
 //!      `flash_debug_snapshot` read the device `FlashState`.
@@ -43,13 +43,15 @@ use crate::sim::setup::LoadedDesign;
 use crate::testbench::TestbenchConfig;
 use netlistdb::NetlistDB;
 
+use super::raster_sink::{RasterBuffers, RasterSinkState, MAX_RASTER_SINKS};
 use super::{
     build_bus_trace_params, build_flash_buffers_dev, build_wb_trace_params, channel_buf,
     evaluated_edges, host_bytes_to_dev, rd_u32, read_flash_debug, run_cosim_generic, slice_to_dev,
-    struct_to_dev, BitOp, BusTraceEntry, BusTraceLane, CosimBackend, CosimOpts, CosimResult,
-    EdgeSkipPlan, FlashDebug, GpioMapping, UartChannel, UartDecoderState, UartParams,
-    UartPerChannelConfig, WbTraceEntry, BUS_TRACE_CHANNEL_CAP, FLASH_STATE_D_I_OFF,
-    FLASH_STATE_IN_RESET_OFF, MAX_UARTS, UART_CHANNEL_CAP, WB_TRACE_CHANNEL_CAP,
+    struct_to_dev, words_to_dev, BitOp, BusTraceEntry, BusTraceLane, CosimBackend, CosimOpts,
+    CosimResult, EdgeSkipPlan, FlashDebug, GpioMapping, ModelStepBuffers, UartChannel,
+    UartDecoderState, UartParams, UartPerChannelConfig, WbTraceEntry, BUS_TRACE_CHANNEL_CAP,
+    EMPTY_CONE, FLASH_STATE_D_I_OFF, FLASH_STATE_IN_RESET_OFF, MAX_UARTS, UART_CHANNEL_CAP,
+    WB_TRACE_CHANNEL_CAP,
 };
 
 // ucc-generated universal bindings for the launchers in `csrc/kernel_v1.hip.cpp`
@@ -105,13 +107,14 @@ struct HipBackend {
     flash_din_params: UVec<u8>,
     /// `FlashModelParams` (const after `new`): clk/csn/d_out output positions.
     flash_model_params: UVec<u8>,
-    /// Firmware / QSPI-PSRAM backing store; read by `gpu_flash_model_step` and,
+    /// Firmware / QSPI-PSRAM backing store; read by `gpu_model_step` and,
     /// in RAM (writable) mode, written by the quad-write path — hence the
     /// `UnsafeCell` (the kernel takes a mutable `u8*`).
     flash_data: UnsafeCell<UVec<u8>>,
     // ── GPU peripheral IO buffers (Stage B), device-resident `UVec<u8>` ──────
-    /// The edges to skip, and the plan's cone in device memory.
-    edge_skip: Option<(EdgeSkipPlan, UVec<u32>)>,
+    /// The edges to skip.
+    edge_skip: Option<EdgeSkipPlan>,
+    model: ModelStepBuffers,
     /// Whether the netlist has a Wishbone bus that `gpu_io_step` traces.
     traces_wishbone: bool,
     /// `UartDecoderState[MAX_UARTS]`, persistent across edges.
@@ -374,6 +377,7 @@ impl CosimBackend for HipBackend {
             flash_model_params,
             flash_data: UnsafeCell::new(flash_data),
             edge_skip: None,
+            model: ModelStepBuffers::new(EMPTY_CONE.to_vec(), RasterBuffers::default(), DEVICE),
             traces_wishbone: wb.has_trace != 0,
             uart_state: UnsafeCell::new(uart_state),
             uart_params,
@@ -411,9 +415,20 @@ impl CosimBackend for HipBackend {
     }
 
     fn set_edge_skip_plan(&mut self, plan: EdgeSkipPlan) {
-        let mut cone: UVec<u32> = plan.cone.clone().into();
-        cone.as_mut_uptr(DEVICE);
-        self.edge_skip = Some((plan, cone));
+        self.model.cone = words_to_dev(plan.cone.clone(), DEVICE);
+        self.edge_skip = Some(plan);
+    }
+
+    fn set_raster_sinks(&mut self, buffers: RasterBuffers) {
+        self.model.set_raster(buffers, DEVICE);
+    }
+
+    fn raster_state(&self) -> [RasterSinkState; MAX_RASTER_SINKS] {
+        self.model.raster_state()
+    }
+
+    fn raster_pixels(&self) -> &[u8] {
+        self.model.raster_pixels()
     }
 
     fn traces_wishbone(&self) -> bool {
@@ -587,7 +602,10 @@ impl CosimBackend for HipBackend {
             *vcd_dev = UVec::<u32>::new_zeroed(batch * two_slot, DEVICE);
         }
 
-        let plan = self.edge_skip.as_ref().map(|(plan, _)| plan);
+        // SAFETY: sequential dispatch, as for the buffers above.
+        let raster_state = unsafe { &mut *self.model.raster_state.get() };
+        let raster_pixels = unsafe { &mut *self.model.raster_pixels.get() };
+        let plan = self.edge_skip.as_ref();
         for (e, n_skipped) in evaluated_edges(plan, schedule_offset, batch) {
             let sched_idx = (schedule_offset + e) % self.edges_per_period;
 
@@ -648,31 +666,25 @@ impl CosimBackend for HipBackend {
                 );
             }
 
-            // ── GPU flash model step (dual-step SPI FSM; sees SPI CLK after
-            // this edge). Mirrors the Metal order: simulate → flash_model_step.
+            // ── GPU model step (memories and raster sinks; sees SPI CLK after
+            // this edge). Mirrors the Metal order: simulate → model_step.
             // RAM (writable) mode has the kernel write `flash_data`, so it takes
             // a mutable `u8*` (interior mutability via the `UnsafeCell`).
             let flash_data = unsafe { &mut *self.flash_data.get() };
-            match &self.edge_skip {
-                // It also steps for the edges after this one that change no
-                // flop, which nothing else runs for (Decision 0028).
-                Some((_, cone)) if n_skipped > 0 => ucci_hip::gpu_flash_model_step_skipping(
-                    &mut *state,
-                    &mut *flash_state,
-                    &self.flash_model_params,
-                    &mut *flash_data,
-                    cone,
-                    n_skipped as u32,
-                    DEVICE,
-                ),
-                _ => ucci_hip::gpu_flash_model_step(
-                    &mut *state,
-                    &mut *flash_state,
-                    &self.flash_model_params,
-                    &mut *flash_data,
-                    DEVICE,
-                ),
-            }
+            // It also steps for the edges after this one that change no flop,
+            // which nothing else runs for (Decision 0028).
+            ucci_hip::gpu_model_step(
+                &mut *state,
+                &mut *flash_state,
+                &self.flash_model_params,
+                &mut *flash_data,
+                &self.model.cone,
+                n_skipped as u32,
+                &mut *raster_state,
+                &self.model.raster_params,
+                &mut *raster_pixels,
+                DEVICE,
+            );
 
             // ── GPU peripherals: UART + bus capture for this edge ───────────
             ucci_hip::gpu_io_step(

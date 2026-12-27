@@ -258,45 +258,32 @@ void gpu_apply_flash_din_hip(
   checkHipErrors(hipGetLastError());
 }
 
-// gpu_flash_model_step launcher (Stage C): dual-step SPI/QSPI FSM over the output
-// state slot; updates persistent FlashState. Single-block thread-0 kernel; runs
-// after simulate. FlashState (mutable) + FlashModelParams + 16 MiB firmware cross
-// FFI as untyped u8; cast here. Mirrors kernel_v1.cu gpu_flash_model_step_cuda.
-extern "C"
-void gpu_flash_model_step_hip(
-  u32 *states,
-  u8 *flash_state,
-  const u8 *flash_model_params,
-  u8 *flash_data        // writable in RAM mode; read-only for flash
-  )
-{
-  hipLaunchKernelGGL(gpu_flash_model_step, dim3(1), dim3(256), 0, (hipStream_t)0,
-                     states,
-                     (FlashState *)flash_state,
-                     (const FlashModelParamsAll *)flash_model_params,
-                     flash_data);
-  checkHipErrors(hipGetLastError());
-}
-
-// gpu_flash_model_step_skipping launcher: the step for this edge and the
+// gpu_model_step launcher: the memories and raster sinks, for this edge and the
 // `n_skipped` edges after it that aren't simulated (Decision 0028).
+// The structs cross FFI as untyped u8 and are cast here.
 extern "C"
-void gpu_flash_model_step_skipping_hip(
+void gpu_model_step_hip(
   u32 *states,
   u8 *flash_state,
   const u8 *flash_model_params,
   u8 *flash_data,
   const u32 *cone,
-  u32 n_skipped
+  u32 n_skipped,
+  u8 *raster_state,
+  const u8 *raster_params,
+  u8 *raster_pixels
   )
 {
-  hipLaunchKernelGGL(gpu_flash_model_step_skipping, dim3(1), dim3(1), 0, (hipStream_t)0,
+  hipLaunchKernelGGL(gpu_model_step, dim3(1), dim3(1), 0, (hipStream_t)0,
     states,
     (FlashState *)flash_state,
     (const FlashModelParamsAll *)flash_model_params,
     flash_data,
     cone,
-    n_skipped);
+    n_skipped,
+    (RasterSinkState *)raster_state,
+    (const RasterSinkParamsAll *)raster_params,
+    raster_pixels);
   checkHipErrors(hipGetLastError());
 }
 

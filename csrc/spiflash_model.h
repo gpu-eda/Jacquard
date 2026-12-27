@@ -31,7 +31,7 @@ int spiflash_load(SpiFlashModel* flash, const uint8_t* data, size_t len, size_t 
 // Returns: 4-bit data from flash to controller (MISO on bit 1 in single mode)
 uint8_t spiflash_step(SpiFlashModel* flash, int clk, int csn, uint8_t d_o);
 
-// Step one simulation edge exactly as the GPU gpu_flash_model_step does:
+// Step one simulation edge exactly as the GPU gpu_model_step does:
 // clk/csn/d_o are the design's outputs after the edge; the model applies the
 // setup-delay dual step (delayed CS# and data) and, while in_reset != 0, only
 // tracks the pins and holds MISO high. Returns the MISO nibble to drive on the

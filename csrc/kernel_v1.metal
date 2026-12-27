@@ -730,9 +730,9 @@ kernel void state_prep(
 //
 // Per-tick pipeline (all GPU, no CPU interaction):
 //   state_prep(fall) -> gpu_apply_flash_din -> simulate×N (fall)
-//   -> gpu_flash_model_step (sees SPI CLK after falling edge)
+//   -> gpu_model_step (sees SPI CLK after falling edge)
 //   -> state_prep(rise) -> gpu_apply_flash_din -> simulate×N (rise)
-//   -> gpu_flash_model_step (sees SPI CLK after rising edge)
+//   -> gpu_model_step (sees SPI CLK after rising edge)
 //   -> gpu_io_step (UART + bus trace)
 //   [repeat × K ticks]
 //   -> signal(batch_done)
@@ -748,7 +748,7 @@ kernel void state_prep(
 // csrc/peripherals/qspi_memory.h, shared with CUDA/HIP and the host model
 // (Decision 0023). These kernels only bind buffers and call it.
 
-#include "peripherals/qspi_memory.h"
+#include "peripherals/model_step.h"
 
 // gpu_apply_flash_din: drive each selected memory's MISO nibble (FlashState.d_i)
 // into the input state. Runs after each state_prep, before simulate.
@@ -762,32 +762,22 @@ kernel void gpu_apply_flash_din(
     jq_qspi_apply_din_all(states, flash_state, &params);
 }
 
-// gpu_flash_model_step: step every memory against the design's output state
-// (setup-delay dual step; see jq_qspi_edge_step). Runs twice per tick: after
-// the falling-edge simulate and after the rising-edge simulate.
-kernel void gpu_flash_model_step(
-    device u32* states [[buffer(0)]],
-    device FlashState* flash_state [[buffer(1)]],
-    constant FlashModelParamsAll& params [[buffer(2)]],
-    device uchar* flash_data [[buffer(3)]],
-    uint tid [[thread_position_in_threadgroup]]
-) {
-    if (tid != 0) return;
-    jq_qspi_model_step_all(states, flash_state, &params, flash_data);
-}
-
-// gpu_flash_model_step_skipping: gpu_flash_model_step for this edge and the
+// gpu_model_step: step the memories and the raster sinks for this edge and the
 // `n_skipped` edges after it, which change no flop and aren't simulated
-// (Decision 0028). Dispatched with one thread.
-kernel void gpu_flash_model_step_skipping(
+// (Decision 0028). Runs after each simulated edge. Dispatched with one thread.
+kernel void gpu_model_step(
     device u32* states [[buffer(0)]],
     device FlashState* flash_state [[buffer(1)]],
     constant FlashModelParamsAll& params [[buffer(2)]],
     device uchar* flash_data [[buffer(3)]],
     constant u32* cone [[buffer(4)]],
-    constant u32& n_skipped [[buffer(5)]]
+    constant u32& n_skipped [[buffer(5)]],
+    device RasterSinkState* raster_state [[buffer(6)]],
+    constant RasterSinkParamsAll& raster_params [[buffer(7)]],
+    device uchar* raster_pixels [[buffer(8)]]
 ) {
-    jq_qspi_model_step_skipping(states, flash_state, &params, flash_data, cone, n_skipped);
+    jq_model_step(states, flash_state, &params, flash_data, cone, n_skipped,
+                  raster_state, &raster_params, raster_pixels);
 }
 
 // ── UART Decoder State + Channel (ADR 0013: multi-instance) ─────────────────

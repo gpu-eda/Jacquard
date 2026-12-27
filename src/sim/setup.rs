@@ -429,7 +429,7 @@ pub fn load_design(args: &DesignArgs) -> LoadedDesign {
             &args.extra_observable_signals,
         );
         clilog::info!(
-            "bus-trace observables: registered {} signal(s), dropped {}",
+            "observed nets: registered {} signal(s), dropped {}",
             registered,
             dropped
         );

@@ -21,6 +21,8 @@ use metal::{
 use netlistdb::NetlistDB;
 use ulib::{AsUPtr, Device};
 
+use super::edge_skip::EMPTY_CONE;
+use super::raster_sink::{self, RasterBuffers, RasterSinkState, MAX_RASTER_SINKS};
 use super::{
     build_bus_trace_params, build_wb_trace_params, evaluated_edges, run_cosim_generic, BitOp,
     BusTraceLane, CosimBackend, CosimOpts, CosimResult, EdgeSkipPlan, FlashDebug, GpioMapping,
@@ -163,10 +165,8 @@ struct MetalSimulator {
     state_prep_pipeline: ComputePipelineState,
     /// Pipeline state for gpu_apply_flash_din kernel.
     gpu_apply_flash_din_pipeline: ComputePipelineState,
-    /// Pipeline state for gpu_flash_model_step kernel.
-    gpu_flash_model_step_pipeline: ComputePipelineState,
-    /// Pipeline state for gpu_flash_model_step_skipping kernel.
-    gpu_flash_model_step_skipping_pipeline: ComputePipelineState,
+    /// Pipeline state for gpu_model_step kernel.
+    gpu_model_step_pipeline: ComputePipelineState,
     /// Pipeline state for gpu_io_step kernel (UART + bus trace combined).
     gpu_io_step_pipeline: ComputePipelineState,
     /// Pipeline state for snapshot_copy (per-edge state → VCD ring slot).
@@ -232,19 +232,12 @@ impl MetalSimulator {
             .new_compute_pipeline_state_with_function(&flash_din_fn)
             .expect("Failed to create gpu_apply_flash_din pipeline");
 
-        let flash_step_fn = library
-            .get_function("gpu_flash_model_step", None)
-            .expect("Failed to get gpu_flash_model_step function");
-        let gpu_flash_model_step_pipeline = device
-            .new_compute_pipeline_state_with_function(&flash_step_fn)
-            .expect("Failed to create gpu_flash_model_step pipeline");
-
-        let flash_step_skipping_fn = library
-            .get_function("gpu_flash_model_step_skipping", None)
-            .expect("Failed to get gpu_flash_model_step_skipping function");
-        let gpu_flash_model_step_skipping_pipeline = device
-            .new_compute_pipeline_state_with_function(&flash_step_skipping_fn)
-            .expect("Failed to create gpu_flash_model_step_skipping pipeline");
+        let model_step_fn = library
+            .get_function("gpu_model_step", None)
+            .expect("Failed to get gpu_model_step function");
+        let gpu_model_step_pipeline = device
+            .new_compute_pipeline_state_with_function(&model_step_fn)
+            .expect("Failed to create gpu_model_step pipeline");
 
         let io_step_fn = library
             .get_function("gpu_io_step", None)
@@ -296,8 +289,7 @@ impl MetalSimulator {
             pipeline_state,
             state_prep_pipeline,
             gpu_apply_flash_din_pipeline,
-            gpu_flash_model_step_pipeline,
-            gpu_flash_model_step_skipping_pipeline,
+            gpu_model_step_pipeline,
             gpu_io_step_pipeline,
             snapshot_copy_pipeline,
             params_buffers,
@@ -496,31 +488,29 @@ impl MetalSimulator {
         encoder.dispatch_thread_groups(MTLSize::new(1, 1, 1), tpg);
     }
 
-    /// Encode a gpu_flash_model_step dispatch into `encoder`.
+    /// Encode a gpu_model_step dispatch into `encoder`.
     #[inline]
-    fn encode_flash_model_step(
+    fn encode_model_step(
         &self,
         encoder: &metal::ComputeCommandEncoderRef,
         states_buffer: &metal::Buffer,
         flash_state_buffer: &metal::Buffer,
         flash_model_params_buffer: &metal::Buffer,
         flash_data_buffer: &metal::Buffer,
-        skipped: Option<(&metal::Buffer, u32)>,
+        model: &ModelStepBuffers,
+        n_skipped: u32,
     ) {
-        let tpg = if let Some((cone_buffer, n_skipped)) = skipped {
-            encoder.set_compute_pipeline_state(&self.gpu_flash_model_step_skipping_pipeline);
-            encoder.set_buffer(4, Some(cone_buffer), 0);
-            encoder.set_bytes(5, 4, &n_skipped as *const u32 as *const _);
-            MTLSize::new(1, 1, 1)
-        } else {
-            encoder.set_compute_pipeline_state(&self.gpu_flash_model_step_pipeline);
-            MTLSize::new(256, 1, 1)
-        };
+        encoder.set_compute_pipeline_state(&self.gpu_model_step_pipeline);
         encoder.set_buffer(0, Some(states_buffer), 0);
         encoder.set_buffer(1, Some(flash_state_buffer), 0);
         encoder.set_buffer(2, Some(flash_model_params_buffer), 0);
         encoder.set_buffer(3, Some(flash_data_buffer), 0);
-        encoder.dispatch_thread_groups(MTLSize::new(1, 1, 1), tpg);
+        encoder.set_buffer(4, Some(&model.cone), 0);
+        encoder.set_bytes(5, 4, &n_skipped as *const u32 as *const _);
+        encoder.set_buffer(6, Some(&model.raster_state), 0);
+        encoder.set_buffer(7, Some(&model.raster_params), 0);
+        encoder.set_buffer(8, Some(&model.raster_pixels), 0);
+        encoder.dispatch_thread_groups(MTLSize::new(1, 1, 1), MTLSize::new(1, 1, 1));
     }
 
     /// Encode a gpu_io_step dispatch (UART + bus trace) into `encoder`.
@@ -585,14 +575,14 @@ impl MetalSimulator {
     ///      domains active at this scheduler edge)
     ///   2. gpu_apply_flash_din
     ///   3. simulate_v1_stage × num_stages
-    ///   4. gpu_flash_model_step (sees the SPI CLK after this edge)
+    ///   4. gpu_model_step (sees the SPI CLK after this edge)
     ///   5. gpu_io_step (UART + bus trace), skipped when `io_step_active` is
     ///      false: with no UART, Wishbone trace or bus trace configured the
     ///      kernel touches no state.
     ///   6. snapshot_copy into the VCD ring, when the ring is enabled
     ///
     /// Edges that change no flop encode nothing when `edge_skip` is set: the
-    /// edge before them steps the flash model for them too, in step 4
+    /// edge before them steps the models for them too, in step 4
     /// (Decision 0028).
     ///
     /// Every dispatch of the batch goes into ONE compute encoder with the
@@ -646,7 +636,8 @@ impl MetalSimulator {
         sram_xmask_buffer: &metal::Buffer,
         timing_constraints_buffer: Option<&metal::Buffer>,
         vcd_ring_buffer: Option<&metal::Buffer>,
-        edge_skip: Option<&(EdgeSkipPlan, metal::Buffer)>,
+        edge_skip: Option<&EdgeSkipPlan>,
+        model: &ModelStepBuffers,
     ) -> u64 {
         // Open the GPU capture window immediately before this batch's command
         // buffer is created, once the requested number of warm-up batches have
@@ -665,8 +656,7 @@ impl MetalSimulator {
         let snapshot_words = u32::try_from(snapshot_words).expect("snapshot exceeds u32 words");
 
         let encoder = cb.new_compute_command_encoder();
-        let plan = edge_skip.map(|(plan, _)| plan);
-        for (edge_offset, n_skipped) in evaluated_edges(plan, schedule_offset, batch_size) {
+        for (edge_offset, n_skipped) in evaluated_edges(edge_skip, schedule_offset, batch_size) {
             let sched_idx = (schedule_offset + edge_offset) % edges_per_period;
             let (ref edge_params, ref edge_ops) = schedule_buffers.edge_buffers[sched_idx];
 
@@ -696,15 +686,14 @@ impl MetalSimulator {
             }
 
             // Flash model + io_step after this edge.
-            let skipped = (edge_skip.filter(|_| n_skipped > 0))
-                .map(|(_, cone_buffer)| (cone_buffer, n_skipped as u32));
-            self.encode_flash_model_step(
+            self.encode_model_step(
                 encoder,
                 states_buffer,
                 flash_state_buffer,
                 flash_model_params_buffer,
                 flash_data_buffer,
-                skipped,
+                model,
+                n_skipped as u32,
             );
             if io_step_active {
                 self.encode_io_step(
@@ -787,6 +776,7 @@ impl MetalSimulator {
         bus_trace_params_buffer: &metal::Buffer,
         sram_xmask_buffer: &metal::Buffer,
         timing_constraints_buffer: Option<&metal::Buffer>,
+        model: &ModelStepBuffers,
     ) {
         // Use schedule position 0 for profiling (all patterns have same kernel cost).
         let (ref edge_prep_params_buffer, ref edge_ops_buffer) = schedule_buffers.edge_buffers[0];
@@ -819,13 +809,14 @@ impl MetalSimulator {
                     sram_xmask_buffer,
                 );
             }
-            self.encode_flash_model_step(
+            self.encode_model_step(
                 enc,
                 states_buffer,
                 flash_state_buffer,
                 flash_model_params_buffer,
                 flash_data_buffer,
-                None,
+                model,
+                0,
             );
             self.encode_io_step(
                 enc,
@@ -852,7 +843,7 @@ impl MetalSimulator {
         let mut time_state_prep = 0.0f64;
         let mut time_flash_din = 0.0f64;
         let mut time_simulate = 0.0f64;
-        let mut time_flash_step = 0.0f64;
+        let mut time_model_step = 0.0f64;
         let mut time_io_step = 0.0f64;
         let mut time_full_edge = 0.0f64;
 
@@ -913,22 +904,23 @@ impl MetalSimulator {
                 time_simulate += e - s;
             }
 
-            // gpu_flash_model_step — isolated
+            // gpu_model_step — isolated
             let cb3 = self.command_queue.new_command_buffer();
             Self::with_compute_encoder(cb3, |enc| {
-                self.encode_flash_model_step(
+                self.encode_model_step(
                     enc,
                     states_buffer,
                     flash_state_buffer,
                     flash_model_params_buffer,
                     flash_data_buffer,
-                    None,
+                    model,
+                    0,
                 );
             });
             cb3.commit();
             cb3.wait_until_completed();
             let (s, e) = gpu_times(cb3);
-            time_flash_step += e - s;
+            time_model_step += e - s;
 
             // gpu_io_step — isolated
             let cb4 = self.command_queue.new_command_buffer();
@@ -963,7 +955,7 @@ impl MetalSimulator {
         let n = num_ticks as f64;
 
         let total_isolated =
-            time_state_prep + time_flash_din + time_simulate + time_flash_step + time_io_step;
+            time_state_prep + time_flash_din + time_simulate + time_model_step + time_io_step;
 
         let print_kernel = |name: &str, t: f64| {
             let us = t / n * 1e6;
@@ -979,7 +971,7 @@ impl MetalSimulator {
         print_kernel("state_prep", time_state_prep);
         print_kernel("gpu_apply_flash_din", time_flash_din);
         print_kernel("simulate_v1_stage", time_simulate);
-        print_kernel("gpu_flash_model_step", time_flash_step);
+        print_kernel("gpu_model_step", time_model_step);
         print_kernel("gpu_io_step", time_io_step);
         println!(
             "  {:<36} {:>8.2}μs/edge",
@@ -1005,8 +997,8 @@ impl MetalSimulator {
         );
         println!(
             "  IO model kernels total:       {:>8.2}μs/edge  ({:.1}%)",
-            (time_flash_din + time_flash_step + time_io_step) / n * 1e6,
-            100.0 * (time_flash_din + time_flash_step + time_io_step) / total_isolated
+            (time_flash_din + time_model_step + time_io_step) / n * 1e6,
+            100.0 * (time_flash_din + time_model_step + time_io_step) / total_isolated
         );
         println!(
             "  State prep total:             {:>8.2}μs/edge  ({:.1}%)",
@@ -1085,8 +1077,9 @@ struct MetalBackend {
     sim: MetalSimulator,
     /// Set once by `init_schedule`; `None` until then.
     schedule: Option<ScheduleBuffers>,
-    /// The edges to skip, and the plan's cone as a GPU buffer.
-    edge_skip: Option<(EdgeSkipPlan, metal::Buffer)>,
+    /// The edges to skip.
+    edge_skip: Option<EdgeSkipPlan>,
+    model: ModelStepBuffers,
     /// Whether the netlist has a Wishbone bus that `gpu_io_step` traces.
     traces_wishbone: bool,
     state_size: usize,
@@ -1665,6 +1658,35 @@ impl MetalBackend {
     }
 }
 
+/// The buffers that only `gpu_model_step` uses.
+struct ModelStepBuffers {
+    /// The skip plan's cone, or an empty one.
+    cone: metal::Buffer,
+    raster_params: metal::Buffer,
+    raster_state: metal::Buffer,
+    raster_pixels: metal::Buffer,
+}
+
+impl ModelStepBuffers {
+    fn new(device: &metal::Device, cone: metal::Buffer, raster: &RasterBuffers) -> Self {
+        Self {
+            cone,
+            raster_params: shared_buffer(device, std::slice::from_ref(&raster.params)),
+            raster_state: shared_buffer(device, &raster.state),
+            raster_pixels: shared_buffer(device, &raster.pixels),
+        }
+    }
+}
+
+/// A shared buffer holding a copy of `data`.
+fn shared_buffer<T: Copy>(device: &metal::Device, data: &[T]) -> metal::Buffer {
+    device.new_buffer_with_data(
+        data.as_ptr() as *const _,
+        std::mem::size_of_val(data) as u64,
+        MTLResourceOptions::StorageModeShared,
+    )
+}
+
 impl CosimBackend for MetalBackend {
     /// Fat constructor (ADR 0017 Layer 1/2; Phase 1 step 3b-ii-a/b). Assembles
     /// the full Metal backend: `MetalSimulator::new` → `build_state_buffers` →
@@ -1770,10 +1792,16 @@ impl CosimBackend for MetalBackend {
             )
         };
         let io_step_active = n_uarts > 0 || traces_wishbone || traces_buses;
+        let model = ModelStepBuffers::new(
+            &simulator.device,
+            shared_buffer(&simulator.device, &EMPTY_CONE),
+            &RasterBuffers::default(),
+        );
         let backend = MetalBackend {
             sim: simulator,
             schedule: None,
             edge_skip: None,
+            model,
             traces_wishbone,
             state_size,
             sram_len: script.sram_storage_size as usize,
@@ -1851,6 +1879,7 @@ impl CosimBackend for MetalBackend {
             &self.bus_trace_params_buffer,
             &self.sram_xmask_buffer,
             self.timing_constraints_buffer.as_ref(),
+            &self.model,
         );
     }
 
@@ -1883,12 +1912,21 @@ impl CosimBackend for MetalBackend {
     }
 
     fn set_edge_skip_plan(&mut self, plan: EdgeSkipPlan) {
-        let cone = self.sim.device.new_buffer_with_data(
-            plan.cone.as_ptr() as *const _,
-            std::mem::size_of_val(plan.cone.as_slice()) as u64,
-            MTLResourceOptions::StorageModeShared,
-        );
-        self.edge_skip = Some((plan, cone));
+        self.model.cone = shared_buffer(&self.sim.device, &plan.cone);
+        self.edge_skip = Some(plan);
+    }
+
+    fn set_raster_sinks(&mut self, buffers: RasterBuffers) {
+        let cone = self.model.cone.clone();
+        self.model = ModelStepBuffers::new(&self.sim.device, cone, &buffers);
+    }
+
+    fn raster_state(&self) -> [RasterSinkState; MAX_RASTER_SINKS] {
+        raster_sink::state_from_bytes(metal_buffer_bytes(&self.model.raster_state))
+    }
+
+    fn raster_pixels(&self) -> &[u8] {
+        metal_buffer_bytes(&self.model.raster_pixels)
     }
 
     fn traces_wishbone(&self) -> bool {
@@ -2185,6 +2223,7 @@ impl CosimBackend for MetalBackend {
             self.timing_constraints_buffer.as_ref(),
             self.vcd_ring.as_ref(),
             self.edge_skip.as_ref(),
+            &self.model,
         )
     }
 

@@ -1,0 +1,39 @@
+{
+  "netlist_path": "tests/raster_sink/dut_synth.gv",
+  "clock_gpio": 0,
+  "reset_gpio": 1,
+  "reset_active_high": false,
+  "reset_cycles": 4,
+  "num_cycles": 3000,
+  "clock_period_ps": 10000,
+  "raster_sinks": [
+    {
+      "name": "video",
+      "strobe": "strobe",
+      "hsync": "hsync_n",
+      "hsync_active_low": true,
+      "vsync": "vsync",
+      "data": ["pixel[0]", "pixel[1]", "one", "pixel[2]", "pixel[3]"],
+      "max_width": 32,
+      "max_height": 16,
+      "min_pixels": 200,
+      "frame_log": "target/test-out/raster_frames.jsonl"
+    },
+    {
+      "name": "cropped",
+      "strobe": "strobe",
+      "hsync": "hsync_n",
+      "hsync_active_low": true,
+      "vsync": "vsync",
+      "data": ["pixel[0]", "pixel[1]"],
+      "max_width": 20,
+      "max_height": 10,
+      "min_pixels": 128,
+      "frame_log": "target/test-out/raster_frames_cropped.jsonl"
+    }
+  ],
+  "port_mapping": {
+    "inputs": { "0": "clk", "1": "rst_n" },
+    "outputs": {}
+  }
+}
