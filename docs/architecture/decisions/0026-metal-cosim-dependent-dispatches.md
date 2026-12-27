@@ -27,20 +27,22 @@ an M4 Pro with macOS 27.3:
 | `threadgroup_barrier` inside one 256-thread threadgroup | 32 ns |
 
 The C64 tapeout had 5 dispatches per edge: two stage dispatches of 64 threadgroups and
-three small kernels of one. At these costs they came to about 4.7 µs per edge. The
-[throughput plan](../../plans/small-design-cosim-throughput.md#dispatch-cost-on-the-c64-2026-12-27)
-timed the C64 with the three small dispatches skipped:
+three small kernels of one. At these costs they came to about 4.7 µs per edge.
+Prototypes measured two ways to issue fewer, with the C64's output unchanged. The
+details are in the [throughput plan](../../plans/small-design-cosim-throughput.md#dispatch-cost-on-the-c64-2026-12-27).
 
-| Kernel | All dispatches | Small dispatches skipped |
+| Dispatches per edge | Current kernel | Prototype without timing and X work |
 |---|---|---|
-| Current | 33.9 µs/edge | 26.5 µs/edge |
-| Prototype without timing and X work | 24.2 µs/edge | 17.0 µs/edge |
+| 5, unmerged | 33.5 µs/edge | 23.8 µs/edge |
+| 3, small kernels merged into one dispatch | 32.0 µs/edge | 22.0 µs/edge |
+| 2, small kernels folded into the last stage | 31.2 µs/edge | 22.3 µs/edge |
 
 ## Decision
 
-- Metal cosim cuts dispatch overhead by issuing fewer dispatches. The small kernels
-  move into the stage kernels: `state_prep` and flash din at the head of the first
-  stage, the flash step and `gpu_io_step` at the tail of the last.
+- Metal cosim merges its small kernels into one dispatch per edge. It runs after the
+  last major stage: the flash step and `gpu_io_step` for the current edge, then
+  `state_prep` and flash din for the next one. The first edge of a batch prepares its
+  own inputs.
 - Dependent dispatches stay between major stages. Metal cosim does not get a
   persistent kernel that spans several threadgroups.
 - A persistent kernel confined to one threadgroup stays open for designs with one
@@ -48,28 +50,35 @@ timed the C64 with the three small dispatches skipped:
 
 ## Consequences
 
-- On the C64, folding removes 3 of 5 dispatches per edge and saves an estimated
-  2.6–7 µs. The low end is the launch cost of three dispatches. The high end is the
-  time saved by skipping them, which folding can't reach in full because their work
-  still runs.
-- Folding needs the callable peripheral models from Phase 3 of the
-  [throughput plan](../../plans/small-design-cosim-throughput.md).
-- Each major stage still costs one dispatch per edge, about 1 µs.
+- The C64 goes from 5 dispatches per edge to 3. The prototype saved 1.6 µs per edge on
+  the current kernel and 1.8 µs without timing and X work.
+- Merging works for any partitioning, because nothing else runs during the merged
+  dispatch.
+- The small kernels' own work remains, about 5 µs per edge on the C64.
+- A snapshot of an edge has to be taken before the merged dispatch, which overwrites
+  that edge's inputs.
 - Cosim takes on no co-residency limit, spin watchdog or dependence on undocumented
   memory ordering.
-- The evidence is from one M4 Pro and one design. CUDA and HIP were not measured, and
-  this record does not cover them.
+- The evidence is from one M4 Pro and one design with no UART or bus trace, so merging
+  `gpu_io_step` is untested. CUDA and HIP were not measured, and this record does not
+  cover them.
 - Two results would reopen the question: an Apple GPU where a grid barrier is much
   cheaper than a dependent dispatch, or a documented Metal guarantee for ordering
   and co-residency across threadgroups.
 
 ## Alternatives rejected
 
-- **Persistent kernel across threadgroups.** It would save at most about 1.2 µs of the
-  C64's 33.9 µs per edge, and about 0.7 µs once folding leaves two dispatches. At 64
-  threadgroups with a fence it would save nothing. Plain stores reached other
-  threadgroups only when the kernel contained a device-scope fence, an effect Metal
-  doesn't document. Every run timed out at 248 threadgroups.
+- **Folding the small kernels into the stage kernels.** Folding into the last stage was
+  0.8 µs per edge faster than merging on the current kernel, and no faster without
+  timing and X work. It works only when the last stage has one partition. Running
+  `state_prep` at the head of the first stage would need a barrier across
+  threadgroups, because every partition reads the state it writes.
+- **Persistent kernel across threadgroups.** From the costs above, it would save at
+  most about 1.2 µs of the C64's 33.5 µs per edge, and about 0.8 µs once merging
+  leaves three dispatches. At 64 threadgroups with a fence it would save nothing.
+  Plain stores reached other threadgroups only when the kernel contained a
+  device-scope fence, an effect Metal doesn't document. Every run timed out at 248
+  threadgroups.
 - **Merging encoders to save GPU time.** One serial encoder cost the same GPU time
   per dispatch as one encoder each.
 
@@ -77,5 +86,5 @@ timed the C64 with the three small dispatches skipped:
 
 - **Implemented:** the dependent dispatches, in `encode_and_commit_gpu_batch`
   (`src/sim/cosim/metal.rs`).
-- **Not built:** folding the small kernels, which is Phase 4 of the
+- **Not built:** merging the small kernels, which is Phase 4 of the
   [throughput plan](../../plans/small-design-cosim-throughput.md).

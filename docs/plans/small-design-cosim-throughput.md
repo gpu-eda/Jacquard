@@ -62,8 +62,8 @@ schedule it:
 
 ## Phases
 
-Phases 1, 2, 3 and 5 are independent and can run in parallel. Phase 4's kernel
-folding needs Phase 3's shared header, and Phase 6 needs Phase 3.
+Phases 1, 2, 3 and 5 are independent and can run in parallel. Phase 4's merged
+kernel should use Phase 3's shared header, and Phase 6 needs Phase 3.
 
 ### Phase 0 — baseline
 
@@ -118,9 +118,8 @@ single-threadgroup persistent, or staying with dispatches. Done: see
 
 The QSPI flash model is hand-written three times
 ([#243](https://github.com/gpu-eda/Jacquard/issues/243)), and bug #222 was the
-same bug in all three. Phase 4's kernel folding makes this a blocker, because
-the peripherals must be functions called from the stage kernels, not separate
-dispatches.
+same bug in all three. Phase 4's merged kernel makes this a blocker, because
+the peripherals must be functions called from one kernel, not separate dispatches.
 
 The approach, from a December 2026 survey of single-source GPU tools: one
 portable C++ header per peripheral, included by the Metal kernel, the shared
@@ -161,10 +160,9 @@ single-threadgroup persistent kernel replaces each boundary with a ~32 ns
 `threadgroup_barrier`, but serialises the partitions onto one core. It pays off
 only for designs that fit in one partition. The C64 has 13.
 
-Script bandwidth was the first hypothesis for that time, and the profile in
-[Results](#results) killed it. The time
-is about 2 µs per boomerang stage on the critical path, spent on barriers and
-the shuffle gather. Steps:
+The [breakdown](#where-an-edges-time-goes-2026-12-27) of the kernel without timing and
+X work splits its 23.8 µs/edge into about 8 µs in the boomerang stage loop, about 7 µs
+in the three small kernels, and about 8 µs in the rest of the stage kernels. Steps:
 
 - **Compile out timing and X work when a run doesn't use it.** Build a kernel
   variant without arrival tracking and X-propagation, and select it when both are
@@ -173,6 +171,16 @@ the shuffle gather. Steps:
   This comes first because it is the largest measured gain and leaves the
   algorithm alone. Metal function constants are the likely mechanism. CUDA and
   HIP share the same per-stage work and need their own measurement.
+- **Merge the small kernels into one dispatch.** After the last stage, one threadgroup
+  runs the flash step, then `state_prep` and flash din for the next edge. A prototype
+  saved 1.8 µs/edge on top of the kernel variant, with identical output
+  ([Results](#dispatch-cost-on-the-c64-2026-12-27)). It should use Phase 3's shared
+  peripheral code.
+- **Cut the small kernels' own work.** About 5 µs/edge remains after merging.
+  `state_prep` copies the whole output state into the input state on every edge, so
+  that copy is the first thing to examine.
+- **Cut the stage kernels' fixed cost.** The 8 µs outside the stage loop covers launch,
+  global reads, SRAM access and writeout. It needs its own breakdown.
 - **Cut the per-stage latency.** Fewer barriers per stage, and a gather that
   issues fewer threadgroup-memory loads per thread, for example more bits per
   load or a wider tree level per barrier.
@@ -180,17 +188,11 @@ the shuffle gather. Steps:
   `--num-blocks` to at least the partition count), prefer two major stages, and
   give the partitioner a depth objective so partitions are shallower rather than
   only fewer.
-- **Fold the small kernels into the stage kernels.** `state_prep` and
-  `gpu_apply_flash_din` can run at the head of stage 0, and the flash step and
-  `gpu_io_step` at the tail of the last stage. On the C64, where Phase 1 already
-  skips `gpu_io_step`, that removes 3 of the 5 dependent dispatches and saves an
-  estimated 2.6–7 µs ([Results](#dispatch-cost-on-the-c64-2026-12-27)). It needs
-  Phase 3's callable peripherals.
 - **Single-threadgroup persistent kernel** as an opt-in for
   one-partition designs. Untested.
 
-The variant and folding together put the C64 at an estimated 17–22 µs/edge. Getting below that means cutting the remaining
-per-stage latency.
+The first two steps together measured 22.0 µs/edge on the C64, about 1/2800 of real
+time.
 
 **Exit:** C64 edges/s against Phase 1, measured on a quiet machine;
 equivalence unchanged.
@@ -258,8 +260,8 @@ Requirements:
 - **Golden frames.** The per-frame CRC lets a test assert frame N's checksum
   without storing images. It's computed sequentially by the one thread closing the
   frame, so it's identical on every backend.
-- **No extra dispatch.** It runs in the existing observe kernel, and is folded
-  into the last stage kernel after Phase 4.
+- **No extra dispatch.** It runs in the existing observe kernel, which becomes
+  part of the merged small-kernel dispatch after Phase 4.
 - **Single source.** Written in the Phase 3 header from the start.
 - **Plural config** (`raster_sinks`), resolving nets through the same
   `resolve_to_state_pos` path the signal-stream tap uses.
@@ -303,7 +305,7 @@ Each lands as a Proposed record before the code that implements it.
 | Decision | Phase | Form |
 |---|---|---|
 | Peripherals single-sourced in a portable C++ header; restricted Rust generates it later | 3 | Amends [Decision 0017](../architecture/decisions/0017-cosim-execution-model.md) Tier 3 |
-| Keep dependent dispatches on Metal; fold the small kernels; no multi-threadgroup persistent kernel | 4 | [Decision 0026](../architecture/decisions/0026-metal-cosim-dependent-dispatches.md), Proposed |
+| Keep dependent dispatches on Metal; merge the small kernels; no multi-threadgroup persistent kernel | 4 | [Decision 0026](../architecture/decisions/0026-metal-cosim-dependent-dispatches.md), Proposed |
 | Selecting a kernel variant without timing and X work | 4 | New record |
 | Single-threadgroup persistent kernel, if built | 4 | New record |
 | Traces from checkpoints and replay; live consumers become GPU device models | 5 | New record; narrows [Decision 0022](../architecture/decisions/0022-flow-controlled-io.md)'s per-tap projection to a fallback |
@@ -371,39 +373,13 @@ its 37.4 and 55.1 µs/edge are within 1% of the "before" column.
 Before-and-after comparisons can also run on an M2 with 10 GPU cores, where five
 identical runs agreed within 0.3%. Headline numbers stay on the M4 Pro.
 
-### Phase 4 profile: where a boomerang stage's 2 µs goes
-
-A standalone harness ran the real `simulate_v1_stage` on synthetic scripts of the
-C64's shape, about 124 KB per partition and 1.74 MB per edge. Script bandwidth is
-not the limit. Fourteen threadgroups reading one shared script cost the same as
-fourteen distinct ones, and one threadgroup costs the same as fourteen or twenty.
-Cost rises only past one threadgroup per core.
-
-Removing parts of the per-stage loop in copies of the kernel attributed the
-~2.2 µs per stage as follows. The shares overlap.
-
-| Removed | µs per stage | Share |
-|---|---|---|
-| nothing | 2.20 | — |
-| the 5 script loads (`read_vec4`) | 1.87 | ~15% |
-| the 5 `threadgroup_barrier`s | 1.27 | ~42% |
-| the shuffle gather (32 threadgroup-memory loads per thread) | 1.16 | ~47% |
-
-Each stage is latency inside one threadgroup on one core: barriers, plus the
-number of threadgroup-memory loads the gather issues. Bank conflicts made no
-difference.
-
-The harness kept arrival tracking and X writes in place, so these shares need
-re-measuring on the reduced kernel. The current source has 7 barriers per stage,
-not the 5 in the table. Whether the harness removed all of them is unknown.
-
 ### Hardware profile and kernel variants (2026-12-27)
 
 `gpudebug` (Xcode 27.3) profiled 40 captured C64 edges on the M4 Pro, with no
 snapshot consumer and deterministic partitioning (12 + 1 partitions, depth 4).
 `simulate_v1_stage` takes about 90% of GPU time, `state_prep` 5% and the two flash
 kernels 5%. ALU utilisation is under 3% and kernel occupancy about 3%, which
-agrees with the conclusion that latency is the limit. The command-line profile
+suggests that latency is the limit rather than throughput. The command-line profile
 gives costs per shader and per dispatch, not per source line.
 
 The kernel computes arrival times and writes the X arrays on every stage, even
@@ -426,20 +402,51 @@ have not run on the variants.
 
 ### Dispatch cost on the C64 (2026-12-27)
 
-These runs timed the C64 with its three small dispatches skipped: `state_prep`,
-`gpu_apply_flash_din` and `gpu_flash_model_step`. The simulation results are wrong
-without them, so the runs give timing only. M4 Pro, macOS 27.3, no snapshot consumer,
-50k edges, median of three interleaved runs:
+Prototypes cut the C64's 5 dispatches per edge in two ways:
+
+- **Merged:** one dispatch after the last stage runs the flash step, then `state_prep`
+  and flash din for the next edge. That leaves 3 dispatches.
+- **Folded:** the last stage's threadgroup does the same work itself, leaving 2. It
+  works only when the last major stage has one partition, as the C64's does.
+
+M4 Pro, macOS 27.3, no snapshot consumer, 50k edges, median of three interleaved runs:
 
 | Configuration | Current kernel (µs/edge) | No timing or X work (µs/edge) |
 |---|---|---|
-| 64 blocks, the default | 33.9 | 24.2 |
-| 64 blocks, small dispatches skipped | 26.5 | 17.0 |
-| 20 blocks | 33.8 | 23.9 |
-| 13 blocks, one per partition | 33.5 | 23.9 |
+| 5 dispatches, as today | 33.5 | 23.8 |
+| Merged, 3 dispatches | 32.0 | 22.0 |
+| Folded, 2 dispatches | 31.2 | 22.3 |
+| Small kernels skipped, timing only | 26.5 | 17.0 |
 
-Skipping the small dispatches saves about 7 µs. That is the most folding can save,
-because the folded work still has to run. The launches alone account for about 2.6 µs,
-from the 0.87 µs per single-threadgroup dispatch in
-[the spike](../architecture/decisions/spikes/metal-grid-barrier.md). Fewer blocks made
-no clear difference: the gaps are about the size of the spread between runs.
+Runs of one configuration differed by up to 0.6 µs, apart from one skipped run that was
+3 µs slower. On the kernel without timing and X work, merged and folded are within that
+spread of each other. Both prototypes gave the same output VCD as
+today's code over 100k edges. That covers one design's top-level outputs. The cosim
+fixtures, UART and bus tracing have not run on the prototypes.
+
+Skipping the small kernels gives wrong results, so that row is timing only. It shows
+that their own work is most of their cost: about 5 µs/edge remains after merging.
+
+Running with 13 or 20 blocks instead of the default 64 made no clear difference.
+
+### Where an edge's time goes (2026-12-27)
+
+These variants remove one part of the boomerang stage loop from the kernel without
+timing and X work. Their results are wrong on purpose. Same setup as above, 23.8 µs/edge
+with nothing removed:
+
+| Removed | µs/edge | Saved |
+|---|---|---|
+| shuffle gather | 20.5 | 3.3 |
+| barriers | 21.1 | 2.8 |
+| AND tree | 22.1 | 1.8 |
+| script loads | 23.5 | 0.4 |
+| the whole stage loop | 15.5 | 8.3 |
+
+The loop has 5 barriers in the source. One sits in a 3-pass loop, so 7 run per stage.
+The critical path is 7 boomerang stages over the two major stages, so a stage costs
+about 1.2 µs.
+
+The other 15.5 µs is outside the loop. The small kernels account for about 7 µs of it,
+from the skipped row above. The remaining 8 µs or so is the stage kernels' launch,
+global reads, SRAM access and writeout, which these runs don't separate.

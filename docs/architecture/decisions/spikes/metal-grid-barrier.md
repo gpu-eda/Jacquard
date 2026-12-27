@@ -153,18 +153,17 @@ memory, and it costs the same as a `mem_threadgroup` barrier at 256 threads. A
 The C64 figures here are measured on the same machine and OS. They are in the
 [throughput plan](../../../plans/small-design-cosim-throughput.md#dispatch-cost-on-the-c64-2026-12-27).
 
-**Fold the small kernels first.** The C64 tapeout has 5 dependent dispatches per
+**Merge the small kernels first.** The C64 tapeout has 5 dependent dispatches per
 edge: two stage dispatches of 64 threadgroups and three small kernels of one. At the
-part 1 costs that is about 4.7 µs per edge. Cosim timed with the three small
-dispatches skipped was 7.4 µs per edge faster, out of 33.9. Folding them into the
-stage kernels can't save more than that, because their work still has to run. The
-three launches alone cost about 2.6 µs, so the estimate is 2.6–7 µs.
+part 1 costs that is about 4.7 µs per edge. A cosim prototype that merged the three
+small kernels into one dispatch saved 1.6 µs of 33.5 µs per edge, close to the 1.7 µs
+that part 1 predicts for two fewer dispatches.
 
 **A multi-threadgroup persistent kernel buys little on M4 Pro.** At 13 threadgroups,
 one per C64 partition, the cheapest correct barrier is 0.70 µs. Using it for all five
 boundaries would save about 1.2 µs per edge. At 64 threadgroups with a fence, the
-barrier costs 1.02 µs and saves nothing. Once folding leaves two dispatches, the most
-it could save is about 0.7 µs. In exchange it adds a co-residency limit, a spin
+barrier costs 1.02 µs and saves nothing. Once merging leaves three dispatches, the most
+it could save is about 0.8 µs. In exchange it adds a co-residency limit, a spin
 watchdog, and a choice between an all-atomic payload and a fence whose effect on plain
 stores Metal doesn't document.
 

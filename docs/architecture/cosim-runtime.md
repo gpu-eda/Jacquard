@@ -182,7 +182,7 @@ Decided but not yet built:
   adaptive commit window replacing the fixed `BATCH_SIZE`, per-tap projection, a
   socket reactor, and a CPU→GPU input pipe. Proposed in
   [Decision 0022](decisions/0022-flow-controlled-io.md); nothing built.
-- **Folding the small Metal kernels into the stage kernels**, so each edge has fewer
+- **Merging the small Metal kernels into one dispatch**, so each edge has fewer
   dependent dispatches. Proposed in
   [Decision 0026](decisions/0026-metal-cosim-dependent-dispatches.md); nothing built.
 - **Tier 3 single-source peripherals** — one peripheral definition compiled to
