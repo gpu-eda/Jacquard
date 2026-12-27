@@ -36,10 +36,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-c9aaa186.js";
+            window.path_to_searchindex_js = "../../searchindex-a81c99e1.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-8855019c.js"></script>
+        <script src="../../toc-3083b4bb.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -190,10 +190,10 @@ this record narrows its per-tap projection to a fallback), <a href="0013-plural-
 <a href="../../plans/small-design-cosim-throughput.html">small-design cosim throughput plan</a>
 (Phase 5).</p>
 <h2 id="implementation-status"><a class="header" href="#implementation-status">Implementation status</a></h2>
-<p>Accepted 2026-12-27. Nothing here is on <code>main</code> yet.
-<a href="https://github.com/gpu-eda/Jacquard/pull/266">#266</a> adds checkpoint and restore. Its
-design check does not cover the logic yet, and must before it merges. The override log,
-replay of a window and the raster sink are unbuilt.</p>
+<p>Accepted 2026-12-27. Checkpoint and restore are built
+(<a href="https://github.com/gpu-eda/Jacquard/pull/266">#266</a>). A restore is refused if the run
+traces different nets from the one that wrote the checkpoint, which replay has to lift.
+The override log, replay of a window and the raster sink are unbuilt.</p>
 <h2 id="context"><a class="header" href="#context">Context</a></h2>
 <p>Every trace consumer in cosim rode on one mechanism. When an output VCD, a
 stimulus VCD or a signal-stream tap was configured, each edge blitted the whole

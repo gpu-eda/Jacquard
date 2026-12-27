@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-c9aaa186.js";
+            window.path_to_searchindex_js = "searchindex-a81c99e1.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-8855019c.js"></script>
+        <script src="toc-3083b4bb.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -3384,6 +3384,113 @@ look ~88% idle when device timestamps show it ~88% <strong>busy</strong>. Comman
 timestamps cost nothing and are the trustworthy signal for steady-state
 throughput; reserve full traces for one-off per-dispatch investigation
 (see <code>docs/gpu-capture.md</code>).</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="cosim-checkpoints"><a class="header" href="#cosim-checkpoints">Cosim Checkpoints</a></h1>
+<p><code>jacquard cosim</code> can save the full simulation state at chosen edges and resume a
+later run from one of those saves. A design that takes hours to boot to the point
+you care about pays for the boot once. Every later run starts from the
+checkpoint.</p>
+<p>The design is <a href="#decision-0024--cosim-traces-from-checkpoints-and-replay">Decision 0024</a>. How the runtime captures
+and restores state is under “Checkpoints” in
+<a href="#checkpoints">Cosim runtime</a>.</p>
+<h2 id="taking-a-checkpoint"><a class="header" href="#taking-a-checkpoint">Taking a checkpoint</a></h2>
+<pre><code class="language-sh">jacquard cosim design.v --config sim_config.json \
+    --max-clock-edges 100000 \
+    --checkpoint-out ready.ckpt --checkpoint-at 100000
+</code></pre>
+<ul>
+<li><strong><code>--checkpoint-out &lt;PATH&gt;</code></strong> names the checkpoint directory.</li>
+<li><strong><code>--checkpoint-at &lt;EDGE&gt;</code></strong> takes a checkpoint after that many scheduler
+edges. Repeat it, or give a comma-separated list, for several.</li>
+<li><strong><code>--checkpoint-every &lt;N&gt;</code></strong> takes one every N edges, at N, 2N, 3N and so on.</li>
+</ul>
+<p>Edges are scheduler edges, the unit <code>--max-clock-edges</code> counts. A single-clock
+design has two per clock cycle. Edge 0 is the initial state, which a fresh run
+reproduces, so <code>--checkpoint-at 0</code> is rejected.</p>
+<p>A run that can take more than one checkpoint writes each to its own directory.
+<code>{edge}</code> in the path is replaced by the edge number, so
+<code>--checkpoint-out ckpt/{edge}</code> writes <code>ckpt/50000</code>, <code>ckpt/100000</code> and so on.
+Without <code>{edge}</code>, a run with <code>--checkpoint-every</code> or several <code>--checkpoint-at</code>
+edges appends <code>-&lt;EDGE&gt;</code> to the path, and a run with one <code>--checkpoint-at</code> edge
+writes the path as given. An existing checkpoint at the same path is overwritten.</p>
+<p>Checkpoints are taken between batches. Cosim ends the batch exactly on the
+requested edge, so asking for a checkpoint costs one short batch and the time to
+write the files.</p>
+<h2 id="resuming"><a class="header" href="#resuming">Resuming</a></h2>
+<pre><code class="language-sh">jacquard cosim design.v --config sim_config.json \
+    --restore ready.ckpt --max-clock-edges 200000 --output-vcd tail.vcd
+</code></pre>
+<p>The resumed run continues edge numbering from the checkpoint.
+<code>--max-clock-edges</code> is the absolute edge to stop at, not a count of edges to
+run, so the example above runs edges 100000 to 199999. A <code>--max-clock-edges</code> at
+or before the checkpoint’s edge is an error.</p>
+<p>VCD timestamps continue too. A resumed output or stimulus VCD has the usual
+header, then one timestamp block that writes every signal’s restored value at the
+time of the last edge before the checkpoint, then the run’s own changes. From the
+checkpoint edge on, the file is byte-identical to the same span of an
+uninterrupted run. CI checks this on the CPU backend.</p>
+<p>CDC jitter streams continue from the checkpoint, whatever seed the resumed run’s
+<code>--run-params</code> holds. To compare a checkpointed run against an uninterrupted one
+with jitter on, give every run the same <code>--run-params</code> file.</p>
+<p>A resumed run can itself take checkpoints, so a long run can be split into as
+many legs as you like.</p>
+<h2 id="what-must-match"><a class="header" href="#what-must-match">What must match</a></h2>
+<p>A checkpoint restores only into the run that could have produced it. Restore
+checks three things and stops with an error naming the mismatch:</p>
+<ul>
+<li><strong>The backend.</strong> A checkpoint holds each backend’s own peripheral state, so a
+Metal checkpoint restores on Metal and a CPU-backend checkpoint on the CPU
+backend.</li>
+<li><strong>The design.</strong> The design state is saved by AIG pin and SRAM cell, not by
+state-buffer position, so a different <code>--level-split</code> or <code>--num-blocks</code> still
+restores. Restore checks the state-carrying pins and SRAM cells and the logic
+between them, so the netlist, top module and <code>--xprop</code> setting must be the same.
+Editing the RTL so that its logic changes invalidates the checkpoint. A Jacquard
+upgrade that synthesises the same RTL differently does too. To keep using a
+checkpoint after an upgrade, save the netlist with <code>--emit-synth</code> and run that.</li>
+<li><strong>The simulation config.</strong> A second hash covers the clock schedule, reset,
+constant inputs, UARTs, QSPI memory geometry and the CPU peripheral models.
+Firmware paths, <code>reg_init</code> and <code>sram_init</code> aren’t included, because they only
+seed state that the restore overwrites. Output options aren’t included either,
+so a resumed run can add or drop <code>--output-vcd</code>, <code>--stimulus-vcd</code> and
+<code>--bus-trace-csv</code>.</li>
+</ul>
+<h2 id="what-a-checkpoint-holds"><a class="header" href="#what-a-checkpoint-holds">What a checkpoint holds</a></h2>
+<p>A checkpoint directory has a <code>manifest.json</code> and one <code>.bin</code> file per state
+blob. The manifest records the format version, the backend, the edge and schedule
+position, both hashes, each CPU model’s state as JSON, the CDC jitter streams’
+positions, and the name, size and checksum of every blob. The blobs are:</p>
+<ul>
+<li><strong><code>design_keys</code>, <code>design_state</code></strong>: one byte per state-carrying AIG pin, holding
+its input-slot and output-slot values and X bits.</li>
+<li><strong><code>sram_cells</code>, <code>sram</code>, <code>sram_xmask</code></strong>: each SRAM cell’s contents, in cell-id
+order. <code>sram_xmask</code> is present under <code>--xprop</code>.</li>
+<li><strong>The backend’s peripheral blobs</strong>: QSPI memory state and backing stores,
+including writable PSRAM contents, the UART decoder state, and the ring
+buffers with their cursors.</li>
+</ul>
+<p>The full backing store of every QSPI memory is saved, read-only flash included,
+so a checkpoint of a design with one 16 MB flash is about 16 MB. The format isn’t
+a stable contract: a checkpoint is for the Jacquard build that wrote it, and a
+format change is rejected on restore with a version error.</p>
+<h2 id="limits"><a class="header" href="#limits">Limits</a></h2>
+<p>Checkpointing is refused, at startup rather than mid-run, when the run uses
+something it can’t capture:</p>
+<ul>
+<li><strong><code>input_commands</code></strong> (an <code>input.json</code> dispatcher). Its cursor and queued
+actions aren’t saved.</li>
+<li><strong>A CPU model without checkpoint support.</strong> The GPIO and UART RX models
+support it; the JTAG replay and <code>--jtag-server</code> models don’t.</li>
+<li><strong>A clock driven by a CPU model</strong>, such as JTAG TCK.</li>
+</ul>
+<p>A traced net becomes part of the saved state, so a restore is refused unless the
+resumed run uses the same <code>--trace-signals</code> list as the run that wrote the
+checkpoint. Tracing other nets from an existing checkpoint is what the replay half of
+Decision 0024 needs, and it isn’t built.</p>
+<p>Signal-stream taps keep running after a restore, but an <code>every</code> tap restarts its
+counter, so its sampling phase can differ from an uninterrupted run.</p>
+<p>The events JSON (<code>output_events</code>), the UART output summary and the bus-trace CSV
+cover only the edges the current run simulated.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="gpu-frame-capture-gputrace"><a class="header" href="#gpu-frame-capture-gputrace">GPU Frame Capture (<code>.gputrace</code>)</a></h1>
 <h2 id="overview-5"><a class="header" href="#overview-5">Overview</a></h2>
@@ -6763,6 +6870,52 @@ needed. This is the only channel out of the batch today, and it is the GPU→CPU
 half of the <a href="#implementation-status-3">flow-controlled I/O work</a>. When VCD output
 is on, a separate per-edge snapshot ring lets a batch stay larger than one edge
 without a CPU read after every edge.</p>
+<h2 id="checkpoints"><a class="header" href="#checkpoints">Checkpoints</a></h2>
+<p>A checkpoint saves the whole simulation state between two batches, and a later
+run restores it and carries on as if it had never stopped. The user guide is
+<a href="#cosim-checkpoints">Cosim Checkpoints</a>. The design is
+<a href="#decision-0024--cosim-traces-from-checkpoints-and-replay">Decision 0024</a>.</p>
+<p>Checkpoints are taken at batch boundaries only. When one is due, the batch is
+clipped to end on that edge, so nothing is captured mid-batch. The capture runs
+after the ring drains, so no decoded UART byte or bus beat is in flight.</p>
+<p>The state comes from three places:</p>
+<ul>
+<li><strong>The design state and SRAM</strong> are saved by the orchestration through
+<code>checkpoint::DesignLayout</code>, keyed by the AIG pins in the script’s <code>input_map</code>
+and <code>output_map</code> and by SRAM cell id rather than by position. The
+block count, the level split and the partitioner all move flops around, and keying
+by pin makes a checkpoint restore into any partitioning of the same design.
+<code>checkpoint::design_hash</code> covers those pins and the logic that drives them, so a
+design with one gate changed is rejected.</li>
+<li><strong>The backend</strong> writes its peripheral state as named blobs through
+<code>CosimBackend::save_checkpoint</code>: each GPU peripheral’s state struct and
+backing store, the ring buffers with their write heads, and the host-side ring
+read cursors. A backend names and lays out its own blobs, so a checkpoint
+restores only on the backend that wrote it. CpuBackend saves the
+<code>FlashState</code> of each host model, the same struct the GPU kernels use.</li>
+<li><strong>The CPU models</strong> save JSON through <code>PeripheralModel::save_state</code>. The default
+returns <code>None</code>, and a run that registers a model without support refuses to
+checkpoint or restore.</li>
+<li><strong>The orchestration</strong> saves the edge number, the schedule offset and each CDC
+jitter stream’s ChaCha8 seed, stream and word position. Every jittered domain
+draws once per edge whether or not an output VCD is open, so a stream’s
+position depends only on the edge count.</li>
+</ul>
+<p>The rest of the loop-carried state is rebuilt on restore rather than saved:</p>
+<ul>
+<li><strong>The pin-drive patches</strong> in the per-edge ops. The reset value and the flash
+reset line are recomputed from the edge number every batch. The model-driven
+inputs are re-seeded from the restored models before the first batch.</li>
+<li><strong>The VCD writers’ previous values.</strong> A resumed VCD dumps every restored value
+at the time of the last edge before the checkpoint and seeds its change
+detection from them.</li>
+</ul>
+<p>What can’t be captured is refused at startup: the <code>input.json</code> dispatcher, models
+without <code>save_state</code>, and clocks driven by a CPU model, whose edge flags are
+patched in place. Restore checks the format version, the backend, a hash of the
+design’s state-carrying pins and SRAM cells, and a hash of the config that
+shapes the schedule and the peripherals, and rejects a mismatch with a
+<code>CheckpointError</code>.</p>
 <h2 id="time-edges-not-cycles"><a class="header" href="#time-edges-not-cycles">Time: edges, not cycles</a></h2>
 <p>The <code>MultiClockScheduler</code> computes a deterministic interleaving of edges across
 clock domains. The scheduler tick is the GCD of all half-periods and phase
@@ -6784,7 +6937,7 @@ visibility must set <code>is_active()</code> and pay the single-edge dispatch.</
 <h2 id="implementation-status-3"><a class="header" href="#implementation-status-3">Implementation status</a></h2>
 <p>Built and in use: batch dispatch, the multi-clock scheduler, all four backends
 with cross-backend equivalence, the CPU and GPU peripheral tiers (1 and 2), plural
-configs, and the interactive JTAG server. These are the sections above without a
+configs, the interactive JTAG server, and checkpoint and restore. These are the sections above without a
 “not yet.”</p>
 <p>Decided but not yet built:</p>
 <ul>
@@ -6802,6 +6955,10 @@ migrating the hardcoded Wishbone trace onto the config-driven monitor.
 <a href="#decision-0013--cosim-peripheral-model-architecture">Decision 0013</a>.</li>
 <li><strong>Timed cosim on CPU/CUDA/HIP</strong>, and the cosim structured timing report.
 <a href="#decision-0017--cosim-execution-model">Decision 0017</a>.</li>
+<li><strong>Waveforms by replay from checkpoints</strong> — periodic checkpoints plus a log of
+CPU-model overrides, and a VCD for a window produced by restoring the nearest
+checkpoint and re-running it. Checkpoint and restore are built; replay isn’t.
+<a href="#decision-0024--cosim-traces-from-checkpoints-and-replay">Decision 0024</a>.</li>
 <li><strong>Min-heap scheduler</strong> to remove the one-million-tick cap.
 <a href="#multi-clock-and-stimulus-architecture--exploratory-roadmap">Multi-clock and stimulus architecture</a>.</li>
 </ul>
@@ -11497,10 +11654,10 @@ this record narrows its per-tap projection to a fallback), <a href="#decision-00
 <a href="#small-design-cosim-throughput">small-design cosim throughput plan</a>
 (Phase 5).</p>
 <h2 id="implementation-status-15"><a class="header" href="#implementation-status-15">Implementation status</a></h2>
-<p>Accepted 2026-12-27. Nothing here is on <code>main</code> yet.
-<a href="https://github.com/gpu-eda/Jacquard/pull/266">#266</a> adds checkpoint and restore. Its
-design check does not cover the logic yet, and must before it merges. The override log,
-replay of a window and the raster sink are unbuilt.</p>
+<p>Accepted 2026-12-27. Checkpoint and restore are built
+(<a href="https://github.com/gpu-eda/Jacquard/pull/266">#266</a>). A restore is refused if the run
+traces different nets from the one that wrote the checkpoint, which replay has to lift.
+The override log, replay of a window and the raster sink are unbuilt.</p>
 <h2 id="context-21"><a class="header" href="#context-21">Context</a></h2>
 <p>Every trace consumer in cosim rode on one mechanism. When an output VCD, a
 stimulus VCD or a signal-stream tap was configured, each edge blitted the whole
