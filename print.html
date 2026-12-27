@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-c59dc2c3.js";
+            window.path_to_searchindex_js = "searchindex-40274022.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-fb231590.js"></script>
+        <script src="toc-a4ca1b58.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -7574,6 +7574,7 @@ retired as the records are reframed to the immutable model.</em></p>
 <tr><td><a href="#decision-0021--behavioral-rtl-support-via-an-embedded-synthesis-front-end">0021</a></td><td>Behavioral RTL support via an embedded synthesis front-end (YoWASP)</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0022--flow-controlled-external-io-across-the-batch-boundary">0022</a></td><td>Flow-controlled external I/O across the batch boundary</td><td>Proposed</td></tr>
 <tr><td><a href="#decision-0023--single-source-gpu-peripherals-in-a-portable-c-header">0023</a></td><td>Single-source GPU peripherals in a portable C++ header</td><td>Accepted (partial)</td></tr>
+<tr><td><a href="#decision-0024--cosim-traces-from-checkpoints-and-replay">0024</a></td><td>Cosim traces from checkpoints and replay</td><td>Accepted (partial)</td></tr>
 <tr><td><a href="#decision-0025--deterministic-partitioning">0025</a></td><td>Deterministic partitioning</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">0026</a></td><td>Metal cosim keeps per-stage dispatches</td><td>Accepted (partial)</td></tr>
 </tbody>
@@ -11463,13 +11464,132 @@ catches drift but not shared bugs, and it leaves the merged Metal kernel
 without shared peripherals to call.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="decision-0024--cosim-traces-from-checkpoints-and-replay"><a class="header" href="#decision-0024--cosim-traces-from-checkpoints-and-replay">Decision 0024 — Cosim traces from checkpoints and replay</a></h1>
+<p><strong>Status:</strong> Accepted (partial)</p>
+<p><strong>Current architecture:</strong> <a href="#cosim-runtime">Cosim runtime</a>.</p>
+<p><strong>Relates to:</strong> <a href="#decision-0022--flow-controlled-external-io-across-the-batch-boundary">Decision 0022</a> (flow-controlled I/O;
+this record narrows its per-tap projection to a fallback), <a href="#decision-0013--cosim-peripheral-model-architecture">Decision 0013</a>
+(GPU peripherals, which live consumers become), <a href="#decision-0021--behavioral-rtl-support-via-an-embedded-synthesis-front-end">Decision 0021</a>
+(the RTL on-ramp, which makes edit-and-rerun a normal way to work), <a href="#decision-0017--cosim-execution-model">Decision 0017</a>
+(batch dispatch and determinism), the multi-clock plan’s MC.5 record-and-replay
+(<a href="#multi-clock-and-stimulus-architecture--exploratory-roadmap">plan</a>), and the
+<a href="#small-design-cosim-throughput">small-design cosim throughput plan</a>
+(Phase 5).</p>
+<h2 id="implementation-status-15"><a class="header" href="#implementation-status-15">Implementation status</a></h2>
+<p>Accepted 2026-12-27. Nothing here is on <code>main</code> yet.
+<a href="https://github.com/gpu-eda/Jacquard/pull/266">#266</a> adds checkpoint and restore. Its
+design check does not cover the logic yet, and must before it merges. The override log,
+replay of a window and the raster sink are unbuilt.</p>
+<h2 id="context-21"><a class="header" href="#context-21">Context</a></h2>
+<p>Every trace consumer in cosim rode on one mechanism. When an output VCD, a
+stimulus VCD or a signal-stream tap was configured, each edge blitted the whole
+<code>[input_state | output_state]</code> buffer into a ring, and after each batch the CPU
+walked the snapshots. On the C64 the video tap cost about 1 µs of a 34.6 µs edge, after
+<a href="https://github.com/gpu-eda/Jacquard/pull/267">#267</a> cut it from 17 µs. So speed on the
+C64 was not the main reason for this decision. Three limits remained:</p>
+<ul>
+<li>A waveform existed only for nets chosen before the run. Looking at anything else meant
+running again from the start.</li>
+<li>A run could not be resumed, so reaching the C64’s BASIC READY prompt meant repeating
+the whole boot.</li>
+<li>The copy moved the full state on every edge, so its cost grew with the design.</li>
+</ul>
+<p>Decision 0022 proposed per-tap projection: the GPU packs only a tap’s signals at
+the tap’s cadence. That shrinks each record but still crosses the boundary once
+per triggered edge, about 8M records per second for C64 video at real time.</p>
+<p>CXXRTL’s record/replay (<code>backends/cxxrtl/runtime/cxxrtl/cxxrtl_replay.h</code> in
+Yosys) takes a different approach. It records only design state: inputs, flops
+and memories, as periodic complete samples plus incremental samples of what
+changed. Every other net is rebuilt on demand by setting the recorded state and
+re-evaluating the design. Seeking jumps to the nearest complete sample.</p>
+<p>Jacquard can record less than CXXRTL. A cosim run is deterministic, and there are
+no black boxes, so the only values that aren’t a function of earlier state are
+the design’s inputs. Those come from three sources: the scheduler’s clock and
+reset drives, which are a function of the edge number; the GPU peripherals, which
+are a function of their own state; and the CPU-side models’ overrides, which can
+depend on things outside the run, such as a JTAG client.</p>
+<h2 id="decision-20"><a class="header" href="#decision-20">Decision</a></h2>
+<p>Cosim observability splits by when the consumer needs the data.</p>
+<ul>
+<li><strong>A consumer that must watch the run live becomes a GPU device model.</strong> It
+reads design outputs on the GPU each edge and emits a result at its own
+cadence. The first is a raster sink that assembles video frames on the GPU and
+hands the CPU one finished frame per vsync. Decision 0022’s per-tap projection
+remains the fallback for live consumers that can’t be summarised on the GPU.</li>
+<li><strong>Everything else comes from checkpoints and replay.</strong> A checkpoint captures
+the full simulation state at an edge. A run records periodic checkpoints plus a
+log of CPU-model overrides, and nothing else per edge. A trace of a window is
+produced afterwards by restoring the nearest earlier checkpoint and re-running
+to the window’s end with only the requested nets traced.</li>
+</ul>
+<p>A checkpoint holds:</p>
+<ul>
+<li>the design state buffer and its X-mask, and SRAM contents and X-masks;</li>
+<li>each GPU peripheral’s state struct and backing store, such as QSPI memory
+contents;</li>
+<li>the scheduler position (edge number and schedule offset);</li>
+<li>each CPU-side model’s state, through a serialisation method on
+<code>PeripheralModel</code>;</li>
+<li>every PRNG stream’s state, such as the per-domain CDC jitter streams.</li>
+</ul>
+<p>A run that registers a model without serialisation support can still checkpoint
+for resume, but replay of windows that model affects is refused rather than
+silently wrong.</p>
+<p>State is stored by AIG pin and SRAM cell, not by position in the state buffer.
+The format carries a header with a format version and a hash of the design, and
+restore rejects a checkpoint whose design hash doesn’t match. The hash covers the
+state-carrying pins and SRAM cells and the logic between them: every AND gate’s inputs
+and inversions, and what drives each flop, SRAM port and output. Hashing the state pins
+alone is not enough. An edit that changes a gate without adding or removing one leaves
+them all in place, and the old checkpoint would restore into a design that may never
+reach that state. A hash of the compiled script would reject valid checkpoints,
+because the same design compiles to a different script when the block count, the level
+split or the partitioner changes. The format is not a stable
+contract across versions until a later decision says so.</p>
+<h2 id="consequences-21"><a class="header" href="#consequences-21">Consequences</a></h2>
+<ul>
+<li><strong>Throughput runs carry no per-edge trace cost.</strong> For the C64 the override log is
+empty, since its only peripherals run on the GPU, so the record is just the
+checkpoints.</li>
+<li><strong>Waveforms cost a re-run.</strong> A window is replayed from the nearest checkpoint,
+so checkpoint spacing bounds the replay cost. Live tracing stays available for
+short runs.</li>
+<li><strong>Resume comes for free.</strong> Restoring a checkpoint taken at the C64’s BASIC
+READY prompt replaces hours of boot.</li>
+<li><strong>A checkpoint belongs to one netlist.</strong> With the RTL on-ramp (Decision 0021), an
+RTL edit that changes the logic invalidates it, and so can a Jacquard upgrade that
+changes the synthesis script or the pinned Yosys. Keeping the <code>--emit-synth</code> netlist
+beside a long-lived checkpoint avoids the second case. Carrying state across an edit
+by register name is possible later, but it would be a separate, explicit operation.</li>
+<li><strong>Replay shows the nets that survive synthesis.</strong> A net that synthesis removed or
+merged is not in the netlist, so no replay can produce it.</li>
+<li><strong>Replay equivalence becomes a contract.</strong> A replayed window’s VCD must be
+byte-identical to the same window traced live, and that is tested, not assumed.</li>
+<li><strong>MC.5 builds on this.</strong> Record-and-replay for regressions uses the same
+checkpoint and override log.</li>
+<li><strong>Smaller live-path fixes still apply.</strong> Where a consumer stays live: GPU-side
+change detection with compaction instead of whole-buffer copies, SRAM changes
+as a write log, and alias folding of traced nets by AIG pin and invert bit.</li>
+</ul>
+<h2 id="alternatives-rejected-1"><a class="header" href="#alternatives-rejected-1">Alternatives rejected</a></h2>
+<ul>
+<li><strong>Per-tap projection for everything</strong> (Decision 0022 as written). It still pays a
+crossing per triggered edge, and it can’t produce a waveform for a net nobody
+asked for in advance.</li>
+<li><strong>Recording state deltas every edge, as CXXRTL does.</strong> CXXRTL needs them for
+black boxes and robustness. Jacquard’s peripherals are deterministic functions
+of checkpointed state, so deltas would be redundant data.</li>
+<li><strong>Keeping the full-state snapshot and optimising its copy.</strong> It stays
+proportional to design size on every edge, which is the cost being removed.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0025--deterministic-partitioning"><a class="header" href="#decision-0025--deterministic-partitioning">Decision 0025 — Deterministic partitioning</a></h1>
 <p><strong>Status:</strong> Accepted</p>
 <p><strong>Current architecture:</strong> <a href="#partitioning">Simulation engine</a>.</p>
 <p><strong>Relates to:</strong> <a href="#decision-0015--boomerang-execution-model-and-gpu-resource-mapping">Decision 0015</a> (this record
 replaces its choice of mt-kahypar preset and its cancel-on-success rule for merge
 trials; the rest of 0015 stands).</p>
-<h2 id="context-21"><a class="header" href="#context-21">Context</a></h2>
+<h2 id="context-22"><a class="header" href="#context-22">Context</a></h2>
 <p>The same netlist and settings partitioned differently from run to run
 (<a href="https://github.com/gpu-eda/Jacquard/issues/127">#127</a>). Twelve runs of the C64
 tapeout netlist gave between 7 and 15 partitions in its first major stage, at a
@@ -11483,14 +11603,14 @@ when seeded.</li>
 cancelled the rest, including better-ranked ones. With the preset fixed and this
 rule left in place, six C64 runs still gave six different results.</li>
 </ul>
-<h2 id="decision-20"><a class="header" href="#decision-20">Decision</a></h2>
+<h2 id="decision-21"><a class="header" href="#decision-21">Decision</a></h2>
 <ul>
 <li>mt-kahypar runs with <code>Preset::Deterministic</code>. It takes no seed: the preset ignores
 the one the Rust binding sets.</li>
 <li>A successful merge trial cancels only lower-ranked trials, so the best-ranked
 merge that works is always the one taken.</li>
 </ul>
-<h2 id="consequences-21"><a class="header" href="#consequences-21">Consequences</a></h2>
+<h2 id="consequences-22"><a class="header" href="#consequences-22">Consequences</a></h2>
 <ul>
 <li>
 <p>The same gate-level netlist and settings give the same partitions on every run,
@@ -11532,7 +11652,7 @@ partition counts vary by a few from run to run.</p>
 partition. It used to rely on mt-kahypar answering differently on each retry.</p>
 </li>
 </ul>
-<h2 id="alternatives-rejected-1"><a class="header" href="#alternatives-rejected-1">Alternatives rejected</a></h2>
+<h2 id="alternatives-rejected-2"><a class="header" href="#alternatives-rejected-2">Alternatives rejected</a></h2>
 <ul>
 <li><strong><code>LargeK</code> with a seed and one thread.</strong> Three C64 runs were identical, but
 Gemmini gave 114 partitions on an M4 Pro and 111 on an M2, where <code>Deterministic</code>
@@ -11547,7 +11667,7 @@ between two runs but does not remove it.</li>
 <p><strong>Current architecture:</strong> <a href="#batch-dispatch">Cosim runtime</a>.</p>
 <p><strong>Relates to:</strong> <a href="#decision-0017--cosim-execution-model">Decision 0017</a> (this record keeps
 its per-edge sequence of dependent kernels and plans to shorten it).</p>
-<h2 id="context-22"><a class="header" href="#context-22">Context</a></h2>
+<h2 id="context-23"><a class="header" href="#context-23">Context</a></h2>
 <p>Metal cosim ran each scheduler edge as a chain of dependent compute dispatches:
 <code>state_prep</code>, flash din, one <code>simulate_v1_stage</code> per major stage, the flash step and
 <code>gpu_io_step</code> when a UART or bus trace was configured. The alternative was a
@@ -11585,7 +11705,7 @@ details are in the <a href="#dispatch-cost-on-the-c64-2026-12-27">throughput pla
 </tbody>
 </table>
 </div>
-<h2 id="decision-21"><a class="header" href="#decision-21">Decision</a></h2>
+<h2 id="decision-22"><a class="header" href="#decision-22">Decision</a></h2>
 <ul>
 <li>Metal cosim merges its small kernels into one dispatch per edge. It runs after the
 last major stage: the flash step and <code>gpu_io_step</code> for the current edge, then
@@ -11596,7 +11716,7 @@ persistent kernel that spans several threadgroups.</li>
 <li>A persistent kernel confined to one threadgroup stays open for designs with one
 partition. It is untested, and building it needs its own decision.</li>
 </ul>
-<h2 id="consequences-22"><a class="header" href="#consequences-22">Consequences</a></h2>
+<h2 id="consequences-23"><a class="header" href="#consequences-23">Consequences</a></h2>
 <ul>
 <li>The C64 goes from 5 dispatches per edge to 3. The prototype saved 1.6 µs per edge on
 the current kernel and 1.8 µs without timing and X work.</li>
@@ -11614,7 +11734,7 @@ cover them.</li>
 cheaper than a dependent dispatch, or a documented Metal guarantee for ordering
 and co-residency across threadgroups.</li>
 </ul>
-<h2 id="alternatives-rejected-2"><a class="header" href="#alternatives-rejected-2">Alternatives rejected</a></h2>
+<h2 id="alternatives-rejected-3"><a class="header" href="#alternatives-rejected-3">Alternatives rejected</a></h2>
 <ul>
 <li><strong>Folding the small kernels into the stage kernels.</strong> Folding into the last stage was
 0.8 µs per edge faster than merging on the current kernel, and no faster without
@@ -11630,7 +11750,7 @@ threadgroups.</li>
 <li><strong>Merging encoders to save GPU time.</strong> One serial encoder cost the same GPU time
 per dispatch as one encoder each.</li>
 </ul>
-<h2 id="implementation-status-15"><a class="header" href="#implementation-status-15">Implementation status</a></h2>
+<h2 id="implementation-status-16"><a class="header" href="#implementation-status-16">Implementation status</a></h2>
 <ul>
 <li><strong>Implemented:</strong> the dependent dispatches, in <code>encode_and_commit_gpu_batch</code>
 (<code>src/sim/cosim/metal.rs</code>).</li>
@@ -11640,7 +11760,7 @@ per dispatch as one encoder each.</li>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0003--opentimer-as-in-process-reference-sta"><a class="header" href="#decision-0003--opentimer-as-in-process-reference-sta">Decision 0003 — OpenTimer as in-process reference STA</a></h1>
 <p><strong>Status:</strong> Superseded (2026-05-01). Spike (<code>../spikes/opentimer-sky130.md</code>) failed Q2 — OpenTimer’s input pipeline cannot handle real OpenROAD-flow <code>.v</code>/<code>.spef</code> for SKY130 designs with bus ports. Fallback is OpenSTA subprocess validation only (Decision 0001); a future ADR may revisit libreda-sta or an in-house walker if an in-process reference is wanted later.</p>
-<h2 id="context-23"><a class="header" href="#context-23">Context</a></h2>
+<h2 id="context-24"><a class="header" href="#context-24">Context</a></h2>
 <p>Jacquard needs an in-process reference STA path to:</p>
 <ul>
 <li>Validate SDF-derived timing against an independent computation at load time and on demand (requirement R2 in <code>timing-correctness.md</code>).</li>
@@ -11654,7 +11774,7 @@ per dispatch as one encoder each.</li>
 <li><strong>Tatum</strong> (MIT, C++). Analysis engine only; does not parse Liberty/SDF/Verilog. Using Tatum would require supplying our own parsers, so it does not solve the problem directly.</li>
 <li><strong>In-house Rust walker.</strong> Author-shared blind spots with Jacquard’s main pipeline reduce the independence benefit.</li>
 </ul>
-<h2 id="decision-22"><a class="header" href="#decision-22">Decision</a></h2>
+<h2 id="decision-23"><a class="header" href="#decision-23">Decision</a></h2>
 <p><strong>Subject to the spike’s success</strong>, OpenTimer becomes Jacquard’s in-process reference STA, integrated via C++ FFI (<code>bindgen</code> or equivalent).</p>
 <ul>
 <li>Linked directly; MIT licence satisfies <code>project-scope.md</code>.</li>
@@ -11662,7 +11782,7 @@ per dispatch as one encoder each.</li>
 <li>Emits timing IR (per Decision 0002) so its output is directly diffable against Jacquard’s SDF-derived IR.</li>
 </ul>
 <p>Spike criteria in <code>../spikes/opentimer-sky130.md</code>. On spike failure, fallback is to drop the in-process reference entirely and rely on OpenSTA subprocess validation (Decision 0001). This weakens per-PR feedback on timing correctness but is not fatal.</p>
-<h2 id="consequences-23"><a class="header" href="#consequences-23">Consequences</a></h2>
+<h2 id="consequences-24"><a class="header" href="#consequences-24">Consequences</a></h2>
 <ul>
 <li>C++ FFI dependency; <code>bindgen</code>-generated bindings; build complexity rises modestly.</li>
 <li>Direct linking preserves permissive licensing (MIT).</li>
@@ -11836,7 +11956,7 @@ it’s the surrounding ecosystem that doesn’t.</p>
 <p>Q3 (cross-check vs OpenSTA) and Q4 (correlation with Jacquard’s
 <code>timing-analysis</code>) both depend on OpenTimer producing arrivals. With Q2
 unable to produce a single path, they’re moot for this spike.</p>
-<h3 id="decision-23"><a class="header" href="#decision-23">Decision</a></h3>
+<h3 id="decision-24"><a class="header" href="#decision-24">Decision</a></h3>
 <p><strong>Decision 0003 → Superseded.</strong> Per the spike’s decision matrix
 (“Fail on any → Decision 0003 → Superseded. Fall back to OpenSTA-subprocess-only
 validation”), the right move is to retire the in-process-OpenTimer plan
