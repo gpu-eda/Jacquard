@@ -344,6 +344,27 @@ after another. Eight blocks put two partitions on some blocks and cost about
 blocks, one partition per block and the two-stage `--level-split 30` stay best at
 about 37 µs/edge.
 
+### Phase 1 result (2026-12-27)
+
+Measured on the M4 Pro with the GPU otherwise idle, 100k edges, `--level-split 30`.
+Medians of three interleaved runs, which agreed within about 1%. Both builds use the
+deterministic partitioning proposed in Decision 0025
+([#127](https://github.com/gpu-eda/Jacquard/issues/127)), so all twelve runs had the
+same 12 + 1 partitions and the difference is Phase 1 alone
+([#267](https://github.com/gpu-eda/Jacquard/pull/267)).
+
+| Configuration | Before (µs/edge) | After (µs/edge) | edges/s after | Real time after |
+|---|---|---|---|---|
+| No snapshot consumer | 37.7 | 33.5 | 29.9k | 1/4300 |
+| Video tap (`signal_streams`) | 54.9 | 34.6 | 28.9k | 1/4400 |
+
+The video tap now costs about 1 µs/edge instead of 17. GPU time is 97% of what is
+left, so the next gains have to come from Phase 4. The Phase 0 baseline above holds:
+its 37.4 and 55.1 µs/edge are within 1% of the "before" column.
+
+Before-and-after comparisons can also run on an M2 with 10 GPU cores, where five
+identical runs agreed within 0.3%. Headline numbers stay on the M4 Pro.
+
 ### Phase 4 profile: where a boomerang stage's 2 µs goes
 
 A standalone harness ran the real `simulate_v1_stage` on synthetic scripts of the
