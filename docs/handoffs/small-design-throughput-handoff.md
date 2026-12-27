@@ -31,8 +31,10 @@ first, then rebase them. #267 (Phase 1) and #268
    and X work in the kernel: Rob wants both, so the variant without them waits until
    after this. The prototypes are on the local branch `spike/kernel-variants` (not
    pushed), with the scripts that generate, check and time them.
-3. Phase 3 steps 2–3 (UART, bus trace), Phase 7 (edge elision), the Phase 5
-   replay half.
+3. Phase 7, alongside Phase 4. Prototype dropping the falling-edge evaluations,
+   with the flash pins' cone evaluated from the new flop values. Then split the
+   `clk_pad` domain, which needs 1,132 of 26,423 gates.
+4. Phase 3 steps 2–3 (UART, bus trace) and the Phase 5 replay half.
 
 ## Gotchas
 
