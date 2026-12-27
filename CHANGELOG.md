@@ -26,6 +26,13 @@ the public contracts in `docs/release-process.md` follow stricter rules).
   `snapshot_taps_us_per_edge` and `stimulus_vcd_us_per_edge`. Tap time now counts
   toward `total_us_per_edge`. See `docs/cosim-perf-report.md`.
 
+### Fixed
+
+- **Partitioning is deterministic.** The same design and settings now give the same
+  partitions on every run, so benchmark runs are comparable (#127). mt-kahypar uses its
+  `Deterministic` preset, and the merge step picks the best-ranked merge instead of
+  whichever trial finishes first.
+
 ### Documentation
 
 - **A logo.** A 4×4 weave carrying an and-inverter graph: two ANDs and two NOTs,
