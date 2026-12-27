@@ -64,7 +64,7 @@
   - [0024 — Cosim traces from checkpoints and replay](architecture/decisions/0024-traces-from-checkpoints.md)
   - [0025 — Deterministic partitioning](architecture/decisions/0025-deterministic-partitioning.md)
   - [0026 — Metal cosim keeps per-stage dispatches](architecture/decisions/0026-metal-cosim-dependent-dispatches.md)
-  - [0027 — Clocks made inside the design come from design state (Proposed)](architecture/decisions/0027-internal-clocks-from-design-state.md)
+  - [0027 — Clocks made inside the design come from design state](architecture/decisions/0027-internal-clocks-from-design-state.md)
   - [Archive]()
     - [0003 — OpenTimer as in-process reference STA (Superseded)](architecture/decisions/archive/0003-opentimer-primary-sta.md)
   - [Spikes]()

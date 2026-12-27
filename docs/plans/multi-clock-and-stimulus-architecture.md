@@ -78,8 +78,7 @@ Per-island execution lets the GPU:
 
 Islands here are the domains of clocks that come from outside the design. A clock
 divided on the die is its parent with an enable
-([Decision 0027](../architecture/decisions/0027-internal-clocks-from-design-state.md),
-Proposed). Skipping its logic on the edges it doesn't use is Phase 7 of the
+([Decision 0027](../architecture/decisions/0027-internal-clocks-from-design-state.md)). Skipping its logic on the edges it doesn't use is Phase 7 of the
 [small-design cosim throughput plan](small-design-cosim-throughput.md), not part of this
 plan.
 
