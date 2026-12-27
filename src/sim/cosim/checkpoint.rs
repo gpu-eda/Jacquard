@@ -894,7 +894,8 @@ pub(super) fn design_hash(layout: &DesignLayout, aig: &AIG) -> String {
 /// length, the clock and UART timing, the QSPI memory geometry and the CPU
 /// models. It leaves out what only seeds the initial state (firmware paths,
 /// `reg_init`, `sram_init`), since a restore overwrites that state, and what
-/// only observes (VCD and trace outputs, bus traces, signal streams).
+/// only observes (VCD and trace outputs, bus traces, signal streams, raster
+/// sinks).
 pub(super) fn config_hash(
     config: &TestbenchConfig,
     per_edge_ops: &[Vec<super::BitOp>],
@@ -994,6 +995,7 @@ pub(super) fn save<B: CosimBackend>(
     schedule_offset: usize,
     models: &[Box<dyn PeripheralModel>],
     domain_rngs: &DomainRngs,
+    raster_sinks: &super::RasterSinks,
 ) -> Result<(), CheckpointError> {
     let started = std::time::Instant::now();
     let mut blobs = BlobMap::new();
@@ -1004,6 +1006,7 @@ pub(super) fn save<B: CosimBackend>(
         &mut blobs,
     );
     backend.save_checkpoint(&mut blobs);
+    raster_sinks.save(backend, &mut blobs);
     let mut model_states = Vec::with_capacity(models.len());
     for m in models {
         let state = m.save_state().ok_or_else(|| {
@@ -1059,6 +1062,7 @@ pub(super) fn restore<B: CosimBackend>(
     config_hash: &str,
     models: &mut [Box<dyn PeripheralModel>],
     domain_rngs: &mut DomainRngs,
+    raster_sinks: &mut super::RasterSinks,
 ) -> Result<Restored, CheckpointError> {
     let ck = Checkpoint::read(dir)?;
     ck.validate(
@@ -1068,6 +1072,7 @@ pub(super) fn restore<B: CosimBackend>(
         backend.edges_per_period(),
     )?;
     backend.restore_checkpoint(&ck.blobs)?;
+    raster_sinks.restore(&ck.blobs)?;
     layout.apply_state(&ck.blobs, backend.state_mut())?;
     layout.apply_sram(&ck.blobs, backend.sram_mut())?;
     layout.apply_sram_xmask(&ck.blobs, backend.sram_xmask_mut())?;

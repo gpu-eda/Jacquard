@@ -362,6 +362,35 @@ if [ "$SCOPE" = all ]; then
         --config tests/apb_trace/sim_config.json --top-module apb_trace
 fi
 
+# --- raster sinks — `all` + `qspi` scopes ----------------------------------
+# Frame checksums against ones computed from the DUT's pixel formula, with edge
+# skipping on and off and across a checkpoint in the middle of a frame. See
+# tests/raster_sink/README.md.
+if [ "$SCOPE" = all ] || [ "$SCOPE" = qspi ]; then
+    d=tests/raster_sink
+    raster=("$BIN" cosim "$d/dut_synth.gv" --top-module raster_dut)
+    logs=(target/test-out/raster_frames.jsonl target/test-out/raster_frames_cropped.jsonl)
+    raster_check() { # label first-frame frames missed config cosim-args...
+        local label="$1" first="$2" frames="$3" missed="$4" config="$5"; shift 5
+        rm -f "${logs[@]}"
+        run "$label" "${raster[@]}" --config "$config" "$@" >"$OUT/$label.log" 2>&1 || true
+        content_check "$label" "$d/check.py" "${logs[@]}" "$first" "$frames" "$missed"
+    }
+    raster_check raster_sink 0 4 0 "$d/sim_config.json" --max-clock-edges 6000
+    raster_check raster_sink_every_edge 0 4 0 "$d/sim_config.json" --max-clock-edges 6000 --no-edge-skipping
+    raster_check raster_sink_xprop 0 4 0 "$d/sim_config.json" --max-clock-edges 6000 --xprop
+    raster_check raster_sink_before_checkpoint 0 1 0 "$d/sim_config.json" --max-clock-edges 2501 \
+        --checkpoint-out "$OUT/raster_ck" --checkpoint-at 2501
+    raster_check raster_sink_restored 1 3 0 "$d/sim_config.json" --max-clock-edges 6000 --restore "$OUT/raster_ck"
+    # Sinks that differ from the checkpoint's wait for a vsync, and so miss the
+    # unfinished frame.
+    sed 's/"max_width": 32/"max_width": 30/' "$d/sim_config.json" >"$OUT/raster_resized.json"
+    raster_check raster_sink_restored_resized 0 2 2 "$OUT/raster_resized.json" \
+        --max-clock-edges 6000 --restore "$OUT/raster_ck"
+    skip_equiv skip_raster_sink skips 3000 501 "$d/dut_synth.gv" \
+        --config "$d/sim_config.json" --top-module raster_dut
+fi
+
 # --- checkpoint/resume equivalence (Decision 0024) — `all` scope ---------
 # Splits are chosen inside activity: mid PSRAM transaction, mid UART byte, and
 # between derived-clock edges, so a missed piece of state shows up as a diff.

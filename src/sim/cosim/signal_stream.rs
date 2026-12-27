@@ -26,9 +26,9 @@
 //! renderer is expected to reconnect.
 
 use std::io::Write;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 
+use super::stream_socket::ClientSocket;
 use crate::sim::models::{read_bit, Edge, EdgeDetector};
 use crate::testbench::{SignalStreamConfig, StreamTrigger};
 
@@ -96,9 +96,7 @@ impl Sampler {
 /// [`SignalStreamConfig`] after its signals resolve to state positions.
 pub struct SignalStreamTap {
     name: String,
-    socket_path: PathBuf,
-    listener: UnixListener,
-    client: Option<UnixStream>,
+    socket: ClientSocket,
     sampler: Sampler,
     /// Samples accumulated within the current batch.
     batch_buf: Vec<u8>,
@@ -118,25 +116,7 @@ impl SignalStreamTap {
         positions: Vec<u32>,
         strobe_pos: Option<u32>,
     ) -> std::io::Result<Self> {
-        let socket_path = PathBuf::from(&cfg.socket);
-
-        // Remove a stale socket from a previous run so bind() succeeds, but
-        // refuse to clobber a non-socket file the user may have named by
-        // mistake.
-        if let Ok(meta) = std::fs::symlink_metadata(&socket_path) {
-            use std::os::unix::fs::FileTypeExt;
-            if meta.file_type().is_socket() {
-                let _ = std::fs::remove_file(&socket_path);
-            } else {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::AlreadyExists,
-                    format!("path {} exists and is not a socket", cfg.socket),
-                ));
-            }
-        }
-
-        let listener = UnixListener::bind(&socket_path)?;
-        listener.set_nonblocking(true)?;
+        let socket = ClientSocket::bind(PathBuf::from(&cfg.socket))?;
 
         let trigger = match &cfg.trigger {
             StreamTrigger::Every(n) => TriggerState::Every {
@@ -151,9 +131,7 @@ impl SignalStreamTap {
 
         Ok(Self {
             name: cfg.name.clone(),
-            socket_path,
-            listener,
-            client: None,
+            socket,
             sampler: Sampler::new(positions, trigger),
             batch_buf: Vec::new(),
             batch_first_tick: 0,
@@ -173,19 +151,13 @@ impl SignalStreamTap {
     /// accepts a pending connection, and drops the batch + connection on any
     /// write error (backpressure or a gone renderer).
     pub fn flush_batch(&mut self) {
-        if self.client.is_none() {
-            if let Ok((stream, _)) = self.listener.accept() {
-                let _ = stream.set_nonblocking(true);
-                self.client = Some(stream);
-                clilog::info!("signal-stream `{}`: client connected", self.name);
-            }
-        }
+        self.socket.accept();
 
         if self.batch_buf.is_empty() {
             return;
         }
 
-        if let Some(stream) = self.client.as_mut() {
+        if let Some(stream) = self.socket.client.as_mut() {
             let n_samples = (self.batch_buf.len() / self.sampler.bytes_per_sample) as u32;
             let mut header = [0u8; FRAME_HEADER_LEN];
             header[..8].copy_from_slice(&self.batch_first_tick.to_le_bytes());
@@ -198,18 +170,11 @@ impl SignalStreamTap {
                     "signal-stream `{}`: client write failed, dropping",
                     self.name
                 );
-                self.client = None;
+                self.socket.client = None;
             }
         }
 
         self.batch_buf.clear();
-    }
-}
-
-impl Drop for SignalStreamTap {
-    fn drop(&mut self) {
-        // Best-effort cleanup of the socket file we created.
-        let _ = std::fs::remove_file(&self.socket_path);
     }
 }
 

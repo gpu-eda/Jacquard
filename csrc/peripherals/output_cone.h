@@ -4,7 +4,7 @@
 // in place of a whole-design pass, on an edge that changes no flop
 // (Decision 0028).
 //
-// It is included by qspi_memory.h, and so by the Metal, CUDA/HIP and host
+// It is included by model_step.h, and so by the Metal, CUDA/HIP and host
 // builds. The cone buffer is built by src/sim/cosim/edge_skip.rs:
 //
 //   word 0      n_leaves

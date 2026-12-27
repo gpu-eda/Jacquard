@@ -121,7 +121,8 @@ checkpoint. Tracing other nets from an existing checkpoint is what the replay ha
 Decision 0024 needs, and it isn't built.
 
 Signal-stream taps keep running after a restore, but an `every` tap restarts its
-counter, so its sampling phase can differ from an uninterrupted run.
+counter, so its sampling phase can differ from an uninterrupted run. A
+[raster sink](raster-sinks.md#checkpoints) continues its unfinished frame.
 
 The events JSON (`output_events`), the UART output summary and the bus-trace CSV
 cover only the edges the current run simulated.

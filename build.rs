@@ -53,6 +53,7 @@ fn main() {
         .cpp(true)
         .file("csrc/spiflash_model.cc")
         .file("csrc/output_cone.cc")
+        .file("csrc/raster_sink.cc")
         .include("csrc")
         .compile("spiflash_model");
 

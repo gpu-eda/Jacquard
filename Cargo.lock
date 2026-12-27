@@ -1498,6 +1498,7 @@ dependencies = [
  "clap",
  "clilog",
  "compact_str",
+ "crc32fast",
  "criterion",
  "elf",
  "flatbuffers",

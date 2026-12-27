@@ -11,6 +11,10 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Added
 
+- **Video frames from cosim.** `raster_sinks` in `sim_config.json` assembles frames from a
+  design's pixel strobe, sync and data nets on the GPU. Each frame goes to a UNIX socket, a
+  log of checksums, or both, and `scripts/raster_view.py` shows them live. Unlike a signal
+  stream, a raster sink doesn't stop cosim from skipping edges. See `docs/raster-sinks.md`.
 - **Cosim checkpoints.** `jacquard cosim --checkpoint-out <PATH>` with
   `--checkpoint-at <EDGE>` or `--checkpoint-every <N>` saves the full simulation
   state, and `--restore <PATH>` resumes from it with edge numbering and VCD

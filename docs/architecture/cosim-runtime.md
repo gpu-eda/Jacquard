@@ -90,9 +90,9 @@ that justifies the fixed size, are in [Decision 0017](decisions/0017-cosim-execu
 
 In a design whose flops all use the rising edge, half of the scheduler edges change no
 flop. Cosim finds those edges at startup and doesn't evaluate the design for them. The
-memory models still need the pins that settle on such an edge, so the memory kernel of the
-edge before evaluates the logic behind those pins from the new flop values, then steps
-each model once more. On the C64 that logic is 57 AND gates out of 26,423.
+memory models and raster sinks still need the pins that settle on such an edge. The kernel
+`gpu_model_step` of the edge before evaluates the logic behind those pins from the new flop
+values, then steps each model once more. On the C64 that logic is 57 AND gates out of 26,423.
 
 `src/sim/cosim/edge_skip.rs` holds the rules and builds the logic as a flat list of gates.
 `csrc/peripherals/output_cone.h` evaluates it on every backend. The first edge and the last
@@ -152,12 +152,18 @@ structs live in `csrc/peripherals/qspi_memory.h`, a portable C++ header that
 `csrc/spiflash_model.cc` all include. `csrc/peripherals/jq_portable.h` maps Metal
 address spaces and function qualifiers onto macros (`JQ_DEVICE`, `JQ_CONSTANT`,
 `JQ_THREAD`, `JQ_FN`). The kernels `gpu_apply_flash_din` and
-`gpu_flash_model_step` only bind buffers and call `jq_qspi_apply_din_all` and
-`jq_qspi_model_step_all`. The CPU backend steps each memory through
+`gpu_model_step` only bind buffers and call `jq_qspi_apply_din_all` and
+`jq_model_step`, which steps every memory with `jq_qspi_model_step_all`. The CPU backend steps each memory through
 `CppSpiFlash::edge_step`, which runs the same `jq_qspi_edge_step`. The header
 `static_assert`s the size and every field offset of each shared struct, and the
 `#[repr(C)]` mirrors in `src/sim/cosim/mod.rs` assert the same numbers. The
 approach is [Decision 0023](decisions/0023-single-source-peripherals.md).
+
+[Raster sinks](../raster-sinks.md) follow the same pattern. `csrc/peripherals/raster_sink.h`
+assembles frames from a design's pixel outputs into a ring of eight buffers per sink, and
+`src/sim/cosim/raster_sink.rs` hands finished frames to a socket and a log between batches.
+`gpu_model_step` runs the memories and the sinks in one dispatch, from
+`csrc/peripherals/model_step.h`.
 
 With one source, cross-backend equivalence can't catch a bug in the QSPI model.
 `src/testbench/qspi_differential.rs` checks it instead: it drives the host build
@@ -200,7 +206,7 @@ Checkpoints are taken at batch boundaries only. When one is due, the batch is
 clipped to end on that edge, so nothing is captured mid-batch. The capture runs
 after the ring drains, so no decoded UART byte or bus beat is in flight.
 
-The state comes from three places:
+The state comes from four places:
 
 - **The design state and SRAM** are saved by the orchestration through
   `checkpoint::DesignLayout`, keyed by the AIG pins in the script's `input_map`
@@ -215,6 +221,8 @@ The state comes from three places:
   read cursors. A backend names and lays out its own blobs, so a checkpoint
   restores only on the backend that wrote it. CpuBackend saves the
   `FlashState` of each host model, the same struct the GPU kernels use.
+- **Raster sinks** save their state and frame ring through `RasterSinks::save`, along with
+  their config. A run whose sinks differ still restores, and its sinks start afresh.
 - **The CPU models** save JSON through `PeripheralModel::save_state`. The default
   returns `None`, and a run that registers a model without support refuses to
   checkpoint or restore.
@@ -271,7 +279,7 @@ A clock that the config leaves out never ticks, and cosim warns about it.
 
 Built and in use: batch dispatch, the multi-clock scheduler, all four backends
 with cross-backend equivalence, the CPU and GPU peripheral tiers (1 and 2), plural
-configs, the interactive JTAG server, checkpoint and restore, and skipped edges. These are the sections above without a
+configs, the interactive JTAG server, checkpoint and restore, skipped edges, and raster sinks. These are the sections above without a
 "not yet."
 
 Decided but not yet built:

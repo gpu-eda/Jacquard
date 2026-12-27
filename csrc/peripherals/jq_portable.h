@@ -54,4 +54,9 @@
 
 #endif
 
+// Read bit `pos` of a state slot.
+JQ_FN uint32_t jq_read_bit(JQ_DEVICE const uint32_t* slot, uint32_t pos) {
+    return (slot[pos >> 5] >> (pos & 31u)) & 1u;
+}
+
 #endif // JQ_PERIPHERALS_PORTABLE_H

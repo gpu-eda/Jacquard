@@ -46,6 +46,10 @@ pub(super) struct EdgeSkipPlan {
     pub(super) cone: Vec<u32>,
 }
 
+/// The [`EdgeSkipPlan::cone`] of a run that skips nothing.
+#[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
+pub(super) const EMPTY_CONE: [u32; 4] = [0; 4];
+
 /// The pins that GPU peripherals read and drive, as state bit positions.
 pub(super) struct PeripheralPins {
     read: BTreeSet<u32>,
@@ -53,8 +57,14 @@ pub(super) struct PeripheralPins {
 }
 
 impl PeripheralPins {
-    pub(super) fn new(config: &TestbenchConfig, gpio_map: &GpioMapping) -> Result<Self, String> {
-        let (mut read, mut driven) = (BTreeSet::new(), BTreeSet::new());
+    /// `observed` are the output positions that observe-only models read.
+    pub(super) fn new(
+        config: &TestbenchConfig,
+        gpio_map: &GpioMapping,
+        observed: impl Iterator<Item = u32>,
+    ) -> Result<Self, String> {
+        let mut read: BTreeSet<u32> = observed.collect();
+        let mut driven = BTreeSet::new();
         for mem in config.effective_qspi_memory() {
             for gpio in [mem.clk_gpio, mem.csn_gpio] {
                 let pos = gpio_map.output_bits.get(&gpio);
@@ -489,7 +499,7 @@ mod tests {
                 ops
             })
             .collect();
-        let pins = PeripheralPins::new(&config, &gpio_map).unwrap();
+        let pins = PeripheralPins::new(&config, &gpio_map, std::iter::empty()).unwrap();
         let slot = script.effective_state_size() as usize;
         EdgeSkipPlan::new(
             aig,

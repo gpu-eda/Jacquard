@@ -1104,14 +1104,14 @@ __global__ void gpu_io_step(
   #undef READ_OUT_BIT
 }
 
-// ─── Cosim GPU peripheral: QSPI memory (gpu_apply_flash_din + gpu_flash_model_step) ─
+// ─── Cosim GPU peripheral: QSPI memory (gpu_apply_flash_din + gpu_model_step) ─
 //
 // The state machine, its state and params structs live in
 // csrc/peripherals/qspi_memory.h, shared with Metal and the host model
 // (Decision 0023). These single-thread (thread 0) kernels only bind buffers and
 // call it, like gpu_io_step, so no __threadfence is needed.
 
-#include "peripherals/qspi_memory.h"
+#include "peripherals/model_step.h"
 
 // gpu_apply_flash_din: drive each selected memory's MISO nibble (FlashState.d_i)
 // into the input state. Runs after each state_prep, before simulate.
@@ -1125,32 +1125,22 @@ __global__ void gpu_apply_flash_din(
   jq_qspi_apply_din_all(states, flash_state, params);
 }
 
-// gpu_flash_model_step: step every memory against the design's output state
-// (setup-delay dual step; see jq_qspi_edge_step). Runs twice per tick: after
-// the falling-edge simulate and after the rising-edge simulate.
-__global__ void gpu_flash_model_step(
-  u32 *__restrict__ states,
-  FlashState *__restrict__ flash_state,
-  const FlashModelParamsAll *__restrict__ params,
-  u8 *__restrict__ flash_data
-  )
-{
-  if (threadIdx.x != 0) return;
-  jq_qspi_model_step_all(states, flash_state, params, flash_data);
-}
-
-// gpu_flash_model_step_skipping: gpu_flash_model_step for this edge and the
+// gpu_model_step: step the memories and the raster sinks for this edge and the
 // `n_skipped` edges after it, which change no flop and aren't simulated
-// (Decision 0028).
-__global__ void gpu_flash_model_step_skipping(
+// (Decision 0028). Runs after each simulated edge.
+__global__ void gpu_model_step(
   u32 *__restrict__ states,
   FlashState *__restrict__ flash_state,
   const FlashModelParamsAll *__restrict__ params,
   u8 *__restrict__ flash_data,
   const u32 *__restrict__ cone,
-  u32 n_skipped
+  u32 n_skipped,
+  RasterSinkState *__restrict__ raster_state,
+  const RasterSinkParamsAll *__restrict__ raster_params,
+  u8 *__restrict__ raster_pixels
   )
 {
   if (threadIdx.x != 0) return;
-  jq_qspi_model_step_skipping(states, flash_state, params, flash_data, cone, n_skipped);
+  jq_model_step(states, flash_state, params, flash_data, cone, n_skipped,
+                raster_state, raster_params, raster_pixels);
 }
