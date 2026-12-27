@@ -71,6 +71,7 @@
 - [Implementation Plans](plans/README.md)
   - [WS3 follow-up: cosim --sdf](plans/ws3-cosim-sdf-followup.md)
   - [Multi-clock and stimulus architecture](plans/multi-clock-and-stimulus-architecture.md)
+  - [Small-design cosim throughput on Metal](plans/small-design-cosim-throughput.md)
   - [Bus transaction tracing](plans/bus-transaction-tracing.md)
   - [CDC jitter completion](plans/cdc-jitter-completion.md)
   - [Python engine as a bundled binary wheel](plans/python-engine-binary-wheel.md)
