@@ -14,9 +14,10 @@ small-kernel dispatch, which calls peripherals as functions).
 
 ## Implementation status
 
-Accepted 2026-12-27. No peripheral on `main` uses a shared header yet.
-[#265](https://github.com/gpu-eda/Jacquard/pull/265) moves the QSPI memory model
-first. UART decode and bus trace follow.
+Accepted 2026-12-27. The QSPI memory model has one source,
+`csrc/peripherals/qspi_memory.h`
+([#265](https://github.com/gpu-eda/Jacquard/pull/265)). UART decode and bus trace
+are still written once per substrate.
 
 ## Context
 

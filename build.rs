@@ -46,7 +46,9 @@ fn main() {
     // pin-table step retires in the C3.3 cutover. See `generate_cell_descriptors`.
     generate_cell_descriptors();
 
-    // Build the C++ SPI flash model
+    // Build the host QSPI memory model. It and the GPU kernels all include
+    // csrc/peripherals/qspi_memory.h (Decision 0023); `rerun-if-changed=csrc`
+    // above covers the subdirectory.
     cc::Build::new()
         .cpp(true)
         .file("csrc/spiflash_model.cc")
@@ -137,6 +139,8 @@ fn main() {
         // Compile Metal shader to metallib
         ucc::cl_metal()
             .file("csrc/kernel_v1.metal")
+            // For csrc/peripherals/*.h, shared with CUDA/HIP and the host model.
+            .include("csrc")
             .std_version("metal3.0")
             .macos_version_min("14.0")
             .compile("gem_metal");

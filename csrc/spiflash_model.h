@@ -11,6 +11,9 @@ extern "C" {
 
 typedef struct SpiFlashModel SpiFlashModel;
 
+// Model state, defined in peripherals/qspi_memory.h (shared with the GPU kernels).
+struct FlashState;
+
 // Create a new flash model with given size in bytes
 SpiFlashModel* spiflash_new(size_t size_bytes);
 
@@ -27,6 +30,16 @@ int spiflash_load(SpiFlashModel* flash, const uint8_t* data, size_t len, size_t 
 // d_o: 4-bit data from controller to flash (MOSI on bit 0 in single mode)
 // Returns: 4-bit data from flash to controller (MISO on bit 1 in single mode)
 uint8_t spiflash_step(SpiFlashModel* flash, int clk, int csn, uint8_t d_o);
+
+// Step one simulation edge exactly as the GPU gpu_flash_model_step does:
+// clk/csn/d_o are the design's outputs after the edge; the model applies the
+// setup-delay dual step (delayed CS# and data) and, while in_reset != 0, only
+// tracks the pins and holds MISO high. Returns the MISO nibble to drive on the
+// next edge. Mixing this with spiflash_step on one model is not meaningful.
+uint8_t spiflash_edge_step(SpiFlashModel* flash, int clk, int csn, uint8_t d_o, int in_reset);
+
+// Copy out the model state (layout: struct FlashState in peripherals/qspi_memory.h).
+void spiflash_get_state(const SpiFlashModel* flash, struct FlashState* out);
 
 // Enable/disable verbose debug output
 void spiflash_set_verbose(SpiFlashModel* flash, int verbose);

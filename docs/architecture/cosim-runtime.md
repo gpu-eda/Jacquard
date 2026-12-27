@@ -123,11 +123,33 @@ GPU peripherals come in two patterns:
 - **Bidirectional** — a pre-simulate kernel injecting into input state plus a
   post-simulate kernel sampling and advancing the FSM. SPI flash and QSPI PSRAM.
 
-Three tiers back each peripheral. Tier 1 is the CPU `PeripheralModel` (always
-present, the semantic ground truth). Tier 2 is a hand-written GPU kernel for the
-core set — flash, UART, bus trace — one shared `*_impl.cuh` for CUDA and HIP plus
-one `.metal`. Tier 3, single-source peripheral compilation for user-defined
-peripherals, is [not yet built](#implementation-status).
+Three tiers back each peripheral. Tier 1 is the CPU `PeripheralModel`. Tier 2 is
+a GPU kernel for the core set: flash, UART and bus trace. Tier 3, single-source
+peripheral compilation for user-defined peripherals, is
+[not yet built](#implementation-status).
+
+The QSPI memory model has one source. Its state machine, state struct and params
+structs live in `csrc/peripherals/qspi_memory.h`, a portable C++ header that
+`kernel_v1.metal`, the shared CUDA/HIP `kernel_v1_impl.cuh` and the host
+`csrc/spiflash_model.cc` all include. `csrc/peripherals/jq_portable.h` maps Metal
+address spaces and function qualifiers onto macros (`JQ_DEVICE`, `JQ_CONSTANT`,
+`JQ_THREAD`, `JQ_FN`). The kernels `gpu_apply_flash_din` and
+`gpu_flash_model_step` only bind buffers and call `jq_qspi_apply_din_all` and
+`jq_qspi_model_step_all`. The CPU backend steps each memory through
+`CppSpiFlash::edge_step`, which runs the same `jq_qspi_edge_step`. The header
+`static_assert`s the size and every field offset of each shared struct, and the
+`#[repr(C)]` mirrors in `src/sim/cosim/mod.rs` assert the same numbers. The
+approach is [Decision 0023](decisions/0023-single-source-peripherals.md).
+
+With one source, cross-backend equivalence can't catch a bug in the QSPI model.
+`src/testbench/qspi_differential.rs` checks it instead: it drives the host build
+and a protocol-level reference written separately in Rust with the same
+randomized pin streams, and requires identical MISO on every step and identical
+memory contents. It runs under `cargo test --lib`.
+
+UART decode and bus trace are still written once per substrate: a CPU model in
+Rust, one kernel in `kernel_v1.metal`, and one in `kernel_v1_impl.cuh` for CUDA
+and HIP.
 
 Config is plural where instances can repeat, following one back-compat pattern
 (a legacy singular key folds into instance 0 of a new `Vec`):
