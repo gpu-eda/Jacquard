@@ -9,9 +9,9 @@ whole plan; check with Rob only at real decision points.
 
 | PR | What | Merge rule |
 |---|---|---|
-| #277 | Phase 6: GPU raster sink, live frame socket, viewer | Code only: rebase-merge when CI is green |
+| none | | |
 
-#262 to #272, #275 and #276 have merged. #273 tracks finding divided clocks without
+#262 to #272 and #275 to #277 have merged, so Phase 6 (the GPU raster sink) is done. #273 tracks finding divided clocks without
 declaring them in `clocks[]`, and #274 the false mismatches from `--check-with-cpu`.
 
 ## Next session should pick up
