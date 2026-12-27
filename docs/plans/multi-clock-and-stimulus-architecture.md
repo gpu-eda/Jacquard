@@ -76,6 +76,13 @@ Per-island execution lets the GPU:
 - Treat the boundary as a small mailbox (source-island outputs read by
   destination-island reads) rather than a global state vector.
 
+Islands here are the domains of clocks that come from outside the design. A clock
+divided on the die is its parent with an enable
+([Decision 0027](../architecture/decisions/0027-internal-clocks-from-design-state.md),
+Proposed). Skipping its logic on the edges it doesn't use is Phase 7 of the
+[small-design cosim throughput plan](small-design-cosim-throughput.md), not part of this
+plan.
+
 This is essentially **functional partitioning** for parallel discrete-event
 simulation, but the GPU dataflow model gets *more* benefit than a CPU sim
 because batched dataflow is exactly what a fast island's run-ahead window
@@ -219,6 +226,12 @@ point on every edge of either side; MC.1's metadata identifies these so the
 runtime knows when batching can extend.
 
 ### MC.5 — Record-and-replay with divergence detection
+
+Checkpoints and the log of CPU-model overrides are
+[Decision 0024](../architecture/decisions/0024-traces-from-checkpoints.md), planned as
+Phase 5 of the [small-design cosim throughput plan](small-design-cosim-throughput.md).
+This phase adds what a regression run needs on top: comparing a run's outputs with a
+recording.
 
 Add `--record-stimulus` to cosim that emits a complete tick-by-tick input
 VCD and a per-tick output checksum. Add `--replay-stimulus` to sim (or a

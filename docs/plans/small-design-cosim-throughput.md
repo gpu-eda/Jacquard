@@ -279,17 +279,27 @@ shows what each one is for:
 | `clk_pad` rising, with `clk32` falling | the 167 flops of the PSRAM controller and divider |
 | `clk_pad` falling, twice | no flop, but outputs settle to the new flop values |
 
+The table describes the chip. Cosim today puts `clk32`'s edges half a `clk_pad` cycle
+late, on falling edges, so only one evaluation in four changes no flop.
+
+- **Take `clk32` from its divider first.** [Decision 0027](../architecture/decisions/0027-internal-clocks-from-design-state.md)
+  (Proposed) derives a divided clock's edges from the divider flop. It corrects how
+  signals cross between the two clocks, and it frees both falling edges.
 - **Drop the falling-edge evaluations.** No flop uses a falling edge and neither clock
   feeds logic. The evaluation can't simply be skipped, though. A rising-edge
   evaluation computes outputs from the flop values before the edge, so it is the falling
   one that shows the flash model its new SCK, CSN and data. Without it the flash would
   answer one `clk_pad` cycle late. Evaluate only the cone of the peripheral-observed
-  outputs, from the new flop values, before the flash step. On the C64 that is a few
-  dozen gates.
+  outputs, from the new flop values, before the flash step. On the C64 that is 57 AND
+  gates. A CPU-backend prototype matched a full run over 60,000 edges, with `clk32` as it
+  is today and with its phase corrected ([Results](#dropping-falling-edges-2026-12-27)).
 - **Evaluate only the logic a clock domain needs.** When only `clk_pad` flops can
   change, run only the partitions that feed them. That is 1,132 of 26,423 gates. It needs
-  the partitioner to keep the two domains apart, which is the island idea (MC.1 and MC.4)
-  of the [multi-clock plan](multi-clock-and-stimulus-architecture.md).
+  the partitioner to group logic by the clock or enable of the flops it feeds, and the
+  GPU to choose the group from the divider's state on each edge. This is the part of the
+  [multi-clock plan](multi-clock-and-stimulus-architecture.md)'s island idea that a design
+  with one external clock needs, and it is planned here. Phase 8 extends it to ordinary
+  clock enables.
 - **Fall back when a run observes more.** An output VCD, a trace or a bus monitor sees
   the settled outputs on every edge, so such a run keeps every evaluation unless its
   nets are in the evaluated cone. Timing arrivals and X-masks must match too.
@@ -325,7 +335,8 @@ Each lands as a Proposed record before the code that implements it.
 | Selecting a kernel variant without timing and X work, if revisited | 4 | New record |
 | Single-threadgroup persistent kernel, if built | 4 | New record |
 | Traces from checkpoints and replay; live consumers become GPU device models | 5 | New record; narrows [Decision 0022](../architecture/decisions/0022-flow-controlled-io.md)'s per-tap projection to a fallback |
-| Edge elision and negedge folding in the scheduler | 7 | Amends Decision 0017's scheduler section |
+| Clocks made inside the design come from design state, not the scheduler | 7 | [Decision 0027](../architecture/decisions/0027-internal-clocks-from-design-state.md), Proposed |
+| Dropping evaluations on edges no flop uses | 7 | Amends Decision 0017's scheduler section |
 
 Phase 1 and the raster sink's config need no decision record.
 
@@ -487,3 +498,18 @@ The design has 26,423 combinational gates, buffers included. The `clk_pad` domai
 divider flop and the PSRAM controller, which also produces the flash pins. SCK and
 SIO[1:3] come straight from flops. The two chip selects and SIO[0] pass through up to 6
 levels of logic, 17 to 23 gates each.
+
+### Dropping falling edges (2026-12-27)
+
+A prototype on the CPU backend replaces each falling-edge evaluation with the cone of the
+flash and PSRAM pins: 57 AND gates fed by 19 flops. Over 60,000 edges of the C64 it was
+compared with a run that evaluates every edge. The whole output state and the SRAMs were
+compared on every rising edge, and the memory pins and the data they return on every edge.
+
+| `clk32` placement | Edges that change no flop | Mismatches with the cone | Mismatches with no cone |
+|---|---|---|---|
+| As cosim places it today | 1 in 4 | 0 | 51,461 |
+| Rising with `clk_pad`, by `phase_offset_ps` | 2 in 4 | 0 | 50,281 |
+
+This checks behaviour only. No GPU version exists, so there is no timing, and the
+prototype doesn't handle X-propagation or arrivals.
