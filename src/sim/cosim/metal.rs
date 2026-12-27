@@ -138,7 +138,7 @@ impl ScheduleBuffers {
 /// apple-profiler `profiler_gpu_*` tools). Because the simulation commits one
 /// command buffer per edge-batch, a single captured batch already contains the
 /// full per-edge dispatch stream (state_prep → flash_din → simulate stages →
-/// flash_model → io_step → VCD blit). See `docs/gpu-capture.md`.
+/// flash_model → io_step → snapshot_copy). See `docs/gpu-capture.md`.
 struct GpuCaptureConfig {
     /// Output path for the `.gputrace` bundle (`JACQUARD_GPU_CAPTURE`).
     path: String,
@@ -166,7 +166,9 @@ struct MetalSimulator {
     gpu_flash_model_step_pipeline: ComputePipelineState,
     /// Pipeline state for gpu_io_step kernel (UART + bus trace combined).
     gpu_io_step_pipeline: ComputePipelineState,
-    /// Pre-allocated params buffers for each stage (shared memory, rewritten each dispatch).
+    /// Pipeline state for snapshot_copy (per-edge state → VCD ring slot).
+    snapshot_copy_pipeline: ComputePipelineState,
+    /// Pre-allocated params buffers for each stage (shared memory, written once at setup).
     /// We need one per stage since multi-stage designs encode all stages before commit.
     params_buffers: Vec<metal::Buffer>,
     /// Shared event for GPU↔CPU synchronization within a single command buffer.
@@ -241,6 +243,13 @@ impl MetalSimulator {
             .new_compute_pipeline_state_with_function(&io_step_fn)
             .expect("Failed to create gpu_io_step pipeline");
 
+        let snapshot_copy_fn = library
+            .get_function("snapshot_copy", None)
+            .expect("Failed to get snapshot_copy function");
+        let snapshot_copy_pipeline = device
+            .new_compute_pipeline_state_with_function(&snapshot_copy_fn)
+            .expect("Failed to create snapshot_copy pipeline");
+
         let command_queue = device.new_command_queue();
 
         // Pre-allocate one params buffer per stage
@@ -279,6 +288,7 @@ impl MetalSimulator {
             gpu_apply_flash_din_pipeline,
             gpu_flash_model_step_pipeline,
             gpu_io_step_pipeline,
+            snapshot_copy_pipeline,
             params_buffers,
             shared_event,
             event_counter: std::cell::Cell::new(0),
@@ -359,51 +369,6 @@ impl MetalSimulator {
         })
     }
 
-    /// Dispatch a single stage (standalone, with own command buffer).
-    /// Used as fallback when dual-tick pattern isn't applicable.
-    #[allow(dead_code)]
-    #[inline]
-    fn dispatch_stage(
-        &self,
-        num_blocks: usize,
-        num_major_stages: usize,
-        state_size: usize,
-        cycle_i: usize,
-        stage_i: usize,
-        blocks_start_buffer: &metal::Buffer,
-        blocks_data_buffer: &metal::Buffer,
-        sram_data_buffer: &metal::Buffer,
-        states_buffer: &metal::Buffer,
-        event_buffer_metal: &metal::Buffer,
-        timing_constraints_buffer: Option<&metal::Buffer>,
-        sram_xmask_buffer: &metal::Buffer,
-    ) {
-        self.write_params(
-            stage_i,
-            num_blocks,
-            num_major_stages,
-            state_size,
-            cycle_i,
-            0,
-        );
-
-        let command_buffer = self.command_queue.new_command_buffer();
-        self.encode_dispatch(
-            &command_buffer,
-            num_blocks,
-            stage_i,
-            blocks_start_buffer,
-            blocks_data_buffer,
-            sram_data_buffer,
-            states_buffer,
-            event_buffer_metal,
-            timing_constraints_buffer,
-            sram_xmask_buffer,
-        );
-        command_buffer.commit();
-        command_buffer.wait_until_completed();
-    }
-
     /// Write params for a given stage into the pre-allocated shared memory buffer.
     #[inline]
     fn write_params(
@@ -432,11 +397,24 @@ impl MetalSimulator {
         }
     }
 
-    /// Encode a compute dispatch into an existing command buffer (no commit).
+    /// Run `encode` against a fresh compute encoder on `command_buffer`, then
+    /// end it. For callers that time or commit one dispatch at a time; the
+    /// batch path shares one encoder across the whole batch instead.
+    #[inline]
+    fn with_compute_encoder(
+        command_buffer: &metal::CommandBufferRef,
+        encode: impl FnOnce(&metal::ComputeCommandEncoderRef),
+    ) {
+        let encoder = command_buffer.new_compute_command_encoder();
+        encode(encoder);
+        encoder.end_encoding();
+    }
+
+    /// Encode one `simulate_v1_stage` dispatch into `encoder`.
     #[inline]
     fn encode_dispatch(
         &self,
-        command_buffer: &metal::CommandBufferRef,
+        encoder: &metal::ComputeCommandEncoderRef,
         num_blocks: usize,
         stage_i: usize,
         blocks_start_buffer: &metal::Buffer,
@@ -447,7 +425,6 @@ impl MetalSimulator {
         timing_constraints_buffer: Option<&metal::Buffer>,
         sram_xmask_buffer: &metal::Buffer,
     ) {
-        let encoder = command_buffer.new_compute_command_encoder();
         encoder.set_compute_pipeline_state(&self.pipeline_state);
         encoder.set_buffer(0, Some(blocks_start_buffer), 0);
         encoder.set_buffer(1, Some(blocks_data_buffer), 0);
@@ -464,7 +441,6 @@ impl MetalSimulator {
         let threadgroups = MTLSize::new(num_blocks as u64, 1, 1);
 
         encoder.dispatch_thread_groups(threadgroups, threads_per_threadgroup);
-        encoder.end_encoding();
     }
 
     /// Spin-wait for shared event to reach target value.
@@ -475,55 +451,50 @@ impl MetalSimulator {
         }
     }
 
-    /// Encode a state_prep dispatch into an existing command buffer.
+    /// Encode a state_prep dispatch into `encoder`.
     #[inline]
     fn encode_state_prep(
         &self,
-        command_buffer: &metal::CommandBufferRef,
+        encoder: &metal::ComputeCommandEncoderRef,
         states_buffer: &metal::Buffer,
         prep_params_buffer: &metal::Buffer,
         ops_buffer: &metal::Buffer,
     ) {
-        let encoder = command_buffer.new_compute_command_encoder();
         encoder.set_compute_pipeline_state(&self.state_prep_pipeline);
         encoder.set_buffer(0, Some(states_buffer), 0);
         encoder.set_buffer(1, Some(prep_params_buffer), 0);
         encoder.set_buffer(2, Some(ops_buffer), 0);
         let tpg = MTLSize::new(256, 1, 1);
         encoder.dispatch_thread_groups(MTLSize::new(1, 1, 1), tpg);
-        encoder.end_encoding();
     }
 
-    /// Encode a gpu_apply_flash_din dispatch into an existing command buffer.
+    /// Encode a gpu_apply_flash_din dispatch into `encoder`.
     #[inline]
     fn encode_apply_flash_din(
         &self,
-        command_buffer: &metal::CommandBufferRef,
+        encoder: &metal::ComputeCommandEncoderRef,
         states_buffer: &metal::Buffer,
         flash_state_buffer: &metal::Buffer,
         flash_din_params_buffer: &metal::Buffer,
     ) {
-        let encoder = command_buffer.new_compute_command_encoder();
         encoder.set_compute_pipeline_state(&self.gpu_apply_flash_din_pipeline);
         encoder.set_buffer(0, Some(states_buffer), 0);
         encoder.set_buffer(1, Some(flash_state_buffer), 0);
         encoder.set_buffer(2, Some(flash_din_params_buffer), 0);
         let tpg = MTLSize::new(256, 1, 1);
         encoder.dispatch_thread_groups(MTLSize::new(1, 1, 1), tpg);
-        encoder.end_encoding();
     }
 
-    /// Encode a gpu_flash_model_step dispatch into an existing command buffer.
+    /// Encode a gpu_flash_model_step dispatch into `encoder`.
     #[inline]
     fn encode_flash_model_step(
         &self,
-        command_buffer: &metal::CommandBufferRef,
+        encoder: &metal::ComputeCommandEncoderRef,
         states_buffer: &metal::Buffer,
         flash_state_buffer: &metal::Buffer,
         flash_model_params_buffer: &metal::Buffer,
         flash_data_buffer: &metal::Buffer,
     ) {
-        let encoder = command_buffer.new_compute_command_encoder();
         encoder.set_compute_pipeline_state(&self.gpu_flash_model_step_pipeline);
         encoder.set_buffer(0, Some(states_buffer), 0);
         encoder.set_buffer(1, Some(flash_state_buffer), 0);
@@ -531,14 +502,13 @@ impl MetalSimulator {
         encoder.set_buffer(3, Some(flash_data_buffer), 0);
         let tpg = MTLSize::new(256, 1, 1);
         encoder.dispatch_thread_groups(MTLSize::new(1, 1, 1), tpg);
-        encoder.end_encoding();
     }
 
-    /// Encode a gpu_io_step dispatch (UART + bus trace) into an existing command buffer.
+    /// Encode a gpu_io_step dispatch (UART + bus trace) into `encoder`.
     #[inline]
     fn encode_io_step(
         &self,
-        command_buffer: &metal::CommandBufferRef,
+        encoder: &metal::ComputeCommandEncoderRef,
         states_buffer: &metal::Buffer,
         uart_state_buffer: &metal::Buffer,
         uart_params_buffer: &metal::Buffer,
@@ -548,7 +518,6 @@ impl MetalSimulator {
         bus_trace_channel_buffer: &metal::Buffer,
         bus_trace_params_buffer: &metal::Buffer,
     ) {
-        let encoder = command_buffer.new_compute_command_encoder();
         encoder.set_compute_pipeline_state(&self.gpu_io_step_pipeline);
         encoder.set_buffer(0, Some(states_buffer), 0);
         encoder.set_buffer(1, Some(uart_state_buffer), 0);
@@ -560,7 +529,31 @@ impl MetalSimulator {
         encoder.set_buffer(7, Some(bus_trace_params_buffer), 0);
         let tpg = MTLSize::new(256, 1, 1);
         encoder.dispatch_thread_groups(MTLSize::new(1, 1, 1), tpg);
-        encoder.end_encoding();
+    }
+
+    /// Encode a `snapshot_copy` dispatch: copy the `[input | output]` state
+    /// (`snapshot_words` u32s) into the VCD ring at byte offset `ring_offset`.
+    /// A compute copy rather than a blit, so the batch stays in one encoder.
+    #[inline]
+    fn encode_snapshot_copy(
+        &self,
+        encoder: &metal::ComputeCommandEncoderRef,
+        states_buffer: &metal::Buffer,
+        ring: &metal::Buffer,
+        ring_offset: u64,
+        snapshot_words: u32,
+    ) {
+        encoder.set_compute_pipeline_state(&self.snapshot_copy_pipeline);
+        encoder.set_buffer(0, Some(states_buffer), 0);
+        encoder.set_buffer(1, Some(ring), ring_offset);
+        encoder.set_bytes(
+            2,
+            std::mem::size_of::<u32>() as u64,
+            &snapshot_words as *const u32 as *const std::ffi::c_void,
+        );
+        let tpg = 256u64;
+        let groups = (snapshot_words as u64).div_ceil(tpg);
+        encoder.dispatch_thread_groups(MTLSize::new(groups, 1, 1), MTLSize::new(tpg, 1, 1));
     }
 
     /// Encode and commit a GPU-only batch of K edges in a single command buffer.
@@ -574,7 +567,16 @@ impl MetalSimulator {
     ///   2. gpu_apply_flash_din
     ///   3. simulate_v1_stage × num_stages
     ///   4. gpu_flash_model_step (sees the SPI CLK after this edge)
-    ///   5. gpu_io_step (UART + bus trace)
+    ///   5. gpu_io_step (UART + bus trace), skipped when `io_step_active` is
+    ///      false: with no UART, Wishbone trace or bus trace configured the
+    ///      kernel touches no state.
+    ///   6. snapshot_copy into the VCD ring, when the ring is enabled
+    ///
+    /// Every dispatch of the batch goes into ONE compute encoder with the
+    /// default serial dispatch type. A serial encoder runs each dispatch only
+    /// after the previous one completes, and every buffer here is
+    /// hazard-tracked (the default for `StorageModeShared`), so each kernel
+    /// sees the previous kernel's writes without an explicit barrier.
     ///
     /// The flash model still runs after every dispatch — for single-domain that's
     /// twice per cycle (once after the falling edge, once after the rising edge),
@@ -610,6 +612,7 @@ impl MetalSimulator {
         flash_din_params_buffer: &metal::Buffer,
         flash_model_params_buffer: &metal::Buffer,
         flash_data_buffer: &metal::Buffer,
+        io_step_active: bool,
         uart_state_buffer: &metal::Buffer,
         uart_params_buffer: &metal::Buffer,
         uart_channel_buffer: &metal::Buffer,
@@ -619,7 +622,6 @@ impl MetalSimulator {
         bus_trace_params_buffer: &metal::Buffer,
         sram_xmask_buffer: &metal::Buffer,
         timing_constraints_buffer: Option<&metal::Buffer>,
-        arrival_state_offset: u32,
         vcd_ring_buffer: Option<&metal::Buffer>,
     ) -> u64 {
         // Open the GPU capture window immediately before this batch's command
@@ -634,31 +636,28 @@ impl MetalSimulator {
         let batch_done = self.event_counter.get() + 1;
         let cb = self.command_queue.new_command_buffer();
         let edges_per_period = schedule_buffers.edge_buffers.len();
-        let snapshot_bytes = (2 * state_size * std::mem::size_of::<u32>()) as u64;
+        let snapshot_words = 2 * state_size;
+        let snapshot_bytes = (snapshot_words * std::mem::size_of::<u32>()) as u64;
+        let snapshot_words = u32::try_from(snapshot_words).expect("snapshot exceeds u32 words");
 
+        let encoder = cb.new_compute_command_encoder();
         for edge_offset in 0..batch_size {
             let sched_idx = (schedule_offset + edge_offset) % edges_per_period;
             let (ref edge_params, ref edge_ops) = schedule_buffers.edge_buffers[sched_idx];
 
-            // state_prep (clk + edge flags) + flash_din + simulate
-            self.encode_state_prep(cb, states_buffer, edge_params, edge_ops);
+            // state_prep (clk + edge flags) + flash_din + simulate. The
+            // per-stage params buffers hold constants written once at setup
+            // (`MetalBackend::new`), so every edge can share them.
+            self.encode_state_prep(encoder, states_buffer, edge_params, edge_ops);
             self.encode_apply_flash_din(
-                cb,
+                encoder,
                 states_buffer,
                 flash_state_buffer,
                 flash_din_params_buffer,
             );
             for stage_i in 0..num_major_stages {
-                self.write_params(
-                    stage_i,
-                    num_blocks,
-                    num_major_stages,
-                    state_size,
-                    0,
-                    arrival_state_offset,
-                );
                 self.encode_dispatch(
-                    cb,
+                    encoder,
                     num_blocks,
                     stage_i,
                     blocks_start_buffer,
@@ -673,36 +672,37 @@ impl MetalSimulator {
 
             // Flash model + io_step after this edge.
             self.encode_flash_model_step(
-                cb,
+                encoder,
                 states_buffer,
                 flash_state_buffer,
                 flash_model_params_buffer,
                 flash_data_buffer,
             );
-            self.encode_io_step(
-                cb,
-                states_buffer,
-                uart_state_buffer,
-                uart_params_buffer,
-                uart_channel_buffer,
-                wb_trace_channel_buffer,
-                wb_trace_params_buffer,
-                bus_trace_channel_buffer,
-                bus_trace_params_buffer,
-            );
+            if io_step_active {
+                self.encode_io_step(
+                    encoder,
+                    states_buffer,
+                    uart_state_buffer,
+                    uart_params_buffer,
+                    uart_channel_buffer,
+                    wb_trace_channel_buffer,
+                    wb_trace_params_buffer,
+                    bus_trace_channel_buffer,
+                    bus_trace_params_buffer,
+                );
+            }
 
             if let Some(ring) = vcd_ring_buffer {
-                let blit = cb.new_blit_command_encoder();
-                blit.copy_from_buffer(
+                self.encode_snapshot_copy(
+                    encoder,
                     states_buffer,
-                    0,
                     ring,
                     edge_offset as u64 * snapshot_bytes,
-                    snapshot_bytes,
+                    snapshot_words,
                 );
-                blit.end_encoding();
             }
         }
+        encoder.end_encoding();
 
         // Single signal at end of entire batch
         cb.encode_signal_event(&self.shared_event, batch_done);
@@ -768,9 +768,10 @@ impl MetalSimulator {
         println!("\n=== GPU Kernel Profiling ({} edges) ===\n", num_ticks);
 
         let encode_full_edge = |cb: &metal::CommandBufferRef| {
-            self.encode_state_prep(cb, states_buffer, edge_prep_params_buffer, edge_ops_buffer);
+            let enc = cb.new_compute_command_encoder();
+            self.encode_state_prep(enc, states_buffer, edge_prep_params_buffer, edge_ops_buffer);
             self.encode_apply_flash_din(
-                cb,
+                enc,
                 states_buffer,
                 flash_state_buffer,
                 flash_din_params_buffer,
@@ -778,7 +779,7 @@ impl MetalSimulator {
             for stage_i in 0..num_major_stages {
                 self.write_params(stage_i, num_blocks, num_major_stages, state_size, 0, 0);
                 self.encode_dispatch(
-                    cb,
+                    enc,
                     num_blocks,
                     stage_i,
                     blocks_start_buffer,
@@ -791,14 +792,14 @@ impl MetalSimulator {
                 );
             }
             self.encode_flash_model_step(
-                cb,
+                enc,
                 states_buffer,
                 flash_state_buffer,
                 flash_model_params_buffer,
                 flash_data_buffer,
             );
             self.encode_io_step(
-                cb,
+                enc,
                 states_buffer,
                 uart_state_buffer,
                 uart_params_buffer,
@@ -808,6 +809,7 @@ impl MetalSimulator {
                 bus_trace_channel_buffer,
                 bus_trace_params_buffer,
             );
+            enc.end_encoding();
         };
 
         // Warmup
@@ -830,7 +832,14 @@ impl MetalSimulator {
         for _edge in 0..num_ticks {
             // state_prep — isolated
             let cb1 = self.command_queue.new_command_buffer();
-            self.encode_state_prep(cb1, states_buffer, edge_prep_params_buffer, edge_ops_buffer);
+            Self::with_compute_encoder(cb1, |enc| {
+                self.encode_state_prep(
+                    enc,
+                    states_buffer,
+                    edge_prep_params_buffer,
+                    edge_ops_buffer,
+                );
+            });
             cb1.commit();
             cb1.wait_until_completed();
             let (s, e) = gpu_times(cb1);
@@ -838,12 +847,14 @@ impl MetalSimulator {
 
             // gpu_apply_flash_din — isolated
             let cb1b = self.command_queue.new_command_buffer();
-            self.encode_apply_flash_din(
-                cb1b,
-                states_buffer,
-                flash_state_buffer,
-                flash_din_params_buffer,
-            );
+            Self::with_compute_encoder(cb1b, |enc| {
+                self.encode_apply_flash_din(
+                    enc,
+                    states_buffer,
+                    flash_state_buffer,
+                    flash_din_params_buffer,
+                );
+            });
             cb1b.commit();
             cb1b.wait_until_completed();
             let (s, e) = gpu_times(cb1b);
@@ -853,18 +864,20 @@ impl MetalSimulator {
             for stage_i in 0..num_major_stages {
                 self.write_params(stage_i, num_blocks, num_major_stages, state_size, 0, 0);
                 let cb2 = self.command_queue.new_command_buffer();
-                self.encode_dispatch(
-                    cb2,
-                    num_blocks,
-                    stage_i,
-                    blocks_start_buffer,
-                    blocks_data_buffer,
-                    sram_data_buffer,
-                    states_buffer,
-                    event_buffer_metal,
-                    timing_constraints_buffer,
-                    sram_xmask_buffer,
-                );
+                Self::with_compute_encoder(cb2, |enc| {
+                    self.encode_dispatch(
+                        enc,
+                        num_blocks,
+                        stage_i,
+                        blocks_start_buffer,
+                        blocks_data_buffer,
+                        sram_data_buffer,
+                        states_buffer,
+                        event_buffer_metal,
+                        timing_constraints_buffer,
+                        sram_xmask_buffer,
+                    );
+                });
                 cb2.commit();
                 cb2.wait_until_completed();
                 let (s, e) = gpu_times(cb2);
@@ -873,13 +886,15 @@ impl MetalSimulator {
 
             // gpu_flash_model_step — isolated
             let cb3 = self.command_queue.new_command_buffer();
-            self.encode_flash_model_step(
-                cb3,
-                states_buffer,
-                flash_state_buffer,
-                flash_model_params_buffer,
-                flash_data_buffer,
-            );
+            Self::with_compute_encoder(cb3, |enc| {
+                self.encode_flash_model_step(
+                    enc,
+                    states_buffer,
+                    flash_state_buffer,
+                    flash_model_params_buffer,
+                    flash_data_buffer,
+                );
+            });
             cb3.commit();
             cb3.wait_until_completed();
             let (s, e) = gpu_times(cb3);
@@ -887,17 +902,19 @@ impl MetalSimulator {
 
             // gpu_io_step — isolated
             let cb4 = self.command_queue.new_command_buffer();
-            self.encode_io_step(
-                cb4,
-                states_buffer,
-                uart_state_buffer,
-                uart_params_buffer,
-                uart_channel_buffer,
-                wb_trace_channel_buffer,
-                wb_trace_params_buffer,
-                bus_trace_channel_buffer,
-                bus_trace_params_buffer,
-            );
+            Self::with_compute_encoder(cb4, |enc| {
+                self.encode_io_step(
+                    enc,
+                    states_buffer,
+                    uart_state_buffer,
+                    uart_params_buffer,
+                    uart_channel_buffer,
+                    wb_trace_channel_buffer,
+                    wb_trace_params_buffer,
+                    bus_trace_channel_buffer,
+                    bus_trace_params_buffer,
+                );
+            });
             cb4.commit();
             cb4.wait_until_completed();
             let (s, e) = gpu_times(cb4);
@@ -1069,6 +1086,9 @@ struct MetalBackend {
     /// Per-edge `[input | output]` snapshot ring for VCD; `None` until
     /// `enable_vcd_ring`. `run_edges` blits each edge's state into it.
     vcd_ring: Option<metal::Buffer>,
+    /// Whether `gpu_io_step` has any work (a UART, Wishbone trace or bus
+    /// trace is configured). `run_edges` skips the dispatch when false.
+    io_step_active: bool,
     /// Number of active UART channels (== `uart_configs.len()`); bounds the
     /// `drain_uart_tx` loop.
     n_uarts: usize,
@@ -1705,6 +1725,16 @@ impl CosimBackend for MetalBackend {
         });
 
         let n_uarts = uart_configs.len();
+        // `gpu_io_step` only reads/writes state for configured UARTs, a found
+        // Wishbone trace, or configured bus traces. With none of the three the
+        // kernel is a no-op, so the batch path skips encoding it.
+        // SAFETY: both params buffers were initialised by `build_io_buffers`.
+        let io_step_active = n_uarts > 0
+            || unsafe {
+                (*(wb_trace_params_buffer.contents() as *const WbTraceParams)).has_trace != 0
+                    || (*(bus_trace_params_buffer.contents() as *const BusTraceParamsAll)).n_buses
+                        != 0
+            };
         let backend = MetalBackend {
             sim: simulator,
             schedule: None,
@@ -1732,6 +1762,7 @@ impl CosimBackend for MetalBackend {
             bus_trace_params_buffer,
             bus_trace_channel_buffer,
             vcd_ring: None,
+            io_step_active,
             n_uarts,
             uart_read_heads: vec![0u32; n_uarts],
             wb_trace_read_head: 0,
@@ -2069,6 +2100,7 @@ impl CosimBackend for MetalBackend {
             &self.flash_din_params_buffer,
             &self.flash_model_params_buffer,
             &self.flash_data_buffer,
+            self.io_step_active,
             &self.uart_state_buffer,
             &self.uart_params_buffer,
             &self.uart_channel_buffer,
@@ -2078,7 +2110,6 @@ impl CosimBackend for MetalBackend {
             &self.bus_trace_params_buffer,
             &self.sram_xmask_buffer,
             self.timing_constraints_buffer.as_ref(),
-            self.arrival_state_offset,
             self.vcd_ring.as_ref(),
         )
     }

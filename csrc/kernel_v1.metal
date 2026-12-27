@@ -1447,3 +1447,20 @@ kernel void gpu_io_step(
 
     #undef READ_OUT_BIT
 }
+
+// ── snapshot_copy: per-edge [input | output] state → VCD ring slot ──────────
+//
+// Copies `n_words` u32s of `states` into the ring slot bound at `dst` (the host
+// binds `dst` at the slot's byte offset). A compute copy rather than a blit so
+// the cosim batch encodes every dispatch into one compute encoder.
+
+kernel void snapshot_copy(
+    device const u32* states [[buffer(0)]],
+    device u32* dst [[buffer(1)]],
+    constant u32& n_words [[buffer(2)]],
+    uint gid [[thread_position_in_grid]]
+) {
+    if (gid < n_words) {
+        dst[gid] = states[gid];
+    }
+}
