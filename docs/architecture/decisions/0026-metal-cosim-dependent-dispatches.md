@@ -1,6 +1,6 @@
 # Decision 0026 — Metal cosim keeps per-stage dispatches
 
-**Status:** Proposed
+**Status:** Accepted (partial)
 
 **Current architecture:** [Cosim runtime](../cosim-runtime.md#batch-dispatch).
 

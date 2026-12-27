@@ -183,8 +183,8 @@ Decided but not yet built:
   socket reactor, and a CPU→GPU input pipe. Proposed in
   [Decision 0022](decisions/0022-flow-controlled-io.md); nothing built.
 - **Merging the small Metal kernels into one dispatch**, so each edge has fewer
-  dependent dispatches. Proposed in
-  [Decision 0026](decisions/0026-metal-cosim-dependent-dispatches.md); nothing built.
+  dependent dispatches.
+  [Decision 0026](decisions/0026-metal-cosim-dependent-dispatches.md).
 - **Tier 3 single-source peripherals** — one peripheral definition compiled to
   CPU and every GPU backend. [Decision 0017](decisions/0017-cosim-execution-model.md).
 - **Bus trace beyond APB3** — AHB-Lite/AHB5 decode and annotated-VCD output;
@@ -211,4 +211,4 @@ Scheduling for the larger items lives in
 - [Decision 0022](decisions/0022-flow-controlled-io.md) — flow-controlled I/O (proposed;
   the future of the batch boundary).
 - [Decision 0026](decisions/0026-metal-cosim-dependent-dispatches.md) — Metal keeps
-  dependent dispatches rather than a persistent kernel (proposed).
+  dependent dispatches rather than a persistent kernel.
