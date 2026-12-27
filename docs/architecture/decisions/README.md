@@ -108,7 +108,7 @@ retired as the records are reframed to the immutable model.*
 | [0025](0025-deterministic-partitioning.md) | Deterministic partitioning | Accepted |
 | [0026](0026-metal-cosim-dependent-dispatches.md) | Metal cosim keeps per-stage dispatches | Accepted (partial) |
 | [0027](0027-internal-clocks-from-design-state.md) | Clocks made inside the design come from design state | Accepted |
-| [0028](0028-skip-edges-that-change-no-flop.md) | Cosim skips edges that change no flop | Proposed |
+| [0028](0028-skip-edges-that-change-no-flop.md) | Cosim skips edges that change no flop | Accepted (partial) |
 
 ## How the decisions relate
 
