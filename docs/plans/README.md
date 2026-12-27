@@ -31,6 +31,7 @@ persistent plans here.
 | [WS3 follow-up: re-add cosim `--sdf` via `opensta-to-ir`](ws3-cosim-sdf-followup.md) | Deferred — the broader proposal is [#257](https://github.com/gpu-eda/Jacquard/issues/257) |
 | [Multi-clock and stimulus architecture](multi-clock-and-stimulus-architecture.md) | Exploratory — demand-driven; MC.1 and MC.2 are [#250](https://github.com/gpu-eda/Jacquard/issues/250) |
 | [Small-design cosim throughput on Metal](small-design-cosim-throughput.md) | Exploratory — C64 tapeout is the driving case |
+| [GPU raster sink](gpu-raster-sink.md) | Exploratory — assembles video frames on the GPU for the C64 tap |
 | [Python engine as a bundled binary wheel](python-engine-binary-wheel.md) | Deferred — packaging decision is [#161](https://github.com/gpu-eda/Jacquard/issues/161) |
 
 ## Archive

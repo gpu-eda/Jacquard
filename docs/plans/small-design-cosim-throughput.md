@@ -47,11 +47,11 @@ has swept it.
 
 Expected about 2× (*estimate*).
 
-- **Drop the per-edge full-state snapshot for throughput runs.** The video tap
-  only needs six signals on the `enablepixel` strobe. Per-tap GPU-side projection
-  is already designed in [Decision 0022](../architecture/decisions/0022-flow-controlled-io.md);
-  trace-volume reduction is the subject of a separate thread (CXXRTL-style
-  techniques).
+- **Drop the per-edge full-state snapshot for throughput runs.** It is about 44%
+  of C64 wall time, but that figure lumps the GPU blit with the CPU walking every
+  snapshot afterwards, so measure the two halves separately first. Removing the
+  snapshot without losing observability is the subject of
+  [GPU-side device models and trace data](#gpu-side-device-models-and-trace-data).
 - **Skip `gpu_io_step` when no UART or bus trace is configured.** Worth 12.7% of
   GPU time on the C64.
 - **Sweep `--num-blocks` (20, 40, 64, 128) and `--level-split`.** Each extra major
@@ -120,12 +120,67 @@ Expected 1.5–4× on the C64 (*estimate*).
   fewer major stages, not fewer nodes. Also find out what the 5.4k `mux2` cells
   are. A large flop array could map to an SRAM block in the simulation netlist.
 
+## GPU-side device models and trace data
+
+The fastest edge is one where nothing crosses the GPU→CPU boundary. Two things
+cross it per edge today: the full-state snapshot that every VCD, stimulus VCD and
+signal-stream tap rides on, and the CPU walk over that snapshot after each batch.
+The rule this section proposes is that a per-edge consumer becomes a GPU-side
+device model, and everything else is reconstructed after the fact.
+
+**Consumers that must be live become GPU device models.** A device model is an
+observe-only GPU peripheral in the [Decision 0013](../architecture/decisions/0013-plural-peripheral-configs.md)
+sense: it reads design-output bits each edge, advances its own state, and emits
+a result at its own cadence rather than the edge cadence. The video tap is the
+first case. Instead of copying six signals out per pixel strobe, a raster sink
+assembles the framebuffer on the GPU and the CPU reads one finished frame per
+vsync. Its design is a separate plan,
+[GPU raster sink](gpu-raster-sink.md). Decision 0022's per-tap projection is the
+general fallback for consumers that can't be summarised on the GPU, at a few
+bytes per triggered edge instead of `2×state_size` words.
+
+**Consumers that can wait are served by checkpoint and replay.** This borrows
+from CXXRTL's record/replay (`backends/cxxrtl/runtime/cxxrtl/cxxrtl_replay.h` in
+Yosys). CXXRTL records only design state: inputs, flops and memories. It rebuilds
+every other net on demand by setting that state and re-evaluating the design.
+Its log is periodic complete samples plus incremental samples of what changed,
+and seeking means jumping to the nearest complete sample. Jacquard can go
+further, because it is deterministic and has no black boxes. The only values in
+a cosim run that aren't a function of earlier state are the design inputs, and
+those come from the CPU drive schedule, the CPU models' overrides, and the GPU
+peripherals. A checkpoint that includes GPU peripheral state lets replay re-run
+those peripherals, so the per-edge log shrinks to the CPU models' overrides.
+The C64 registers no CPU models, so its log is empty and the record is just the
+periodic checkpoints. Waveforms for a window come from replaying it from the
+nearest checkpoint and tracing only the requested nets.
+
+Three smaller CXXRTL ideas carry over to whatever still records live:
+
+- **Change detection at the source.** Compare words against the previous edge on
+  the GPU and stream-compact `(word, value)` pairs, instead of copying the whole
+  buffer and diffing on the CPU.
+- **SRAM as a write log.** Emit `(sram, addr, data)` only for writes that change a
+  row. `sram_dump` snapshots and diffs on the CPU once per batch today.
+- **Alias folding at VCD setup.** Map each traced net to its AIG pin and invert
+  bit, so equal and inverted nets share one stored value. CXXRTL folds only exact
+  aliases; the AIG's inversion bit makes inverted ones free here too.
+
+**Device models must be callable inside the simulation kernel.** Every GPU
+peripheral today is its own dispatch, so each adds a serial GPU job per edge.
+Tier 2's persistent kernel only pays off if the peripherals run inside it as
+functions between barriers. That turns the hand-written-per-backend problem in
+[#243](https://github.com/gpu-eda/Jacquard/issues/243) into a blocker. Whatever
+single-source route Decision 0017's Tier 3 takes, it has to emit functions that
+the MSL and CUDA/HIP kernels can include, not only standalone kernels.
+
 ## Tier 4 — shorter time to the interesting part
 
 - **Checkpoint and restore.** Save the state buffer, SRAMs, QSPI backing stores
   and GPU peripheral state at the BASIC READY prompt, and resume from it. No
   checkpoint support exists in `src/` today. This turns every session after the
-  first from hours of boot into seconds, independent of throughput.
+  first from hours of boot into seconds, independent of throughput. It is the
+  same mechanism that serves waveforms by replay, and the multi-clock plan's MC.5
+  record-and-replay, so design it once for all three.
 
 ## The ceiling
 
@@ -154,3 +209,5 @@ Approaching 1× needs a different abstraction level:
 3. Tier 1 edge elision.
 4. Tier 2, single-threadgroup and multi-threadgroup variants.
 5. Checkpoint/restore, in parallel with any of the above.
+6. The GPU raster sink, in parallel, since it removes the video tap's need for
+   the full-state snapshot.
