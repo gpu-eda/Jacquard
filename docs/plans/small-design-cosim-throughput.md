@@ -305,7 +305,7 @@ Each lands as a Proposed record before the code that implements it.
 | Decision | Phase | Form |
 |---|---|---|
 | Peripherals single-sourced in a portable C++ header; restricted Rust generates it later | 3 | Amends [Decision 0017](../architecture/decisions/0017-cosim-execution-model.md) Tier 3 |
-| Keep dependent dispatches on Metal; merge the small kernels; no multi-threadgroup persistent kernel | 4 | [Decision 0026](../architecture/decisions/0026-metal-cosim-dependent-dispatches.md), Proposed |
+| Keep dependent dispatches on Metal; merge the small kernels; no multi-threadgroup persistent kernel | 4 | [Decision 0026](../architecture/decisions/0026-metal-cosim-dependent-dispatches.md), Accepted (partial) |
 | Selecting a kernel variant without timing and X work | 4 | New record |
 | Single-threadgroup persistent kernel, if built | 4 | New record |
 | Traces from checkpoints and replay; live consumers become GPU device models | 5 | New record; narrows [Decision 0022](../architecture/decisions/0022-flow-controlled-io.md)'s per-tap projection to a fallback |
