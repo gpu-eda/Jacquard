@@ -60,6 +60,7 @@
   - [0020 — Python engine as a bundled binary wheel (Draft — deferred)](architecture/decisions/0020-python-engine-binary-wheel.md)
   - [0021 — Behavioral RTL support via an embedded synthesis front-end](architecture/decisions/0021-behavioral-rtl-support.md)
   - [0022 — Flow-controlled external I/O across the batch boundary (Proposed)](architecture/decisions/0022-flow-controlled-io.md)
+  - [0025 — Deterministic partitioning](architecture/decisions/0025-deterministic-partitioning.md)
   - [Archive]()
     - [0003 — OpenTimer as in-process reference STA (Superseded)](architecture/decisions/archive/0003-opentimer-primary-sta.md)
   - [Spikes]()
