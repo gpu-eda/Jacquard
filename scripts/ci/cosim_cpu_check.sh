@@ -16,8 +16,8 @@
 #
 # Env:
 #   JACQUARD_BIN   path to the jacquard binary (default target/release/jacquard)
-#   COSIM_SCOPE    `all` (default) runs all 7 fixtures (4 xprop_cosim + dual_uart
-#                  + apb_trace ±xprop); `logic` runs only the 4 peripheral-free
+#   COSIM_SCOPE    `all` (default) runs every fixture below plus the
+#                  checkpoint/resume equivalence checks; `logic` runs only the 4 peripheral-free
 #                  xprop_cosim fixtures; `flash` runs only the mcu_soc flash
 #                  fixture. `logic` validates the design step alone for a backend
 #                  before its GPU UART/bus peripherals land (CUDA/HIP used it for
@@ -83,6 +83,28 @@ check() {
         echo "  expected: $expected" >&2
         echo "  actual:   $actual" >&2
         diff "$expected" "$actual" >&2 || true
+    fi
+}
+
+# Checkpoint/resume equivalence (Decision 0024). Run EDGES edges straight with
+# an output VCD; run SPLIT edges with a checkpoint at SPLIT; resume to EDGES with
+# an output VCD. The resumed VCD, after its restored-values block, must be a
+# byte-identical suffix of the straight one.
+resume_vcd() {
+    local label="$1" edges="$2" split="$3"; shift 3
+    local d="$OUT/$label"
+    mkdir -p "$d"
+    total=$((total + 1))
+    if "$BIN" "$@" --max-clock-edges "$edges" --output-vcd "$d/straight.vcd" >"$d/straight.log" 2>&1 \
+        && "$BIN" "$@" --max-clock-edges "$split" --checkpoint-out "$d/ck" \
+            --checkpoint-at "$split" >"$d/ckpt.log" 2>&1 \
+        && "$BIN" "$@" --max-clock-edges "$edges" --restore "$d/ck" \
+            --output-vcd "$d/resumed.vcd" >"$d/resumed.log" 2>&1 \
+        && python3 scripts/ci/check_cosim_resume.py vcd "$d/straight.vcd" "$d/resumed.vcd"; then
+        pass "$label"
+    else
+        fail "$label"
+        tail -5 "$d"/*.log >&2 || true
     fi
 }
 
@@ -222,6 +244,65 @@ if [ "$SCOPE" = all ] || [ "$SCOPE" = qspi ]; then
         --config tests/qspi_ro_qpi/sim_config.json --top-module qspi_psram_dut \
         --max-clock-edges 200 --output-vcd "$OUT/qspi_ro_qpi.vcd" || true
     content_check qspi_ro_qpi_content tests/qspi_ro_qpi/check.py "$OUT/qspi_ro_qpi.vcd"
+fi
+
+# --- checkpoint/resume equivalence (Decision 0024) — `all` scope ---------
+# Splits are chosen inside activity: mid PSRAM transaction, mid UART byte, and
+# between derived-clock edges, so a missed piece of state shows up as a diff.
+if [ "$SCOPE" = all ]; then
+    resume_vcd resume_qspi_psram 200 100 cosim tests/qspi_psram/qspi_psram_dut_synth.gv \
+        --config tests/qspi_psram/sim_config.json --top-module qspi_psram_dut
+    resume_vcd resume_qspi_psram_late 200 150 cosim tests/qspi_psram/qspi_psram_dut_synth.gv \
+        --config tests/qspi_psram/sim_config.json --top-module qspi_psram_dut
+    resume_vcd resume_derived_clock 40 21 cosim tests/derived_clock/div2_clock_dut_synth.gv \
+        --config tests/derived_clock/sim_config.json --top-module div2_clock_dut
+    resume_vcd resume_multi_mem 800 100 cosim tests/multi_mem_cosim/multi_mem_dut_synth.gv \
+        --config tests/multi_mem_cosim/sim_config.json --top-module multi_mem_dut
+    resume_vcd resume_xprop 40 13 cosim tests/xprop_cosim/xprop_demo_synth.gv \
+        --config tests/xprop_cosim/sim_config.json --top-module xprop_demo --xprop
+    resume_vcd resume_dual_uart 10000 3001 cosim tests/dual_uart/dual_uart_synth.gv \
+        --config tests/dual_uart/sim_config.json --top-module dual_uart_top
+
+    # CDC jitter: the checkpoint run writes no VCD, so this also checks that the
+    # jitter streams advance per edge without one. All three runs share one
+    # run-params file, so they draw from the same seed.
+    python3 -c 'import json, sys
+c = json.load(open("tests/derived_clock/sim_config.json"))
+c["clocks"][0]["jitter_ps"] = 500
+json.dump(c, open(sys.argv[1], "w"))' "$OUT/jitter_config.json"
+    resume_vcd resume_jitter 40 21 cosim tests/derived_clock/div2_clock_dut_synth.gv \
+        --config "$OUT/jitter_config.json" --top-module div2_clock_dut \
+        --run-params "$OUT/jitter_run_params.json"
+
+    # APB bus trace: the CSV rows before and after the checkpoint concatenate
+    # to the straight run's rows (each row carries the GPU's edge counter).
+    d="$OUT/resume_apb"
+    mkdir -p "$d"
+    apb=(cosim tests/apb_trace/apb_trace_synth.gv --config tests/apb_trace/sim_config.json
+        --top-module apb_trace)
+    total=$((total + 1))
+    if "$BIN" "${apb[@]}" --max-clock-edges 200 --bus-trace-csv "$d/straight.csv" >/dev/null 2>&1 \
+        && "$BIN" "${apb[@]}" --max-clock-edges 33 --bus-trace-csv "$d/first.csv" \
+            --checkpoint-out "$d/ck" --checkpoint-at 33 >/dev/null 2>&1 \
+        && "$BIN" "${apb[@]}" --max-clock-edges 200 --restore "$d/ck" \
+            --bus-trace-csv "$d/second.csv" >/dev/null 2>&1 \
+        && python3 scripts/ci/check_cosim_resume.py csv \
+            "$d/straight.csv" "$d/first.csv" "$d/second.csv"; then
+        pass resume_apb_trace
+    else
+        fail resume_apb_trace
+    fi
+
+    # A checkpoint restores only into the design that wrote it.
+    total=$((total + 1))
+    if ! "$BIN" cosim tests/derived_clock/div2_clock_dut_synth.gv \
+        --config tests/derived_clock/sim_config.json --top-module div2_clock_dut \
+        --max-clock-edges 40 --restore "$OUT/resume_qspi_psram/ck" \
+        >"$d/mismatch.log" 2>&1 && grep -q "checkpoint: design differs" "$d/mismatch.log"; then
+        pass resume_rejects_other_design
+    else
+        fail resume_rejects_other_design
+    fi
 fi
 
 # --- flash fixture (mcu_soc) — `flash` scope only ------------------------

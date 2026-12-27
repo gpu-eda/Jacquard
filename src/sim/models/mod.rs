@@ -92,6 +92,22 @@ pub trait PeripheralModel {
     fn is_active(&self) -> bool {
         false
     }
+
+    /// The model's mutable state, for a cosim checkpoint (Decision 0024).
+    /// `None`, the default, means the model can't be checkpointed; a run that
+    /// registers it refuses `--checkpoint-out` and `--restore`.
+    fn save_state(&self) -> Option<serde_json::Value> {
+        None
+    }
+
+    /// Restore state produced by [`PeripheralModel::save_state`]. Only called
+    /// on models whose `save_state` returns `Some`.
+    fn restore_state(&mut self, _state: &serde_json::Value) -> Result<(), String> {
+        Err(format!(
+            "model `{}` does not support checkpoint restore",
+            self.name()
+        ))
+    }
 }
 
 // ── Shared helpers ──────────────────────────────────────────────────────────

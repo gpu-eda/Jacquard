@@ -9,6 +9,15 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ## [Unreleased]
 
+### Added
+
+- **Cosim checkpoints.** `jacquard cosim --checkpoint-out <PATH>` with
+  `--checkpoint-at <EDGE>` or `--checkpoint-every <N>` saves the full simulation
+  state, and `--restore <PATH>` resumes from it with edge numbering and VCD
+  timestamps continuing. A resumed run's VCD matches an uninterrupted run's from
+  the checkpoint edge on. On a resumed run, `--max-clock-edges` is the absolute
+  edge to stop at. See `docs/checkpoints.md`.
+
 ### Performance
 
 - **Fewer, cheaper dispatches per cosim edge on Metal.** A batch now encodes all

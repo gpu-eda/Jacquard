@@ -132,6 +132,32 @@ impl PeripheralModel for UartRxDriver {
     fn is_active(&self) -> bool {
         self.tx_active
     }
+
+    fn save_state(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({
+            "tx_active": self.tx_active,
+            "tx_data": self.tx_data,
+            "tx_counter": self.tx_counter,
+            "rx_value": self.rx_value,
+        }))
+    }
+
+    fn restore_state(&mut self, state: &serde_json::Value) -> Result<(), String> {
+        #[derive(serde::Deserialize)]
+        struct Saved {
+            tx_active: bool,
+            tx_data: u8,
+            tx_counter: u32,
+            rx_value: u8,
+        }
+        let s: Saved = serde_json::from_value(state.clone())
+            .map_err(|e| format!("uart `{}`: bad saved state: {e}", self.name))?;
+        self.tx_active = s.tx_active;
+        self.tx_data = s.tx_data;
+        self.tx_counter = s.tx_counter;
+        self.rx_value = s.rx_value;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -163,6 +189,21 @@ mod tests {
             byte |= (trace[center] & 1) << bit;
         }
         byte
+    }
+
+    #[test]
+    fn checkpoint_round_trip_mid_byte() {
+        let mut a = UartRxDriver::new("uart_0".to_string(), 100, 4);
+        a.tx_active = true;
+        a.tx_data = 0x5A;
+        for _ in 0..13 {
+            a.step_edge();
+        }
+        let saved = a.save_state().expect("uart supports checkpoints");
+        let mut b = UartRxDriver::new("uart_0".to_string(), 100, 4);
+        b.restore_state(&saved).unwrap();
+        assert_eq!(drain_until_idle(&mut a, 40), drain_until_idle(&mut b, 40));
+        assert!(b.restore_state(&json!({"tx_active": 1})).is_err());
     }
 
     #[test]

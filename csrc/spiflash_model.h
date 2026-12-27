@@ -81,6 +81,42 @@ uint32_t spiflash_get_posedge_count(SpiFlashModel* flash);
 // Debug: get negedge count
 uint32_t spiflash_get_negedge_count(SpiFlashModel* flash);
 
+// ── Checkpoint support (Decision 0024) ──────────────────────────────────────
+// The model's dynamic state, excluding the backing store and the RAM-mode
+// configuration (which comes from the config on restore). `sn` is not saved:
+// eval() overwrites it from `s` before reading it.
+typedef struct SpiFlashSnapshot {
+    int32_t bit_count;
+    int32_t byte_count;
+    uint32_t data_width;
+    uint32_t addr;
+    uint32_t qpi;
+    uint8_t curr_byte;
+    uint8_t command;
+    uint8_t out_buffer;
+    uint8_t p_clk_o;
+    uint8_t p_csn_o;
+    uint8_t p_d_o;
+    uint8_t p_d_i;
+    uint8_t prev_clk_o;
+    uint8_t prev_csn_o;
+    uint8_t _pad[3];
+    uint32_t posedge_count;
+    uint32_t negedge_count;
+    uint32_t step_count;
+} SpiFlashSnapshot;
+
+// Copy the model's dynamic state into `out`.
+void spiflash_save(const SpiFlashModel* flash, SpiFlashSnapshot* out);
+
+// Overwrite the model's dynamic state from `in`.
+void spiflash_restore(SpiFlashModel* flash, const SpiFlashSnapshot* in);
+
+// Backing-store length in bytes, and a pointer to it (valid until the model
+// is freed). Used to save and restore the store's contents.
+size_t spiflash_data_len(const SpiFlashModel* flash);
+uint8_t* spiflash_data(SpiFlashModel* flash);
+
 #ifdef __cplusplus
 }
 #endif

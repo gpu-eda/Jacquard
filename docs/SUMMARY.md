@@ -17,6 +17,7 @@
 - [Signal Tracing](signal-tracing.md)
 - [Bus Transaction Tracing](bus-tracing.md)
 - [Cosim Perf Report](cosim-perf-report.md)
+- [Cosim Checkpoints](checkpoints.md)
 - [GPU Frame Capture](gpu-capture.md)
 - [Selective X-Propagation](selective-x-propagation.md)
 - [Debugging X Values](x-debugging.md)

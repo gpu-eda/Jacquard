@@ -76,6 +76,19 @@ impl PeripheralModel for GpioModel {
             overrides.insert(pos, val);
         }
     }
+
+    fn save_state(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({ "input_data": self.input_data }))
+    }
+
+    fn restore_state(&mut self, state: &serde_json::Value) -> Result<(), String> {
+        self.input_data = state
+            .get("input_data")
+            .and_then(|v| v.as_u64())
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or_else(|| format!("gpio `{}`: bad saved state {state}", self.name))?;
+        Ok(())
+    }
 }
 
 /// Parse a chipflow-style `set` payload (MSB-first binary string,
@@ -120,6 +133,17 @@ mod tests {
             name: name.to_string(),
             pins,
         }
+    }
+
+    #[test]
+    fn checkpoint_round_trip() {
+        let mut a = GpioModel::new(&cfg("gpio_0", vec![0, 1, 2]), |i| Some(i as u32)).unwrap();
+        a.input_data = 0b101;
+        let saved = a.save_state().expect("gpio supports checkpoints");
+        let mut b = GpioModel::new(&cfg("gpio_0", vec![0, 1, 2]), |i| Some(i as u32)).unwrap();
+        b.restore_state(&saved).unwrap();
+        assert_eq!(b.input_data, 0b101);
+        assert!(b.restore_state(&json!({})).is_err());
     }
 
     #[test]

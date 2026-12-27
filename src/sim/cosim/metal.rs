@@ -1891,6 +1891,29 @@ impl CosimBackend for MetalBackend {
             )
         }
     }
+    fn sram_mut(&mut self) -> &mut [u32] {
+        // SAFETY: shared storage, `&mut self` and no batch in flight.
+        unsafe {
+            std::slice::from_raw_parts_mut(
+                self.sram_data_buffer.contents() as *mut u32,
+                self.sram_len,
+            )
+        }
+    }
+    fn sram_xmask(&self) -> &[u32] {
+        let words = self.sram_xmask_buffer.length() as usize / std::mem::size_of::<u32>();
+        // SAFETY: shared storage, read between batches.
+        unsafe {
+            std::slice::from_raw_parts(self.sram_xmask_buffer.contents() as *const u32, words)
+        }
+    }
+    fn sram_xmask_mut(&mut self) -> &mut [u32] {
+        let words = self.sram_xmask_buffer.length() as usize / std::mem::size_of::<u32>();
+        // SAFETY: shared storage, `&mut self` and no batch in flight.
+        unsafe {
+            std::slice::from_raw_parts_mut(self.sram_xmask_buffer.contents() as *mut u32, words)
+        }
+    }
 
     fn flash_set_in_reset(&mut self, in_reset: bool) {
         // Drive the reset line for EVERY QSPI memory instance, not just slot 0,
@@ -2125,6 +2148,57 @@ impl CosimBackend for MetalBackend {
 
     fn backend_name(&self) -> &'static str {
         "metal"
+    }
+
+    fn save_checkpoint(&self, blobs: &mut super::checkpoint::BlobMap) {
+        for (name, buf) in self.checkpoint_buffers() {
+            blobs.insert(name, metal_buffer_bytes(buf).to_vec());
+        }
+        let mut heads = self.uart_read_heads.clone();
+        heads.push(self.wb_trace_read_head);
+        heads.push(self.bus_trace_read_head);
+        blobs.insert_u32s("read_heads", &heads);
+    }
+
+    fn restore_checkpoint(
+        &mut self,
+        blobs: &super::checkpoint::BlobMap,
+    ) -> Result<(), super::checkpoint::CheckpointError> {
+        for (name, buf) in self.checkpoint_buffers() {
+            // SAFETY: shared-storage buffer, no batch in flight (restore runs
+            // before the first dispatch).
+            let dst = unsafe {
+                std::slice::from_raw_parts_mut(buf.contents() as *mut u8, buf.length() as usize)
+            };
+            blobs.restore_into(name, dst)?;
+        }
+        let heads = blobs.get_u32s("read_heads", self.n_uarts + 2)?;
+        self.uart_read_heads.copy_from_slice(&heads[..self.n_uarts]);
+        self.wb_trace_read_head = heads[self.n_uarts];
+        self.bus_trace_read_head = heads[self.n_uarts + 1];
+        Ok(())
+    }
+}
+
+/// The whole contents of a shared-storage buffer as bytes.
+fn metal_buffer_bytes(buf: &metal::Buffer) -> &[u8] {
+    // SAFETY: shared storage is CPU-visible; callers read between batches.
+    unsafe { std::slice::from_raw_parts(buf.contents() as *const u8, buf.length() as usize) }
+}
+
+impl MetalBackend {
+    /// The peripheral buffers a checkpoint carries whole (Decision 0024).
+    /// Ring buffers are saved with their headers, which hold the GPU write
+    /// heads and the decoders' per-edge counters.
+    fn checkpoint_buffers(&self) -> [(&'static str, &metal::Buffer); 6] {
+        [
+            ("flash_state", &self.flash_state_buffer),
+            ("flash_data", &self.flash_data_buffer),
+            ("uart_state", &self.uart_state_buffer),
+            ("uart_channel", &self.uart_channel_buffer),
+            ("wb_trace_channel", &self.wb_trace_channel_buffer),
+            ("bus_trace_channel", &self.bus_trace_channel_buffer),
+        ]
     }
 }
 

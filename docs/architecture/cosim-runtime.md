@@ -171,6 +171,55 @@ half of the [flow-controlled I/O work](#implementation-status). When VCD output
 is on, a separate per-edge snapshot ring lets a batch stay larger than one edge
 without a CPU read after every edge.
 
+## Checkpoints
+
+A checkpoint saves the whole simulation state between two batches, and a later
+run restores it and carries on as if it had never stopped. The user guide is
+[Cosim Checkpoints](../checkpoints.md). The design is Decision 0024, proposed in
+[#264](https://github.com/gpu-eda/Jacquard/pull/264).
+
+Checkpoints are taken at batch boundaries only. When one is due, the batch is
+clipped to end on that edge, so nothing is captured mid-batch. The capture runs
+after the ring drains, so no decoded UART byte or bus beat is in flight.
+
+The state comes from three places:
+
+- **The design state and SRAM** are saved by the orchestration through
+  `checkpoint::DesignLayout`, keyed by the AIG pins in the script's `input_map`
+  and `output_map` and by SRAM cell id rather than by position. Partitioning
+  isn't deterministic across runs, so the same netlist can place its flops at
+  different state positions in each invocation; keying by pin makes a
+  checkpoint restore into any partitioning of the same design.
+- **The backend** writes its peripheral state as named blobs through
+  `CosimBackend::save_checkpoint`: each GPU peripheral's state struct and
+  backing store, the ring buffers with their write heads, and the host-side ring
+  read cursors. A backend names and lays out its own blobs, so a checkpoint
+  restores only on the backend that wrote it. CpuBackend saves its
+  `CppSpiFlash` oracles through the C++ model's snapshot calls.
+- **The CPU models** save JSON through `PeripheralModel::save_state`. The default
+  returns `None`, and a run that registers a model without support refuses to
+  checkpoint or restore.
+- **The orchestration** saves the edge number, the schedule offset and each CDC
+  jitter stream's ChaCha8 seed, stream and word position. Every jittered domain
+  draws once per edge whether or not an output VCD is open, so a stream's
+  position depends only on the edge count.
+
+The rest of the loop-carried state is rebuilt on restore rather than saved:
+
+- **The pin-drive patches** in the per-edge ops. The reset value and the flash
+  reset line are recomputed from the edge number every batch. The model-driven
+  inputs are re-seeded from the restored models before the first batch.
+- **The VCD writers' previous values.** A resumed VCD dumps every restored value
+  at the time of the last edge before the checkpoint and seeds its change
+  detection from them.
+
+What can't be captured is refused at startup: the `input.json` dispatcher, models
+without `save_state`, and clocks driven by a CPU model, whose edge flags are
+patched in place. Restore checks the format version, the backend, a hash of the
+design's state-carrying pins and SRAM cells, and a hash of the config that
+shapes the schedule and the peripherals, and rejects a mismatch with a
+`CheckpointError`.
+
 ## Time: edges, not cycles
 
 The `MultiClockScheduler` computes a deterministic interleaving of edges across
@@ -195,7 +244,7 @@ non-commensurable clock ratios rather than building an unbounded schedule.
 
 Built and in use: batch dispatch, the multi-clock scheduler, all four backends
 with cross-backend equivalence, the CPU and GPU peripheral tiers (1 and 2), plural
-configs, and the interactive JTAG server. These are the sections above without a
+configs, the interactive JTAG server, and checkpoint and restore. These are the sections above without a
 "not yet."
 
 Decided but not yet built:
@@ -214,6 +263,10 @@ Decided but not yet built:
   [Decision 0013](decisions/0013-plural-peripheral-configs.md).
 - **Timed cosim on CPU/CUDA/HIP**, and the cosim structured timing report.
   [Decision 0017](decisions/0017-cosim-execution-model.md).
+- **Waveforms by replay from checkpoints** — periodic checkpoints plus a log of
+  CPU-model overrides, and a VCD for a window produced by restoring the nearest
+  checkpoint and re-running it. Checkpoint and restore are built; replay isn't.
+  Decision 0024, proposed in [#264](https://github.com/gpu-eda/Jacquard/pull/264).
 - **Min-heap scheduler** to remove the one-million-tick cap.
   [Multi-clock and stimulus architecture](../plans/multi-clock-and-stimulus-architecture.md).
 

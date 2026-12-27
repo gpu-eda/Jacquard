@@ -489,6 +489,42 @@ struct CosimArgs {
     #[clap(long = "cosim-perf-json", value_name = "PATH")]
     cosim_perf_json: Option<PathBuf>,
 
+    /// Write a checkpoint of the full simulation state to directory <PATH>
+    /// (Decision 0024), at the edges given by --checkpoint-at and
+    /// --checkpoint-every. `{edge}` in PATH is replaced by the edge number;
+    /// without it, a run that can take several checkpoints writes
+    /// `<PATH>-<EDGE>` for each. Resume with --restore. See
+    /// `docs/checkpoints.md`.
+    #[clap(long = "checkpoint-out", value_name = "PATH")]
+    checkpoint_out: Option<PathBuf>,
+
+    /// Absolute scheduler edge(s) to checkpoint at. Repeatable, or a
+    /// comma-separated list. Requires --checkpoint-out.
+    #[clap(
+        long = "checkpoint-at",
+        value_name = "EDGE",
+        value_delimiter = ',',
+        requires = "checkpoint_out"
+    )]
+    checkpoint_at: Vec<usize>,
+
+    /// Checkpoint every N scheduler edges (at N, 2N, …). Requires
+    /// --checkpoint-out.
+    #[clap(
+        long = "checkpoint-every",
+        value_name = "N",
+        requires = "checkpoint_out"
+    )]
+    checkpoint_every: Option<usize>,
+
+    /// Resume from a checkpoint directory written by --checkpoint-out. The
+    /// run continues edge numbering and VCD timestamps from the checkpoint;
+    /// --max-clock-edges is the absolute edge to stop at, not a count. The
+    /// netlist, top module, --xprop setting and simulation config must match
+    /// the run that wrote it; partitioning options may differ.
+    #[clap(long = "restore", value_name = "PATH")]
+    restore: Option<PathBuf>,
+
     /// Force the behavioral-RTL synthesis path (ADR 0021), overriding
     /// auto-detection. Requires a `--features synth` build.
     #[clap(long, conflicts_with = "netlist")]
@@ -2405,6 +2441,10 @@ fn cmd_cosim(args: CosimArgs) {
             run_params: args.run_params.clone(),
             bus_trace_csv: args.bus_trace_csv.clone(),
             cosim_perf_json: args.cosim_perf_json.clone(),
+            checkpoint_out: args.checkpoint_out.clone(),
+            checkpoint_at: args.checkpoint_at.clone(),
+            checkpoint_every: args.checkpoint_every,
+            restore: args.restore.clone(),
         };
 
         // Backend selection (priority metal > cuda > hip > cpu, mirroring the

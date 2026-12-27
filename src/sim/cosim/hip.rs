@@ -439,6 +439,18 @@ impl CosimBackend for HipBackend {
         let sram: &UVec<u32> = unsafe { &*self.sram.get() };
         &sram[..self.sram_len]
     }
+    fn sram_mut(&mut self) -> &mut [u32] {
+        // The mutated host copy uploads on the next `as_mut_uptr(DEVICE)`.
+        &mut self.sram.get_mut()[..self.sram_len]
+    }
+    fn sram_xmask(&self) -> &[u32] {
+        // SAFETY: sequential dispatch — no concurrent borrow.
+        let x: &UVec<u32> = unsafe { &*self.sram_xmask.get() };
+        &x[..]
+    }
+    fn sram_xmask_mut(&mut self) -> &mut [u32] {
+        &mut self.sram_xmask.get_mut()[..]
+    }
 
     fn flash_set_in_reset(&mut self, in_reset: bool) {
         // Write FlashState.in_reset host-side for EVERY instance slot (not just
@@ -680,6 +692,53 @@ impl CosimBackend for HipBackend {
     }
     // last_batch_gpu_seconds: default None for now; HIP-event timing is a
     // follow-up (hipEventElapsedTime around the batch), validated on nvidia1.
+
+    fn save_checkpoint(&self, blobs: &mut super::checkpoint::BlobMap) {
+        // SAFETY: sequential dispatch — no batch in flight. Indexing a UVec
+        // returns the host-visible slice (device→host copy if stale).
+        unsafe {
+            for (name, cell) in self.checkpoint_buffers() {
+                blobs.insert(name, (*cell.get())[..].to_vec());
+            }
+        }
+        let mut heads = self.uart_read_heads.clone();
+        heads.push(self.bus_trace_read_head);
+        blobs.insert_u32s("read_heads", &heads);
+    }
+
+    fn restore_checkpoint(
+        &mut self,
+        blobs: &super::checkpoint::BlobMap,
+    ) -> Result<(), super::checkpoint::CheckpointError> {
+        // Writing through `&mut UVec[..]` marks the host copy current, so the
+        // next `as_mut_uptr(DEVICE)` in `run_edges` uploads it (the same path
+        // the pre-loop stimulus deposits take via `state_mut`).
+        for (name, cell) in self.checkpoint_buffers() {
+            // SAFETY: `&mut self` — no other borrow of the cell exists.
+            let buf = unsafe { &mut *cell.get() };
+            blobs.restore_into(name, &mut buf[..])?;
+        }
+        let heads = blobs.get_u32s("read_heads", self.n_uarts + 1)?;
+        self.uart_read_heads.copy_from_slice(&heads[..self.n_uarts]);
+        self.bus_trace_read_head = heads[self.n_uarts];
+        Ok(())
+    }
+}
+
+impl HipBackend {
+    /// The peripheral byte buffers a checkpoint carries whole (Decision
+    /// 0024). Ring buffers are saved with their headers, which hold the GPU
+    /// write heads and the decoders' per-edge counters.
+    fn checkpoint_buffers(&self) -> [(&'static str, &UnsafeCell<UVec<u8>>); 6] {
+        [
+            ("flash_state", &self.flash_state),
+            ("flash_data", &self.flash_data),
+            ("uart_state", &self.uart_state),
+            ("uart_channel", &self.uart_channel),
+            ("wb_trace_channel", &self.wb_channel),
+            ("bus_trace_channel", &self.bus_channel),
+        ]
+    }
 }
 
 /// Public HIP-backend cosim entry point (Stage B). Drives the same agnostic
