@@ -268,17 +268,39 @@ across CPU and Metal; a golden-frame test in CI on a small fixture.
 
 ### Phase 7 — fewer edges (Tier 1)
 
-- **Skip edges no flop observes.** After the derived-clock support
-  ([#185](https://github.com/gpu-eda/Jacquard/issues/185)) cuts the ÷2 divider,
-  nothing else is clocked by `clk_pad`, so two of every four scheduler edges
-  change no state. Confirm from the `clk_pad` fan-out cone.
-- **Fold the negedge into the posedge pass.** With no negedge flops, the negedge
-  matters only for outputs that are a combinational function of the clock, such as
-  a clock-gated SCK. Evaluate that cone for both clock values in one pass and step
-  the GPU peripherals twice.
+This runs alongside Phase 4, because it removes whole evaluations rather than
+trimming one. The C64 makes four evaluations per `clk32` cycle, one for each `clk_pad`
+transition. A trace of the July 16 netlist ([Results](#clock-domains-of-the-c64-2026-12-27))
+shows what each one is for:
 
-**Exit:** one evaluation per C64 cycle, equivalence unchanged on designs that do
-have negedge flops.
+| Evaluation | What changes |
+|---|---|
+| `clk_pad` rising, with `clk32` rising | every flop |
+| `clk_pad` rising, with `clk32` falling | the 167 flops of the PSRAM controller and divider |
+| `clk_pad` falling, twice | no flop, but outputs settle to the new flop values |
+
+- **Drop the falling-edge evaluations.** No flop uses a falling edge and neither clock
+  feeds logic. The evaluation can't simply be skipped, though. A rising-edge
+  evaluation computes outputs from the flop values before the edge, so it is the falling
+  one that shows the flash model its new SCK, CSN and data. Without it the flash would
+  answer one `clk_pad` cycle late. Evaluate only the cone of the peripheral-observed
+  outputs, from the new flop values, before the flash step. On the C64 that is a few
+  dozen gates.
+- **Evaluate only the logic a clock domain needs.** When only `clk_pad` flops can
+  change, run only the partitions that feed them. That is 1,132 of 26,423 gates. It needs
+  the partitioner to keep the two domains apart, which is the island idea (MC.1 and MC.4)
+  of the [multi-clock plan](multi-clock-and-stimulus-architecture.md).
+- **Fall back when a run observes more.** An output VCD, a trace or a bus monitor sees
+  the settled outputs on every edge, so such a run keeps every evaluation unless its
+  nets are in the evaluated cone. Timing arrivals and X-masks must match too.
+
+Dropping the falling edges leaves two evaluations per `clk32` cycle, and splitting the
+domains leaves one full and one small. The gains are bounded by 2× and 4×. Both bounds
+ignore dispatch cost and the added cones, and neither is measured.
+
+**Exit:** two evaluations per `clk32` cycle, then one full and one small; flop state
+and flash traffic identical to a run with every edge; equivalence unchanged on designs
+that do have negedge flops.
 
 ### Phase 8 — less logic per evaluation (Tier 3)
 
@@ -447,3 +469,21 @@ global reads, SRAM access and writeout, which these runs don't separate.
 
 Timing and X work adds about 10 µs/edge to these figures. Which parts it lands in hasn't
 been measured, and neither has a run with X-propagation switched on.
+
+### Clock domains of the C64 (2026-12-27)
+
+Traced through buffers and inverters from `clk_PAD2CORE` and the divider's output, on
+the netlist the timings above use. No simulation was run.
+
+| | `clk_pad` | `clk32` |
+|---|---|---|
+| Flops and SRAMs clocked | 167 | 6,057 |
+| Falling-edge flops | 0 | 0 |
+| Logic gates fed by the clock | 0 | 0 |
+| Gates in the cones that feed them | 1,132 | 24,713 |
+| Logic depth of those cones | 23 | 24 |
+
+The design has 26,423 combinational gates, buffers included. The `clk_pad` domain is the
+divider flop and the PSRAM controller, which also produces the flash pins. SCK and
+SIO[1:3] come straight from flops. The two chip selects and SIO[0] pass through up to 6
+levels of logic, 17 to 23 gates each.
