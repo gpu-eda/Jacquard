@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-e85a20b1.js";
+            window.path_to_searchindex_js = "searchindex-379471ad.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-16af8146.js"></script>
@@ -241,6 +241,7 @@ snapshot consumer and the same run without one.</li>
 <pre><code class="language-json">{
   "backend": "metal",
   "edges": 500000,
+  "edges_skipped": 0,
   "wall_seconds": 40.1,
   "total_us_per_edge": 74.24,
   "gpu_exec_us_per_edge": 65.85,
@@ -260,6 +261,9 @@ snapshot consumer and the same run without one.</li>
 <p><code>total_us_per_edge</code> sums the CPU categories: encode, spin, UART drain, taps,
 stimulus VCD and output VCD. <code>snapshot_drain_us_per_edge</code> overlaps the last
 three and is not added to the total.</p>
+<p><code>edges_skipped</code> is the part of <code>edges</code> that changed no flop and wasn’t evaluated in full
+(see <a href="architecture/cosim-runtime.html#skipped-edges">skipped edges</a>). The per-edge times
+divide by all of <code>edges</code>.</p>
 <p>This is a report format, not a stable contract — it may gain fields.</p>
 <h2 id="ci"><a class="header" href="#ci">CI</a></h2>
 <p>The <code>mcu-soc-metal</code> job runs the mcu_soc cosim with <code>--cosim-perf-json</code>

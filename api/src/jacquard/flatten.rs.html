@@ -324,8 +324,8 @@
 <a href=#324 id=324 data-nosnippet>324</a>    </span><span class="kw">pub </span>partition_x_capable: Vec&lt;bool&gt;,
 <a href=#325 id=325 data-nosnippet>325</a>
 <a href=#326 id=326 data-nosnippet>326</a>    <span class="doccomment">/// Offset into the state buffer where X-mask words begin.
-<a href=#327 id=327 data-nosnippet>327</a>    /// Equal to `reg_io_state_size` (the X-mask mirrors the value section).
-<a href=#328 id=328 data-nosnippet>328</a>    /// Only meaningful when `xprop_enabled == true`.
+<a href=#327 id=327 data-nosnippet>327</a>    /// Equal to `reg_io_state_size` (the X-mask mirrors the value section), or 0
+<a href=#328 id=328 data-nosnippet>328</a>    /// without `xprop_enabled`, which the kernels take to mean no X-mask.
 <a href=#329 id=329 data-nosnippet>329</a>    </span><span class="kw">pub </span>xprop_state_offset: u32,
 <a href=#330 id=330 data-nosnippet>330</a>
 <a href=#331 id=331 data-nosnippet>331</a>    <span class="comment">// === Timing Arrival Readback Fields ===
@@ -1570,7 +1570,7 @@
 <a href=#1570 id=1570 data-nosnippet>1570</a>        <span class="comment">// X-propagation fields
 <a href=#1571 id=1571 data-nosnippet>1571</a>        </span>xprop_enabled,
 <a href=#1572 id=1572 data-nosnippet>1572</a>        partition_x_capable,
-<a href=#1573 id=1573 data-nosnippet>1573</a>        xprop_state_offset,
+<a href=#1573 id=1573 data-nosnippet>1573</a>        xprop_state_offset: <span class="kw">if </span>xprop_enabled { xprop_state_offset } <span class="kw">else </span>{ <span class="number">0 </span>},
 <a href=#1574 id=1574 data-nosnippet>1574</a>        <span class="comment">// Timing arrival readback fields - enabled later via timed output
 <a href=#1575 id=1575 data-nosnippet>1575</a>        // (cosim `--output-vcd` with timing data, or sim `--timed`)
 <a href=#1576 id=1576 data-nosnippet>1576</a>        </span>timing_arrivals_enabled: <span class="bool-val">false</span>,

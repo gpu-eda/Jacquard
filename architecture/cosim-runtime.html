@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-e85a20b1.js";
+            window.path_to_searchindex_js = "../searchindex-379471ad.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-16af8146.js"></script>
@@ -328,6 +328,20 @@ client, holds the design at one edge per dispatch for as long as it needs
 per-edge coupling. This is the <code>force_single_edge</code> path; it is correct but slow,
 and it is the exception, not the norm. The why, and the measured batch-utilisation
 that justifies the fixed size, are in <a href="decisions/0017-cosim-execution-model.html">Decision 0017</a>.</p>
+<h2 id="skipped-edges"><a class="header" href="#skipped-edges">Skipped edges</a></h2>
+<p>In a design whose flops all use the rising edge, half of the scheduler edges change no
+flop. Cosim finds those edges at startup and doesn’t evaluate the design for them. The
+memory models still need the pins that settle on such an edge, so the memory kernel of the
+edge before evaluates the logic behind those pins from the new flop values, then steps
+each model once more. On the C64 that logic is 57 AND gates out of 26,423.</p>
+<p><code>src/sim/cosim/edge_skip.rs</code> holds the rules and builds the logic as a flat list of gates.
+<code>csrc/peripherals/output_cone.h</code> evaluates it on every backend. The first edge and the last
+two edges of a batch are always evaluated, so the state between batches, checkpoints
+included, is the same as without skipping. Skipped edges count as edges everywhere.</p>
+<p>Cosim evaluates every edge when a VCD, signal stream, UART or bus trace reads them all, or
+when the design breaks one of the rules. The startup log gives the reason, and
+<code>--no-edge-skipping</code> turns skipping off. The rules are in
+<a href="decisions/0028-skip-edges-that-change-no-flop.html">Decision 0028</a>.</p>
 <h2 id="backends"><a class="header" href="#backends">Backends</a></h2>
 <p>One orchestration driver runs above a <code>CosimBackend</code> trait; each backend owns the
 design state and runs N consecutive edges per call.</p>
@@ -468,6 +482,7 @@ die, declared by its <code>net</code> in <code>clocks[]</code>, takes its edges 
 rising when that flop is updating from 0 to 1, falling from 1 to 0. Its flops are then
 gated by those edges on the parent’s tick. A declared net that no flop drives falls back
 to a scheduler domain, and cosim warns that its phase may be wrong.</p>
+<p>A clock that the config leaves out never ticks, and cosim warns about it.</p>
 <h2 id="constraints"><a class="header" href="#constraints">Constraints</a></h2>
 <ul>
 <li>Synchronous logic only, inherited from the simulation engine.</li>
@@ -480,7 +495,7 @@ visibility must set <code>is_active()</code> and pay the single-edge dispatch.</
 <h2 id="implementation-status"><a class="header" href="#implementation-status">Implementation status</a></h2>
 <p>Built and in use: batch dispatch, the multi-clock scheduler, all four backends
 with cross-backend equivalence, the CPU and GPU peripheral tiers (1 and 2), plural
-configs, the interactive JTAG server, and checkpoint and restore. These are the sections above without a
+configs, the interactive JTAG server, checkpoint and restore, and skipped edges. These are the sections above without a
 “not yet.”</p>
 <p>Decided but not yet built:</p>
 <ul>
@@ -521,6 +536,8 @@ uses the scheduler’s edge timestamps as its injection point.</li>
 the future of the batch boundary).</li>
 <li><a href="decisions/0026-metal-cosim-dependent-dispatches.html">Decision 0026</a> — Metal keeps
 dependent dispatches rather than a persistent kernel.</li>
+<li><a href="decisions/0028-skip-edges-that-change-no-flop.html">Decision 0028</a> — when cosim may skip
+an edge.</li>
 </ul>
 
                     </main>

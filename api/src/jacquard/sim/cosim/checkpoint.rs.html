@@ -851,490 +851,503 @@
 <a href=#851 id=851 data-nosnippet>851</a>    }
 <a href=#852 id=852 data-nosnippet>852</a>    <span class="comment">// Destructured without `..`, so a new field can't be left out unnoticed.
 <a href=#853 id=853 data-nosnippet>853</a>    </span>h.usize(aig.dffs.len());
-<a href=#854 id=854 data-nosnippet>854</a>    <span class="kw">for </span>(<span class="kw-2">&amp;</span>cell, <span class="kw-2">&amp;</span>DFF { d_iv, en_iv, q }) <span class="kw">in </span><span class="kw-2">&amp;</span>aig.dffs {
-<a href=#855 id=855 data-nosnippet>855</a>        <span class="kw">for </span>v <span class="kw">in </span>[cell, d_iv, en_iv, q] {
-<a href=#856 id=856 data-nosnippet>856</a>            h.usize(v);
-<a href=#857 id=857 data-nosnippet>857</a>        }
-<a href=#858 id=858 data-nosnippet>858</a>    }
-<a href=#859 id=859 data-nosnippet>859</a>    h.usize(aig.srams.len());
-<a href=#860 id=860 data-nosnippet>860</a>    <span class="kw">for </span>(<span class="kw-2">&amp;</span>cell, ram) <span class="kw">in </span><span class="kw-2">&amp;</span>aig.srams {
-<a href=#861 id=861 data-nosnippet>861</a>        <span class="kw">let </span>RAMBlock {
-<a href=#862 id=862 data-nosnippet>862</a>            port_r_addr_iv,
-<a href=#863 id=863 data-nosnippet>863</a>            port_r_en_iv,
-<a href=#864 id=864 data-nosnippet>864</a>            port_r_rd_data,
-<a href=#865 id=865 data-nosnippet>865</a>            port_w_addr_iv,
-<a href=#866 id=866 data-nosnippet>866</a>            port_w_wr_en_iv,
-<a href=#867 id=867 data-nosnippet>867</a>            port_w_wr_data_iv,
-<a href=#868 id=868 data-nosnippet>868</a>        } = ram;
-<a href=#869 id=869 data-nosnippet>869</a>        h.usize(cell);
-<a href=#870 id=870 data-nosnippet>870</a>        h.usize(<span class="kw-2">*</span>port_r_en_iv);
-<a href=#871 id=871 data-nosnippet>871</a>        <span class="kw">for </span><span class="kw-2">&amp;</span>v <span class="kw">in </span>port_r_addr_iv
-<a href=#872 id=872 data-nosnippet>872</a>            .iter()
-<a href=#873 id=873 data-nosnippet>873</a>            .chain(port_r_rd_data)
-<a href=#874 id=874 data-nosnippet>874</a>            .chain(port_w_addr_iv)
-<a href=#875 id=875 data-nosnippet>875</a>            .chain(port_w_wr_en_iv)
-<a href=#876 id=876 data-nosnippet>876</a>            .chain(port_w_wr_data_iv)
-<a href=#877 id=877 data-nosnippet>877</a>        {
-<a href=#878 id=878 data-nosnippet>878</a>            h.usize(v);
-<a href=#879 id=879 data-nosnippet>879</a>        }
-<a href=#880 id=880 data-nosnippet>880</a>    }
-<a href=#881 id=881 data-nosnippet>881</a>    h.finish_hex()
-<a href=#882 id=882 data-nosnippet>882</a>}
-<a href=#883 id=883 data-nosnippet>883</a>
-<a href=#884 id=884 data-nosnippet>884</a><span class="doccomment">/// Hash of the config that shapes a run's state and per-edge behaviour, for
-<a href=#885 id=885 data-nosnippet>885</a>/// checkpoint validation (Decision 0024). It covers the built schedule (clocks,
-<a href=#886 id=886 data-nosnippet>886</a>/// reset and constant-input positions, model-driven placeholders), the reset
-<a href=#887 id=887 data-nosnippet>887</a>/// length, the clock and UART timing, the QSPI memory geometry and the CPU
-<a href=#888 id=888 data-nosnippet>888</a>/// models. It leaves out what only seeds the initial state (firmware paths,
-<a href=#889 id=889 data-nosnippet>889</a>/// `reg_init`, `sram_init`), since a restore overwrites that state, and what
-<a href=#890 id=890 data-nosnippet>890</a>/// only observes (VCD and trace outputs, bus traces, signal streams).
-<a href=#891 id=891 data-nosnippet>891</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>config_hash(
-<a href=#892 id=892 data-nosnippet>892</a>    config: <span class="kw-2">&amp;</span>TestbenchConfig,
-<a href=#893 id=893 data-nosnippet>893</a>    per_edge_ops: <span class="kw-2">&amp;</span>[Vec&lt;<span class="kw">super</span>::BitOp&gt;],
-<a href=#894 id=894 data-nosnippet>894</a>    gcd_ps: u64,
-<a href=#895 id=895 data-nosnippet>895</a>    reset_edges: usize,
-<a href=#896 id=896 data-nosnippet>896</a>    uart_configs: <span class="kw-2">&amp;</span>[(String, usize, usize, u32)],
-<a href=#897 id=897 data-nosnippet>897</a>    models: <span class="kw-2">&amp;</span>[Box&lt;<span class="kw">dyn </span>PeripheralModel&gt;],
-<a href=#898 id=898 data-nosnippet>898</a>) -&gt; String {
-<a href=#899 id=899 data-nosnippet>899</a>    <span class="kw">let </span><span class="kw-2">mut </span>h = StableHasher::new();
-<a href=#900 id=900 data-nosnippet>900</a>    h.u64(gcd_ps);
-<a href=#901 id=901 data-nosnippet>901</a>    h.u64(reset_edges <span class="kw">as </span>u64);
-<a href=#902 id=902 data-nosnippet>902</a>    h.u32(config.reset_active_high <span class="kw">as </span>u32);
-<a href=#903 id=903 data-nosnippet>903</a>    h.u64(per_edge_ops.len() <span class="kw">as </span>u64);
-<a href=#904 id=904 data-nosnippet>904</a>    <span class="kw">for </span>ops <span class="kw">in </span>per_edge_ops {
-<a href=#905 id=905 data-nosnippet>905</a>        <span class="comment">// `build_edge_ops` walks the constant-input HashMaps, so op order can
-<a href=#906 id=906 data-nosnippet>906</a>        // differ between runs; hash the ops sorted.
-<a href=#907 id=907 data-nosnippet>907</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>sorted: Vec&lt;(u32, u32)&gt; = ops.iter().map(|o| (o.position, o.value)).collect();
-<a href=#908 id=908 data-nosnippet>908</a>        sorted.sort_unstable();
-<a href=#909 id=909 data-nosnippet>909</a>        h.u64(sorted.len() <span class="kw">as </span>u64);
-<a href=#910 id=910 data-nosnippet>910</a>        <span class="kw">for </span>(pos, val) <span class="kw">in </span>sorted {
-<a href=#911 id=911 data-nosnippet>911</a>            h.u32(pos);
-<a href=#912 id=912 data-nosnippet>912</a>            h.u32(val);
-<a href=#913 id=913 data-nosnippet>913</a>        }
-<a href=#914 id=914 data-nosnippet>914</a>    }
-<a href=#915 id=915 data-nosnippet>915</a>    <span class="kw">for </span>clk <span class="kw">in </span>config.effective_clocks() {
-<a href=#916 id=916 data-nosnippet>916</a>        h.str(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"{clk:?}"</span>));
-<a href=#917 id=917 data-nosnippet>917</a>    }
-<a href=#918 id=918 data-nosnippet>918</a>    <span class="kw">for </span>(name, tx, rx, cpb) <span class="kw">in </span>uart_configs {
-<a href=#919 id=919 data-nosnippet>919</a>        h.str(name);
-<a href=#920 id=920 data-nosnippet>920</a>        h.u64(<span class="kw-2">*</span>tx <span class="kw">as </span>u64);
-<a href=#921 id=921 data-nosnippet>921</a>        h.u64(<span class="kw-2">*</span>rx <span class="kw">as </span>u64);
-<a href=#922 id=922 data-nosnippet>922</a>        h.u32(<span class="kw-2">*</span>cpb);
-<a href=#923 id=923 data-nosnippet>923</a>    }
-<a href=#924 id=924 data-nosnippet>924</a>    <span class="kw">for </span>q <span class="kw">in </span>config.effective_qspi_memory() {
-<a href=#925 id=925 data-nosnippet>925</a>        h.u64(q.clk_gpio <span class="kw">as </span>u64);
-<a href=#926 id=926 data-nosnippet>926</a>        h.u64(q.csn_gpio <span class="kw">as </span>u64);
-<a href=#927 id=927 data-nosnippet>927</a>        h.u64(q.d0_gpio <span class="kw">as </span>u64);
-<a href=#928 id=928 data-nosnippet>928</a>        h.u64(q.backing_size_bytes() <span class="kw">as </span>u64);
-<a href=#929 id=929 data-nosnippet>929</a>        h.u32(q.writable <span class="kw">as </span>u32);
-<a href=#930 id=930 data-nosnippet>930</a>        h.u32(q.enter_qpi_cmd.map_or(u32::MAX, u32::from));
-<a href=#931 id=931 data-nosnippet>931</a>        h.u32(q.quad_write_cmd.map_or(u32::MAX, u32::from));
-<a href=#932 id=932 data-nosnippet>932</a>        h.u32(q.qpi_read_dummy());
-<a href=#933 id=933 data-nosnippet>933</a>    }
-<a href=#934 id=934 data-nosnippet>934</a>    <span class="kw">for </span>m <span class="kw">in </span>models {
-<a href=#935 id=935 data-nosnippet>935</a>        h.str(m.name());
-<a href=#936 id=936 data-nosnippet>936</a>        <span class="kw">for </span><span class="kw-2">&amp;</span>pos <span class="kw">in </span>m.driven_positions() {
-<a href=#937 id=937 data-nosnippet>937</a>            h.u32(pos);
-<a href=#938 id=938 data-nosnippet>938</a>        }
-<a href=#939 id=939 data-nosnippet>939</a>    }
-<a href=#940 id=940 data-nosnippet>940</a>    h.finish_hex()
-<a href=#941 id=941 data-nosnippet>941</a>}
-<a href=#942 id=942 data-nosnippet>942</a>
-<a href=#943 id=943 data-nosnippet>943</a><span class="comment">// ── Orchestration helpers ───────────────────────────────────────────────────
-<a href=#944 id=944 data-nosnippet>944</a>
-<a href=#945 id=945 data-nosnippet>945</a></span><span class="doccomment">/// Refuse, before the run starts, anything a checkpoint can't capture.
-<a href=#946 id=946 data-nosnippet>946</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>check_supported(
-<a href=#947 id=947 data-nosnippet>947</a>    config: <span class="kw-2">&amp;</span>TestbenchConfig,
-<a href=#948 id=948 data-nosnippet>948</a>    models: <span class="kw-2">&amp;</span>[Box&lt;<span class="kw">dyn </span>PeripheralModel&gt;],
-<a href=#949 id=949 data-nosnippet>949</a>    model_driven_positions: <span class="kw-2">&amp;</span>[u32],
-<a href=#950 id=950 data-nosnippet>950</a>    gpio_map: <span class="kw-2">&amp;</span><span class="kw">super</span>::GpioMapping,
-<a href=#951 id=951 data-nosnippet>951</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), CheckpointError&gt; {
-<a href=#952 id=952 data-nosnippet>952</a>    <span class="kw">if </span>config.input_commands.is_some() {
-<a href=#953 id=953 data-nosnippet>953</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(CheckpointError::Unsupported(
-<a href=#954 id=954 data-nosnippet>954</a>            <span class="string">"the input.json dispatcher (`input_commands`) has no checkpoint support; \
-<a href=#955 id=955 data-nosnippet>955</a>             its cursor and queued actions would be lost"
-<a href=#956 id=956 data-nosnippet>956</a>                </span>.to_string(),
-<a href=#957 id=957 data-nosnippet>957</a>        ));
-<a href=#958 id=958 data-nosnippet>958</a>    }
-<a href=#959 id=959 data-nosnippet>959</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(m) = models.iter().find(|m| m.save_state().is_none()) {
-<a href=#960 id=960 data-nosnippet>960</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(CheckpointError::Unsupported(<span class="macro">format!</span>(
-<a href=#961 id=961 data-nosnippet>961</a>            <span class="string">"CPU peripheral model `{}` has no checkpoint support"</span>,
-<a href=#962 id=962 data-nosnippet>962</a>            m.name()
-<a href=#963 id=963 data-nosnippet>963</a>        )));
-<a href=#964 id=964 data-nosnippet>964</a>    }
-<a href=#965 id=965 data-nosnippet>965</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(d) = gpio_map.clock_domains.iter().find(|d| {
-<a href=#966 id=966 data-nosnippet>966</a>        d.clock_input_pos
-<a href=#967 id=967 data-nosnippet>967</a>            .is_some_and(|p| model_driven_positions.contains(<span class="kw-2">&amp;</span>p))
-<a href=#968 id=968 data-nosnippet>968</a>    }) {
-<a href=#969 id=969 data-nosnippet>969</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(CheckpointError::Unsupported(<span class="macro">format!</span>(
-<a href=#970 id=970 data-nosnippet>970</a>            <span class="string">"clock domain `{}` is driven by a CPU model; its edge flags are patched \
-<a href=#971 id=971 data-nosnippet>971</a>             in place and can't be checkpointed"</span>,
-<a href=#972 id=972 data-nosnippet>972</a>            d.name
-<a href=#973 id=973 data-nosnippet>973</a>        )));
-<a href=#974 id=974 data-nosnippet>974</a>    }
-<a href=#975 id=975 data-nosnippet>975</a>    <span class="prelude-val">Ok</span>(())
-<a href=#976 id=976 data-nosnippet>976</a>}
-<a href=#977 id=977 data-nosnippet>977</a>
-<a href=#978 id=978 data-nosnippet>978</a><span class="doccomment">/// Per-domain CDC jitter streams: `(rng, budget_ps)` for jittered domains.
-<a href=#979 id=979 data-nosnippet>979</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">type </span>DomainRngs = [<span class="prelude-ty">Option</span>&lt;(ChaCha8Rng, i64)&gt;];
-<a href=#980 id=980 data-nosnippet>980</a>
-<a href=#981 id=981 data-nosnippet>981</a><span class="doccomment">/// Write a checkpoint of the run at `edge` to `dir`. Called between batches.
-<a href=#982 id=982 data-nosnippet>982</a></span><span class="attr">#[allow(clippy::too_many_arguments)]
-<a href=#983 id=983 data-nosnippet>983</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>save&lt;B: CosimBackend&gt;(
-<a href=#984 id=984 data-nosnippet>984</a>    dir: <span class="kw-2">&amp;</span>Path,
-<a href=#985 id=985 data-nosnippet>985</a>    backend: <span class="kw-2">&amp;</span>B,
-<a href=#986 id=986 data-nosnippet>986</a>    layout: <span class="kw-2">&amp;</span>DesignLayout,
-<a href=#987 id=987 data-nosnippet>987</a>    design_hash: <span class="kw-2">&amp;</span>str,
-<a href=#988 id=988 data-nosnippet>988</a>    config_hash: <span class="kw-2">&amp;</span>str,
-<a href=#989 id=989 data-nosnippet>989</a>    edge: usize,
-<a href=#990 id=990 data-nosnippet>990</a>    schedule_offset: usize,
-<a href=#991 id=991 data-nosnippet>991</a>    models: <span class="kw-2">&amp;</span>[Box&lt;<span class="kw">dyn </span>PeripheralModel&gt;],
-<a href=#992 id=992 data-nosnippet>992</a>    domain_rngs: <span class="kw-2">&amp;</span>DomainRngs,
-<a href=#993 id=993 data-nosnippet>993</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), CheckpointError&gt; {
-<a href=#994 id=994 data-nosnippet>994</a>    <span class="kw">let </span>started = std::time::Instant::now();
-<a href=#995 id=995 data-nosnippet>995</a>    <span class="kw">let </span><span class="kw-2">mut </span>blobs = BlobMap::new();
-<a href=#996 id=996 data-nosnippet>996</a>    layout.capture(
-<a href=#997 id=997 data-nosnippet>997</a>        backend.state(),
-<a href=#998 id=998 data-nosnippet>998</a>        backend.sram(),
-<a href=#999 id=999 data-nosnippet>999</a>        backend.sram_xmask(),
-<a href=#1000 id=1000 data-nosnippet>1000</a>        <span class="kw-2">&amp;mut </span>blobs,
-<a href=#1001 id=1001 data-nosnippet>1001</a>    );
-<a href=#1002 id=1002 data-nosnippet>1002</a>    backend.save_checkpoint(<span class="kw-2">&amp;mut </span>blobs);
-<a href=#1003 id=1003 data-nosnippet>1003</a>    <span class="kw">let </span><span class="kw-2">mut </span>model_states = Vec::with_capacity(models.len());
-<a href=#1004 id=1004 data-nosnippet>1004</a>    <span class="kw">for </span>m <span class="kw">in </span>models {
-<a href=#1005 id=1005 data-nosnippet>1005</a>        <span class="kw">let </span>state = m.save_state().ok_or_else(|| {
-<a href=#1006 id=1006 data-nosnippet>1006</a>            CheckpointError::Unsupported(<span class="macro">format!</span>(
-<a href=#1007 id=1007 data-nosnippet>1007</a>                <span class="string">"CPU peripheral model `{}` has no checkpoint support"</span>,
-<a href=#1008 id=1008 data-nosnippet>1008</a>                m.name()
-<a href=#1009 id=1009 data-nosnippet>1009</a>            ))
-<a href=#1010 id=1010 data-nosnippet>1010</a>        })<span class="question-mark">?</span>;
-<a href=#1011 id=1011 data-nosnippet>1011</a>        model_states.push(ModelState {
-<a href=#1012 id=1012 data-nosnippet>1012</a>            name: m.name().to_string(),
-<a href=#1013 id=1013 data-nosnippet>1013</a>            state,
-<a href=#1014 id=1014 data-nosnippet>1014</a>        });
-<a href=#1015 id=1015 data-nosnippet>1015</a>    }
-<a href=#1016 id=1016 data-nosnippet>1016</a>    <span class="kw">let </span>ck = Checkpoint {
-<a href=#1017 id=1017 data-nosnippet>1017</a>        backend: backend.backend_name().to_string(),
-<a href=#1018 id=1018 data-nosnippet>1018</a>        design_hash: design_hash.to_string(),
-<a href=#1019 id=1019 data-nosnippet>1019</a>        config_hash: config_hash.to_string(),
-<a href=#1020 id=1020 data-nosnippet>1020</a>        edge: edge <span class="kw">as </span>u64,
-<a href=#1021 id=1021 data-nosnippet>1021</a>        schedule_offset: schedule_offset <span class="kw">as </span>u64,
-<a href=#1022 id=1022 data-nosnippet>1022</a>        edges_per_period: backend.edges_per_period() <span class="kw">as </span>u64,
-<a href=#1023 id=1023 data-nosnippet>1023</a>        rngs: domain_rngs
-<a href=#1024 id=1024 data-nosnippet>1024</a>            .iter()
-<a href=#1025 id=1025 data-nosnippet>1025</a>            .map(|r| r.as_ref().map(|(rng, <span class="kw">_</span>)| RngState::capture(rng)))
-<a href=#1026 id=1026 data-nosnippet>1026</a>            .collect(),
-<a href=#1027 id=1027 data-nosnippet>1027</a>        models: model_states,
-<a href=#1028 id=1028 data-nosnippet>1028</a>        blobs,
-<a href=#1029 id=1029 data-nosnippet>1029</a>    };
-<a href=#1030 id=1030 data-nosnippet>1030</a>    <span class="kw">let </span>bytes = ck.write(dir)<span class="question-mark">?</span>;
-<a href=#1031 id=1031 data-nosnippet>1031</a>    <span class="macro">clilog::info!</span>(
-<a href=#1032 id=1032 data-nosnippet>1032</a>        <span class="string">"Checkpoint at edge {} → {} ({:.1} MB, {:.0} ms)"</span>,
-<a href=#1033 id=1033 data-nosnippet>1033</a>        edge,
-<a href=#1034 id=1034 data-nosnippet>1034</a>        dir.display(),
-<a href=#1035 id=1035 data-nosnippet>1035</a>        bytes <span class="kw">as </span>f64 / (<span class="number">1024.0 </span>* <span class="number">1024.0</span>),
-<a href=#1036 id=1036 data-nosnippet>1036</a>        started.elapsed().as_secs_f64() * <span class="number">1e3
-<a href=#1037 id=1037 data-nosnippet>1037</a>    </span>);
-<a href=#1038 id=1038 data-nosnippet>1038</a>    <span class="prelude-val">Ok</span>(())
-<a href=#1039 id=1039 data-nosnippet>1039</a>}
-<a href=#1040 id=1040 data-nosnippet>1040</a>
-<a href=#1041 id=1041 data-nosnippet>1041</a><span class="doccomment">/// Where a restored run resumes.
-<a href=#1042 id=1042 data-nosnippet>1042</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">struct </span>Restored {
-<a href=#1043 id=1043 data-nosnippet>1043</a>    <span class="kw">pub </span>edge: usize,
-<a href=#1044 id=1044 data-nosnippet>1044</a>    <span class="kw">pub </span>schedule_offset: usize,
-<a href=#1045 id=1045 data-nosnippet>1045</a>}
-<a href=#1046 id=1046 data-nosnippet>1046</a>
-<a href=#1047 id=1047 data-nosnippet>1047</a><span class="doccomment">/// Load the checkpoint at `dir` into a freshly built backend, the CPU models
-<a href=#1048 id=1048 data-nosnippet>1048</a>/// and the jitter streams. Called after `init_schedule`, before the first
-<a href=#1049 id=1049 data-nosnippet>1049</a>/// batch.
-<a href=#1050 id=1050 data-nosnippet>1050</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>restore&lt;B: CosimBackend&gt;(
-<a href=#1051 id=1051 data-nosnippet>1051</a>    dir: <span class="kw-2">&amp;</span>Path,
-<a href=#1052 id=1052 data-nosnippet>1052</a>    backend: <span class="kw-2">&amp;mut </span>B,
-<a href=#1053 id=1053 data-nosnippet>1053</a>    layout: <span class="kw-2">&amp;</span>DesignLayout,
-<a href=#1054 id=1054 data-nosnippet>1054</a>    design_hash: <span class="kw-2">&amp;</span>str,
-<a href=#1055 id=1055 data-nosnippet>1055</a>    config_hash: <span class="kw-2">&amp;</span>str,
-<a href=#1056 id=1056 data-nosnippet>1056</a>    models: <span class="kw-2">&amp;mut </span>[Box&lt;<span class="kw">dyn </span>PeripheralModel&gt;],
-<a href=#1057 id=1057 data-nosnippet>1057</a>    domain_rngs: <span class="kw-2">&amp;mut </span>DomainRngs,
-<a href=#1058 id=1058 data-nosnippet>1058</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Restored, CheckpointError&gt; {
-<a href=#1059 id=1059 data-nosnippet>1059</a>    <span class="kw">let </span>ck = Checkpoint::read(dir)<span class="question-mark">?</span>;
-<a href=#1060 id=1060 data-nosnippet>1060</a>    ck.validate(
-<a href=#1061 id=1061 data-nosnippet>1061</a>        backend.backend_name(),
-<a href=#1062 id=1062 data-nosnippet>1062</a>        design_hash,
-<a href=#1063 id=1063 data-nosnippet>1063</a>        config_hash,
-<a href=#1064 id=1064 data-nosnippet>1064</a>        backend.edges_per_period(),
-<a href=#1065 id=1065 data-nosnippet>1065</a>    )<span class="question-mark">?</span>;
-<a href=#1066 id=1066 data-nosnippet>1066</a>    backend.restore_checkpoint(<span class="kw-2">&amp;</span>ck.blobs)<span class="question-mark">?</span>;
-<a href=#1067 id=1067 data-nosnippet>1067</a>    layout.apply_state(<span class="kw-2">&amp;</span>ck.blobs, backend.state_mut())<span class="question-mark">?</span>;
-<a href=#1068 id=1068 data-nosnippet>1068</a>    layout.apply_sram(<span class="kw-2">&amp;</span>ck.blobs, backend.sram_mut())<span class="question-mark">?</span>;
-<a href=#1069 id=1069 data-nosnippet>1069</a>    layout.apply_sram_xmask(<span class="kw-2">&amp;</span>ck.blobs, backend.sram_xmask_mut())<span class="question-mark">?</span>;
-<a href=#1070 id=1070 data-nosnippet>1070</a>
-<a href=#1071 id=1071 data-nosnippet>1071</a>    <span class="comment">// The config hash covers the models' names and order; check them anyway,
-<a href=#1072 id=1072 data-nosnippet>1072</a>    // since a state restored into the wrong model would drive the wrong pins.
-<a href=#1073 id=1073 data-nosnippet>1073</a>    </span><span class="kw">let </span>names = |v: Vec&lt;<span class="kw-2">&amp;</span>str&gt;| v.join(<span class="string">", "</span>);
-<a href=#1074 id=1074 data-nosnippet>1074</a>    <span class="kw">if </span>ck.models.len() != models.len()
-<a href=#1075 id=1075 data-nosnippet>1075</a>        || ck
-<a href=#1076 id=1076 data-nosnippet>1076</a>            .models
-<a href=#1077 id=1077 data-nosnippet>1077</a>            .iter()
-<a href=#1078 id=1078 data-nosnippet>1078</a>            .zip(models.iter())
-<a href=#1079 id=1079 data-nosnippet>1079</a>            .any(|(s, m)| s.name != m.name())
-<a href=#1080 id=1080 data-nosnippet>1080</a>    {
-<a href=#1081 id=1081 data-nosnippet>1081</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(CheckpointError::ConfigMismatch {
-<a href=#1082 id=1082 data-nosnippet>1082</a>            found: <span class="macro">format!</span>(
-<a href=#1083 id=1083 data-nosnippet>1083</a>                <span class="string">"models [{}]"</span>,
-<a href=#1084 id=1084 data-nosnippet>1084</a>                names(ck.models.iter().map(|m| m.name.as_str()).collect())
-<a href=#1085 id=1085 data-nosnippet>1085</a>            ),
-<a href=#1086 id=1086 data-nosnippet>1086</a>            expected: <span class="macro">format!</span>(
+<a href=#854 id=854 data-nosnippet>854</a>    <span class="kw">for </span>(<span class="kw-2">&amp;</span>cell, dff) <span class="kw">in </span><span class="kw-2">&amp;</span>aig.dffs {
+<a href=#855 id=855 data-nosnippet>855</a>        <span class="comment">// `clock_en_iv` is left out: it is a part of `en_iv`.
+<a href=#856 id=856 data-nosnippet>856</a>        </span><span class="kw">let </span><span class="kw-2">&amp;</span>DFF {
+<a href=#857 id=857 data-nosnippet>857</a>            d_iv,
+<a href=#858 id=858 data-nosnippet>858</a>            en_iv,
+<a href=#859 id=859 data-nosnippet>859</a>            clock_en_iv: <span class="kw">_</span>,
+<a href=#860 id=860 data-nosnippet>860</a>            q,
+<a href=#861 id=861 data-nosnippet>861</a>        } = dff;
+<a href=#862 id=862 data-nosnippet>862</a>        <span class="kw">for </span>v <span class="kw">in </span>[cell, d_iv, en_iv, q] {
+<a href=#863 id=863 data-nosnippet>863</a>            h.usize(v);
+<a href=#864 id=864 data-nosnippet>864</a>        }
+<a href=#865 id=865 data-nosnippet>865</a>    }
+<a href=#866 id=866 data-nosnippet>866</a>    h.usize(aig.srams.len());
+<a href=#867 id=867 data-nosnippet>867</a>    <span class="kw">for </span>(<span class="kw-2">&amp;</span>cell, ram) <span class="kw">in </span><span class="kw-2">&amp;</span>aig.srams {
+<a href=#868 id=868 data-nosnippet>868</a>        <span class="kw">let </span>RAMBlock {
+<a href=#869 id=869 data-nosnippet>869</a>            port_r_addr_iv,
+<a href=#870 id=870 data-nosnippet>870</a>            port_r_en_iv,
+<a href=#871 id=871 data-nosnippet>871</a>            port_r_rd_data,
+<a href=#872 id=872 data-nosnippet>872</a>            port_w_addr_iv,
+<a href=#873 id=873 data-nosnippet>873</a>            port_w_wr_en_iv,
+<a href=#874 id=874 data-nosnippet>874</a>            port_w_wr_data_iv,
+<a href=#875 id=875 data-nosnippet>875</a>        } = ram;
+<a href=#876 id=876 data-nosnippet>876</a>        h.usize(cell);
+<a href=#877 id=877 data-nosnippet>877</a>        h.usize(<span class="kw-2">*</span>port_r_en_iv);
+<a href=#878 id=878 data-nosnippet>878</a>        <span class="kw">for </span><span class="kw-2">&amp;</span>v <span class="kw">in </span>port_r_addr_iv
+<a href=#879 id=879 data-nosnippet>879</a>            .iter()
+<a href=#880 id=880 data-nosnippet>880</a>            .chain(port_r_rd_data)
+<a href=#881 id=881 data-nosnippet>881</a>            .chain(port_w_addr_iv)
+<a href=#882 id=882 data-nosnippet>882</a>            .chain(port_w_wr_en_iv)
+<a href=#883 id=883 data-nosnippet>883</a>            .chain(port_w_wr_data_iv)
+<a href=#884 id=884 data-nosnippet>884</a>        {
+<a href=#885 id=885 data-nosnippet>885</a>            h.usize(v);
+<a href=#886 id=886 data-nosnippet>886</a>        }
+<a href=#887 id=887 data-nosnippet>887</a>    }
+<a href=#888 id=888 data-nosnippet>888</a>    h.finish_hex()
+<a href=#889 id=889 data-nosnippet>889</a>}
+<a href=#890 id=890 data-nosnippet>890</a>
+<a href=#891 id=891 data-nosnippet>891</a><span class="doccomment">/// Hash of the config that shapes a run's state and per-edge behaviour, for
+<a href=#892 id=892 data-nosnippet>892</a>/// checkpoint validation (Decision 0024). It covers the built schedule (clocks,
+<a href=#893 id=893 data-nosnippet>893</a>/// reset and constant-input positions, model-driven placeholders), the reset
+<a href=#894 id=894 data-nosnippet>894</a>/// length, the clock and UART timing, the QSPI memory geometry and the CPU
+<a href=#895 id=895 data-nosnippet>895</a>/// models. It leaves out what only seeds the initial state (firmware paths,
+<a href=#896 id=896 data-nosnippet>896</a>/// `reg_init`, `sram_init`), since a restore overwrites that state, and what
+<a href=#897 id=897 data-nosnippet>897</a>/// only observes (VCD and trace outputs, bus traces, signal streams).
+<a href=#898 id=898 data-nosnippet>898</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>config_hash(
+<a href=#899 id=899 data-nosnippet>899</a>    config: <span class="kw-2">&amp;</span>TestbenchConfig,
+<a href=#900 id=900 data-nosnippet>900</a>    per_edge_ops: <span class="kw-2">&amp;</span>[Vec&lt;<span class="kw">super</span>::BitOp&gt;],
+<a href=#901 id=901 data-nosnippet>901</a>    gcd_ps: u64,
+<a href=#902 id=902 data-nosnippet>902</a>    reset_edges: usize,
+<a href=#903 id=903 data-nosnippet>903</a>    uart_configs: <span class="kw-2">&amp;</span>[(String, usize, usize, u32)],
+<a href=#904 id=904 data-nosnippet>904</a>    models: <span class="kw-2">&amp;</span>[Box&lt;<span class="kw">dyn </span>PeripheralModel&gt;],
+<a href=#905 id=905 data-nosnippet>905</a>) -&gt; String {
+<a href=#906 id=906 data-nosnippet>906</a>    <span class="kw">let </span><span class="kw-2">mut </span>h = StableHasher::new();
+<a href=#907 id=907 data-nosnippet>907</a>    h.u64(gcd_ps);
+<a href=#908 id=908 data-nosnippet>908</a>    h.u64(reset_edges <span class="kw">as </span>u64);
+<a href=#909 id=909 data-nosnippet>909</a>    h.u32(config.reset_active_high <span class="kw">as </span>u32);
+<a href=#910 id=910 data-nosnippet>910</a>    h.u64(per_edge_ops.len() <span class="kw">as </span>u64);
+<a href=#911 id=911 data-nosnippet>911</a>    <span class="kw">for </span>ops <span class="kw">in </span>per_edge_ops {
+<a href=#912 id=912 data-nosnippet>912</a>        <span class="comment">// `build_edge_ops` walks the constant-input HashMaps, so op order can
+<a href=#913 id=913 data-nosnippet>913</a>        // differ between runs; hash the ops sorted.
+<a href=#914 id=914 data-nosnippet>914</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>sorted: Vec&lt;(u32, u32)&gt; = ops.iter().map(|o| (o.position, o.value)).collect();
+<a href=#915 id=915 data-nosnippet>915</a>        sorted.sort_unstable();
+<a href=#916 id=916 data-nosnippet>916</a>        h.u64(sorted.len() <span class="kw">as </span>u64);
+<a href=#917 id=917 data-nosnippet>917</a>        <span class="kw">for </span>(pos, val) <span class="kw">in </span>sorted {
+<a href=#918 id=918 data-nosnippet>918</a>            h.u32(pos);
+<a href=#919 id=919 data-nosnippet>919</a>            h.u32(val);
+<a href=#920 id=920 data-nosnippet>920</a>        }
+<a href=#921 id=921 data-nosnippet>921</a>    }
+<a href=#922 id=922 data-nosnippet>922</a>    <span class="kw">for </span>clk <span class="kw">in </span>config.effective_clocks() {
+<a href=#923 id=923 data-nosnippet>923</a>        h.str(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"{clk:?}"</span>));
+<a href=#924 id=924 data-nosnippet>924</a>    }
+<a href=#925 id=925 data-nosnippet>925</a>    <span class="kw">for </span>(name, tx, rx, cpb) <span class="kw">in </span>uart_configs {
+<a href=#926 id=926 data-nosnippet>926</a>        h.str(name);
+<a href=#927 id=927 data-nosnippet>927</a>        h.u64(<span class="kw-2">*</span>tx <span class="kw">as </span>u64);
+<a href=#928 id=928 data-nosnippet>928</a>        h.u64(<span class="kw-2">*</span>rx <span class="kw">as </span>u64);
+<a href=#929 id=929 data-nosnippet>929</a>        h.u32(<span class="kw-2">*</span>cpb);
+<a href=#930 id=930 data-nosnippet>930</a>    }
+<a href=#931 id=931 data-nosnippet>931</a>    <span class="kw">for </span>q <span class="kw">in </span>config.effective_qspi_memory() {
+<a href=#932 id=932 data-nosnippet>932</a>        h.u64(q.clk_gpio <span class="kw">as </span>u64);
+<a href=#933 id=933 data-nosnippet>933</a>        h.u64(q.csn_gpio <span class="kw">as </span>u64);
+<a href=#934 id=934 data-nosnippet>934</a>        h.u64(q.d0_gpio <span class="kw">as </span>u64);
+<a href=#935 id=935 data-nosnippet>935</a>        h.u64(q.backing_size_bytes() <span class="kw">as </span>u64);
+<a href=#936 id=936 data-nosnippet>936</a>        h.u32(q.writable <span class="kw">as </span>u32);
+<a href=#937 id=937 data-nosnippet>937</a>        h.u32(q.enter_qpi_cmd.map_or(u32::MAX, u32::from));
+<a href=#938 id=938 data-nosnippet>938</a>        h.u32(q.quad_write_cmd.map_or(u32::MAX, u32::from));
+<a href=#939 id=939 data-nosnippet>939</a>        h.u32(q.qpi_read_dummy());
+<a href=#940 id=940 data-nosnippet>940</a>    }
+<a href=#941 id=941 data-nosnippet>941</a>    <span class="kw">for </span>m <span class="kw">in </span>models {
+<a href=#942 id=942 data-nosnippet>942</a>        h.str(m.name());
+<a href=#943 id=943 data-nosnippet>943</a>        <span class="kw">for </span><span class="kw-2">&amp;</span>pos <span class="kw">in </span>m.driven_positions() {
+<a href=#944 id=944 data-nosnippet>944</a>            h.u32(pos);
+<a href=#945 id=945 data-nosnippet>945</a>        }
+<a href=#946 id=946 data-nosnippet>946</a>    }
+<a href=#947 id=947 data-nosnippet>947</a>    h.finish_hex()
+<a href=#948 id=948 data-nosnippet>948</a>}
+<a href=#949 id=949 data-nosnippet>949</a>
+<a href=#950 id=950 data-nosnippet>950</a><span class="comment">// ── Orchestration helpers ───────────────────────────────────────────────────
+<a href=#951 id=951 data-nosnippet>951</a>
+<a href=#952 id=952 data-nosnippet>952</a></span><span class="doccomment">/// Refuse, before the run starts, anything a checkpoint can't capture.
+<a href=#953 id=953 data-nosnippet>953</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>check_supported(
+<a href=#954 id=954 data-nosnippet>954</a>    config: <span class="kw-2">&amp;</span>TestbenchConfig,
+<a href=#955 id=955 data-nosnippet>955</a>    models: <span class="kw-2">&amp;</span>[Box&lt;<span class="kw">dyn </span>PeripheralModel&gt;],
+<a href=#956 id=956 data-nosnippet>956</a>    model_driven_positions: <span class="kw-2">&amp;</span>[u32],
+<a href=#957 id=957 data-nosnippet>957</a>    gpio_map: <span class="kw-2">&amp;</span><span class="kw">super</span>::GpioMapping,
+<a href=#958 id=958 data-nosnippet>958</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), CheckpointError&gt; {
+<a href=#959 id=959 data-nosnippet>959</a>    <span class="kw">if </span>config.input_commands.is_some() {
+<a href=#960 id=960 data-nosnippet>960</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(CheckpointError::Unsupported(
+<a href=#961 id=961 data-nosnippet>961</a>            <span class="string">"the input.json dispatcher (`input_commands`) has no checkpoint support; \
+<a href=#962 id=962 data-nosnippet>962</a>             its cursor and queued actions would be lost"
+<a href=#963 id=963 data-nosnippet>963</a>                </span>.to_string(),
+<a href=#964 id=964 data-nosnippet>964</a>        ));
+<a href=#965 id=965 data-nosnippet>965</a>    }
+<a href=#966 id=966 data-nosnippet>966</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>(m) = models.iter().find(|m| m.save_state().is_none()) {
+<a href=#967 id=967 data-nosnippet>967</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(CheckpointError::Unsupported(<span class="macro">format!</span>(
+<a href=#968 id=968 data-nosnippet>968</a>            <span class="string">"CPU peripheral model `{}` has no checkpoint support"</span>,
+<a href=#969 id=969 data-nosnippet>969</a>            m.name()
+<a href=#970 id=970 data-nosnippet>970</a>        )));
+<a href=#971 id=971 data-nosnippet>971</a>    }
+<a href=#972 id=972 data-nosnippet>972</a>    <span class="kw">if let </span><span class="prelude-val">Some</span>((d, <span class="kw">_</span>)) = gpio_map.model_driven_clocks(model_driven_positions).next() {
+<a href=#973 id=973 data-nosnippet>973</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(CheckpointError::Unsupported(<span class="macro">format!</span>(
+<a href=#974 id=974 data-nosnippet>974</a>            <span class="string">"clock domain `{}` is driven by a CPU model; its edge flags are patched \
+<a href=#975 id=975 data-nosnippet>975</a>             in place and can't be checkpointed"</span>,
+<a href=#976 id=976 data-nosnippet>976</a>            d.name
+<a href=#977 id=977 data-nosnippet>977</a>        )));
+<a href=#978 id=978 data-nosnippet>978</a>    }
+<a href=#979 id=979 data-nosnippet>979</a>    <span class="prelude-val">Ok</span>(())
+<a href=#980 id=980 data-nosnippet>980</a>}
+<a href=#981 id=981 data-nosnippet>981</a>
+<a href=#982 id=982 data-nosnippet>982</a><span class="doccomment">/// Per-domain CDC jitter streams: `(rng, budget_ps)` for jittered domains.
+<a href=#983 id=983 data-nosnippet>983</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">type </span>DomainRngs = [<span class="prelude-ty">Option</span>&lt;(ChaCha8Rng, i64)&gt;];
+<a href=#984 id=984 data-nosnippet>984</a>
+<a href=#985 id=985 data-nosnippet>985</a><span class="doccomment">/// Write a checkpoint of the run at `edge` to `dir`. Called between batches.
+<a href=#986 id=986 data-nosnippet>986</a></span><span class="attr">#[allow(clippy::too_many_arguments)]
+<a href=#987 id=987 data-nosnippet>987</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>save&lt;B: CosimBackend&gt;(
+<a href=#988 id=988 data-nosnippet>988</a>    dir: <span class="kw-2">&amp;</span>Path,
+<a href=#989 id=989 data-nosnippet>989</a>    backend: <span class="kw-2">&amp;</span>B,
+<a href=#990 id=990 data-nosnippet>990</a>    layout: <span class="kw-2">&amp;</span>DesignLayout,
+<a href=#991 id=991 data-nosnippet>991</a>    design_hash: <span class="kw-2">&amp;</span>str,
+<a href=#992 id=992 data-nosnippet>992</a>    config_hash: <span class="kw-2">&amp;</span>str,
+<a href=#993 id=993 data-nosnippet>993</a>    edge: usize,
+<a href=#994 id=994 data-nosnippet>994</a>    schedule_offset: usize,
+<a href=#995 id=995 data-nosnippet>995</a>    models: <span class="kw-2">&amp;</span>[Box&lt;<span class="kw">dyn </span>PeripheralModel&gt;],
+<a href=#996 id=996 data-nosnippet>996</a>    domain_rngs: <span class="kw-2">&amp;</span>DomainRngs,
+<a href=#997 id=997 data-nosnippet>997</a>) -&gt; <span class="prelude-ty">Result</span>&lt;(), CheckpointError&gt; {
+<a href=#998 id=998 data-nosnippet>998</a>    <span class="kw">let </span>started = std::time::Instant::now();
+<a href=#999 id=999 data-nosnippet>999</a>    <span class="kw">let </span><span class="kw-2">mut </span>blobs = BlobMap::new();
+<a href=#1000 id=1000 data-nosnippet>1000</a>    layout.capture(
+<a href=#1001 id=1001 data-nosnippet>1001</a>        backend.state(),
+<a href=#1002 id=1002 data-nosnippet>1002</a>        backend.sram(),
+<a href=#1003 id=1003 data-nosnippet>1003</a>        backend.sram_xmask(),
+<a href=#1004 id=1004 data-nosnippet>1004</a>        <span class="kw-2">&amp;mut </span>blobs,
+<a href=#1005 id=1005 data-nosnippet>1005</a>    );
+<a href=#1006 id=1006 data-nosnippet>1006</a>    backend.save_checkpoint(<span class="kw-2">&amp;mut </span>blobs);
+<a href=#1007 id=1007 data-nosnippet>1007</a>    <span class="kw">let </span><span class="kw-2">mut </span>model_states = Vec::with_capacity(models.len());
+<a href=#1008 id=1008 data-nosnippet>1008</a>    <span class="kw">for </span>m <span class="kw">in </span>models {
+<a href=#1009 id=1009 data-nosnippet>1009</a>        <span class="kw">let </span>state = m.save_state().ok_or_else(|| {
+<a href=#1010 id=1010 data-nosnippet>1010</a>            CheckpointError::Unsupported(<span class="macro">format!</span>(
+<a href=#1011 id=1011 data-nosnippet>1011</a>                <span class="string">"CPU peripheral model `{}` has no checkpoint support"</span>,
+<a href=#1012 id=1012 data-nosnippet>1012</a>                m.name()
+<a href=#1013 id=1013 data-nosnippet>1013</a>            ))
+<a href=#1014 id=1014 data-nosnippet>1014</a>        })<span class="question-mark">?</span>;
+<a href=#1015 id=1015 data-nosnippet>1015</a>        model_states.push(ModelState {
+<a href=#1016 id=1016 data-nosnippet>1016</a>            name: m.name().to_string(),
+<a href=#1017 id=1017 data-nosnippet>1017</a>            state,
+<a href=#1018 id=1018 data-nosnippet>1018</a>        });
+<a href=#1019 id=1019 data-nosnippet>1019</a>    }
+<a href=#1020 id=1020 data-nosnippet>1020</a>    <span class="kw">let </span>ck = Checkpoint {
+<a href=#1021 id=1021 data-nosnippet>1021</a>        backend: backend.backend_name().to_string(),
+<a href=#1022 id=1022 data-nosnippet>1022</a>        design_hash: design_hash.to_string(),
+<a href=#1023 id=1023 data-nosnippet>1023</a>        config_hash: config_hash.to_string(),
+<a href=#1024 id=1024 data-nosnippet>1024</a>        edge: edge <span class="kw">as </span>u64,
+<a href=#1025 id=1025 data-nosnippet>1025</a>        schedule_offset: schedule_offset <span class="kw">as </span>u64,
+<a href=#1026 id=1026 data-nosnippet>1026</a>        edges_per_period: backend.edges_per_period() <span class="kw">as </span>u64,
+<a href=#1027 id=1027 data-nosnippet>1027</a>        rngs: domain_rngs
+<a href=#1028 id=1028 data-nosnippet>1028</a>            .iter()
+<a href=#1029 id=1029 data-nosnippet>1029</a>            .map(|r| r.as_ref().map(|(rng, <span class="kw">_</span>)| RngState::capture(rng)))
+<a href=#1030 id=1030 data-nosnippet>1030</a>            .collect(),
+<a href=#1031 id=1031 data-nosnippet>1031</a>        models: model_states,
+<a href=#1032 id=1032 data-nosnippet>1032</a>        blobs,
+<a href=#1033 id=1033 data-nosnippet>1033</a>    };
+<a href=#1034 id=1034 data-nosnippet>1034</a>    <span class="kw">let </span>bytes = ck.write(dir)<span class="question-mark">?</span>;
+<a href=#1035 id=1035 data-nosnippet>1035</a>    <span class="macro">clilog::info!</span>(
+<a href=#1036 id=1036 data-nosnippet>1036</a>        <span class="string">"Checkpoint at edge {} → {} ({:.1} MB, {:.0} ms)"</span>,
+<a href=#1037 id=1037 data-nosnippet>1037</a>        edge,
+<a href=#1038 id=1038 data-nosnippet>1038</a>        dir.display(),
+<a href=#1039 id=1039 data-nosnippet>1039</a>        bytes <span class="kw">as </span>f64 / (<span class="number">1024.0 </span>* <span class="number">1024.0</span>),
+<a href=#1040 id=1040 data-nosnippet>1040</a>        started.elapsed().as_secs_f64() * <span class="number">1e3
+<a href=#1041 id=1041 data-nosnippet>1041</a>    </span>);
+<a href=#1042 id=1042 data-nosnippet>1042</a>    <span class="prelude-val">Ok</span>(())
+<a href=#1043 id=1043 data-nosnippet>1043</a>}
+<a href=#1044 id=1044 data-nosnippet>1044</a>
+<a href=#1045 id=1045 data-nosnippet>1045</a><span class="doccomment">/// Where a restored run resumes.
+<a href=#1046 id=1046 data-nosnippet>1046</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">struct </span>Restored {
+<a href=#1047 id=1047 data-nosnippet>1047</a>    <span class="kw">pub </span>edge: usize,
+<a href=#1048 id=1048 data-nosnippet>1048</a>    <span class="kw">pub </span>schedule_offset: usize,
+<a href=#1049 id=1049 data-nosnippet>1049</a>}
+<a href=#1050 id=1050 data-nosnippet>1050</a>
+<a href=#1051 id=1051 data-nosnippet>1051</a><span class="doccomment">/// Load the checkpoint at `dir` into a freshly built backend, the CPU models
+<a href=#1052 id=1052 data-nosnippet>1052</a>/// and the jitter streams. Called after `init_schedule`, before the first
+<a href=#1053 id=1053 data-nosnippet>1053</a>/// batch.
+<a href=#1054 id=1054 data-nosnippet>1054</a></span><span class="kw">pub</span>(<span class="kw">super</span>) <span class="kw">fn </span>restore&lt;B: CosimBackend&gt;(
+<a href=#1055 id=1055 data-nosnippet>1055</a>    dir: <span class="kw-2">&amp;</span>Path,
+<a href=#1056 id=1056 data-nosnippet>1056</a>    backend: <span class="kw-2">&amp;mut </span>B,
+<a href=#1057 id=1057 data-nosnippet>1057</a>    layout: <span class="kw-2">&amp;</span>DesignLayout,
+<a href=#1058 id=1058 data-nosnippet>1058</a>    design_hash: <span class="kw-2">&amp;</span>str,
+<a href=#1059 id=1059 data-nosnippet>1059</a>    config_hash: <span class="kw-2">&amp;</span>str,
+<a href=#1060 id=1060 data-nosnippet>1060</a>    models: <span class="kw-2">&amp;mut </span>[Box&lt;<span class="kw">dyn </span>PeripheralModel&gt;],
+<a href=#1061 id=1061 data-nosnippet>1061</a>    domain_rngs: <span class="kw-2">&amp;mut </span>DomainRngs,
+<a href=#1062 id=1062 data-nosnippet>1062</a>) -&gt; <span class="prelude-ty">Result</span>&lt;Restored, CheckpointError&gt; {
+<a href=#1063 id=1063 data-nosnippet>1063</a>    <span class="kw">let </span>ck = Checkpoint::read(dir)<span class="question-mark">?</span>;
+<a href=#1064 id=1064 data-nosnippet>1064</a>    ck.validate(
+<a href=#1065 id=1065 data-nosnippet>1065</a>        backend.backend_name(),
+<a href=#1066 id=1066 data-nosnippet>1066</a>        design_hash,
+<a href=#1067 id=1067 data-nosnippet>1067</a>        config_hash,
+<a href=#1068 id=1068 data-nosnippet>1068</a>        backend.edges_per_period(),
+<a href=#1069 id=1069 data-nosnippet>1069</a>    )<span class="question-mark">?</span>;
+<a href=#1070 id=1070 data-nosnippet>1070</a>    backend.restore_checkpoint(<span class="kw-2">&amp;</span>ck.blobs)<span class="question-mark">?</span>;
+<a href=#1071 id=1071 data-nosnippet>1071</a>    layout.apply_state(<span class="kw-2">&amp;</span>ck.blobs, backend.state_mut())<span class="question-mark">?</span>;
+<a href=#1072 id=1072 data-nosnippet>1072</a>    layout.apply_sram(<span class="kw-2">&amp;</span>ck.blobs, backend.sram_mut())<span class="question-mark">?</span>;
+<a href=#1073 id=1073 data-nosnippet>1073</a>    layout.apply_sram_xmask(<span class="kw-2">&amp;</span>ck.blobs, backend.sram_xmask_mut())<span class="question-mark">?</span>;
+<a href=#1074 id=1074 data-nosnippet>1074</a>
+<a href=#1075 id=1075 data-nosnippet>1075</a>    <span class="comment">// The config hash covers the models' names and order; check them anyway,
+<a href=#1076 id=1076 data-nosnippet>1076</a>    // since a state restored into the wrong model would drive the wrong pins.
+<a href=#1077 id=1077 data-nosnippet>1077</a>    </span><span class="kw">let </span>names = |v: Vec&lt;<span class="kw-2">&amp;</span>str&gt;| v.join(<span class="string">", "</span>);
+<a href=#1078 id=1078 data-nosnippet>1078</a>    <span class="kw">if </span>ck.models.len() != models.len()
+<a href=#1079 id=1079 data-nosnippet>1079</a>        || ck
+<a href=#1080 id=1080 data-nosnippet>1080</a>            .models
+<a href=#1081 id=1081 data-nosnippet>1081</a>            .iter()
+<a href=#1082 id=1082 data-nosnippet>1082</a>            .zip(models.iter())
+<a href=#1083 id=1083 data-nosnippet>1083</a>            .any(|(s, m)| s.name != m.name())
+<a href=#1084 id=1084 data-nosnippet>1084</a>    {
+<a href=#1085 id=1085 data-nosnippet>1085</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(CheckpointError::ConfigMismatch {
+<a href=#1086 id=1086 data-nosnippet>1086</a>            found: <span class="macro">format!</span>(
 <a href=#1087 id=1087 data-nosnippet>1087</a>                <span class="string">"models [{}]"</span>,
-<a href=#1088 id=1088 data-nosnippet>1088</a>                names(models.iter().map(|m| m.name()).collect())
+<a href=#1088 id=1088 data-nosnippet>1088</a>                names(ck.models.iter().map(|m| m.name.as_str()).collect())
 <a href=#1089 id=1089 data-nosnippet>1089</a>            ),
-<a href=#1090 id=1090 data-nosnippet>1090</a>        });
-<a href=#1091 id=1091 data-nosnippet>1091</a>    }
-<a href=#1092 id=1092 data-nosnippet>1092</a>    <span class="kw">for </span>(model, saved) <span class="kw">in </span>models.iter_mut().zip(<span class="kw-2">&amp;</span>ck.models) {
-<a href=#1093 id=1093 data-nosnippet>1093</a>        model
-<a href=#1094 id=1094 data-nosnippet>1094</a>            .restore_state(<span class="kw-2">&amp;</span>saved.state)
-<a href=#1095 id=1095 data-nosnippet>1095</a>            .map_err(CheckpointError::Unsupported)<span class="question-mark">?</span>;
-<a href=#1096 id=1096 data-nosnippet>1096</a>    }
-<a href=#1097 id=1097 data-nosnippet>1097</a>
-<a href=#1098 id=1098 data-nosnippet>1098</a>    <span class="kw">if </span>ck.rngs.len() != domain_rngs.len() {
-<a href=#1099 id=1099 data-nosnippet>1099</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(CheckpointError::Unsupported(<span class="macro">format!</span>(
-<a href=#1100 id=1100 data-nosnippet>1100</a>            <span class="string">"checkpoint has {} clock-domain jitter slots, this run {}"</span>,
-<a href=#1101 id=1101 data-nosnippet>1101</a>            ck.rngs.len(),
-<a href=#1102 id=1102 data-nosnippet>1102</a>            domain_rngs.len()
-<a href=#1103 id=1103 data-nosnippet>1103</a>        )));
-<a href=#1104 id=1104 data-nosnippet>1104</a>    }
-<a href=#1105 id=1105 data-nosnippet>1105</a>    <span class="kw">for </span>(ours, saved) <span class="kw">in </span>domain_rngs.iter_mut().zip(<span class="kw-2">&amp;</span>ck.rngs) {
-<a href=#1106 id=1106 data-nosnippet>1106</a>        <span class="kw">match </span>(ours, saved) {
-<a href=#1107 id=1107 data-nosnippet>1107</a>            (<span class="prelude-val">Some</span>((rng, <span class="kw">_</span>)), <span class="prelude-val">Some</span>(state)) =&gt; <span class="kw-2">*</span>rng = state.rebuild()<span class="question-mark">?</span>,
-<a href=#1108 id=1108 data-nosnippet>1108</a>            (<span class="prelude-val">None</span>, <span class="prelude-val">None</span>) =&gt; {}
-<a href=#1109 id=1109 data-nosnippet>1109</a>            <span class="kw">_ </span>=&gt; {
-<a href=#1110 id=1110 data-nosnippet>1110</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(CheckpointError::Unsupported(
-<a href=#1111 id=1111 data-nosnippet>1111</a>                    <span class="string">"jitter is enabled on different clock domains than in the checkpoint"
-<a href=#1112 id=1112 data-nosnippet>1112</a>                        </span>.to_string(),
-<a href=#1113 id=1113 data-nosnippet>1113</a>                ))
-<a href=#1114 id=1114 data-nosnippet>1114</a>            }
-<a href=#1115 id=1115 data-nosnippet>1115</a>        }
-<a href=#1116 id=1116 data-nosnippet>1116</a>    }
-<a href=#1117 id=1117 data-nosnippet>1117</a>
-<a href=#1118 id=1118 data-nosnippet>1118</a>    <span class="macro">clilog::info!</span>(
-<a href=#1119 id=1119 data-nosnippet>1119</a>        <span class="string">"Restored checkpoint {} at edge {} ({:.1} MB of state)"</span>,
-<a href=#1120 id=1120 data-nosnippet>1120</a>        dir.display(),
-<a href=#1121 id=1121 data-nosnippet>1121</a>        ck.edge,
-<a href=#1122 id=1122 data-nosnippet>1122</a>        ck.blobs.total_bytes() <span class="kw">as </span>f64 / (<span class="number">1024.0 </span>* <span class="number">1024.0</span>)
-<a href=#1123 id=1123 data-nosnippet>1123</a>    );
-<a href=#1124 id=1124 data-nosnippet>1124</a>    <span class="prelude-val">Ok</span>(Restored {
-<a href=#1125 id=1125 data-nosnippet>1125</a>        edge: ck.edge <span class="kw">as </span>usize,
-<a href=#1126 id=1126 data-nosnippet>1126</a>        schedule_offset: ck.schedule_offset <span class="kw">as </span>usize,
-<a href=#1127 id=1127 data-nosnippet>1127</a>    })
-<a href=#1128 id=1128 data-nosnippet>1128</a>}
-<a href=#1129 id=1129 data-nosnippet>1129</a>
-<a href=#1130 id=1130 data-nosnippet>1130</a><span class="attr">#[cfg(test)]
-<a href=#1131 id=1131 data-nosnippet>1131</a></span><span class="kw">mod </span>tests {
-<a href=#1132 id=1132 data-nosnippet>1132</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#1090 id=1090 data-nosnippet>1090</a>            expected: <span class="macro">format!</span>(
+<a href=#1091 id=1091 data-nosnippet>1091</a>                <span class="string">"models [{}]"</span>,
+<a href=#1092 id=1092 data-nosnippet>1092</a>                names(models.iter().map(|m| m.name()).collect())
+<a href=#1093 id=1093 data-nosnippet>1093</a>            ),
+<a href=#1094 id=1094 data-nosnippet>1094</a>        });
+<a href=#1095 id=1095 data-nosnippet>1095</a>    }
+<a href=#1096 id=1096 data-nosnippet>1096</a>    <span class="kw">for </span>(model, saved) <span class="kw">in </span>models.iter_mut().zip(<span class="kw-2">&amp;</span>ck.models) {
+<a href=#1097 id=1097 data-nosnippet>1097</a>        model
+<a href=#1098 id=1098 data-nosnippet>1098</a>            .restore_state(<span class="kw-2">&amp;</span>saved.state)
+<a href=#1099 id=1099 data-nosnippet>1099</a>            .map_err(CheckpointError::Unsupported)<span class="question-mark">?</span>;
+<a href=#1100 id=1100 data-nosnippet>1100</a>    }
+<a href=#1101 id=1101 data-nosnippet>1101</a>
+<a href=#1102 id=1102 data-nosnippet>1102</a>    <span class="kw">if </span>ck.rngs.len() != domain_rngs.len() {
+<a href=#1103 id=1103 data-nosnippet>1103</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(CheckpointError::Unsupported(<span class="macro">format!</span>(
+<a href=#1104 id=1104 data-nosnippet>1104</a>            <span class="string">"checkpoint has {} clock-domain jitter slots, this run {}"</span>,
+<a href=#1105 id=1105 data-nosnippet>1105</a>            ck.rngs.len(),
+<a href=#1106 id=1106 data-nosnippet>1106</a>            domain_rngs.len()
+<a href=#1107 id=1107 data-nosnippet>1107</a>        )));
+<a href=#1108 id=1108 data-nosnippet>1108</a>    }
+<a href=#1109 id=1109 data-nosnippet>1109</a>    <span class="kw">for </span>(ours, saved) <span class="kw">in </span>domain_rngs.iter_mut().zip(<span class="kw-2">&amp;</span>ck.rngs) {
+<a href=#1110 id=1110 data-nosnippet>1110</a>        <span class="kw">match </span>(ours, saved) {
+<a href=#1111 id=1111 data-nosnippet>1111</a>            (<span class="prelude-val">Some</span>((rng, <span class="kw">_</span>)), <span class="prelude-val">Some</span>(state)) =&gt; <span class="kw-2">*</span>rng = state.rebuild()<span class="question-mark">?</span>,
+<a href=#1112 id=1112 data-nosnippet>1112</a>            (<span class="prelude-val">None</span>, <span class="prelude-val">None</span>) =&gt; {}
+<a href=#1113 id=1113 data-nosnippet>1113</a>            <span class="kw">_ </span>=&gt; {
+<a href=#1114 id=1114 data-nosnippet>1114</a>                <span class="kw">return </span><span class="prelude-val">Err</span>(CheckpointError::Unsupported(
+<a href=#1115 id=1115 data-nosnippet>1115</a>                    <span class="string">"jitter is enabled on different clock domains than in the checkpoint"
+<a href=#1116 id=1116 data-nosnippet>1116</a>                        </span>.to_string(),
+<a href=#1117 id=1117 data-nosnippet>1117</a>                ))
+<a href=#1118 id=1118 data-nosnippet>1118</a>            }
+<a href=#1119 id=1119 data-nosnippet>1119</a>        }
+<a href=#1120 id=1120 data-nosnippet>1120</a>    }
+<a href=#1121 id=1121 data-nosnippet>1121</a>
+<a href=#1122 id=1122 data-nosnippet>1122</a>    <span class="macro">clilog::info!</span>(
+<a href=#1123 id=1123 data-nosnippet>1123</a>        <span class="string">"Restored checkpoint {} at edge {} ({:.1} MB of state)"</span>,
+<a href=#1124 id=1124 data-nosnippet>1124</a>        dir.display(),
+<a href=#1125 id=1125 data-nosnippet>1125</a>        ck.edge,
+<a href=#1126 id=1126 data-nosnippet>1126</a>        ck.blobs.total_bytes() <span class="kw">as </span>f64 / (<span class="number">1024.0 </span>* <span class="number">1024.0</span>)
+<a href=#1127 id=1127 data-nosnippet>1127</a>    );
+<a href=#1128 id=1128 data-nosnippet>1128</a>    <span class="prelude-val">Ok</span>(Restored {
+<a href=#1129 id=1129 data-nosnippet>1129</a>        edge: ck.edge <span class="kw">as </span>usize,
+<a href=#1130 id=1130 data-nosnippet>1130</a>        schedule_offset: ck.schedule_offset <span class="kw">as </span>usize,
+<a href=#1131 id=1131 data-nosnippet>1131</a>    })
+<a href=#1132 id=1132 data-nosnippet>1132</a>}
 <a href=#1133 id=1133 data-nosnippet>1133</a>
-<a href=#1134 id=1134 data-nosnippet>1134</a>    <span class="kw">fn </span>tmpdir(tag: <span class="kw-2">&amp;</span>str) -&gt; tempdir::TempDir {
-<a href=#1135 id=1135 data-nosnippet>1135</a>        tempdir::TempDir::new(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"jacquard-ckpt-{tag}"</span>)).unwrap()
-<a href=#1136 id=1136 data-nosnippet>1136</a>    }
+<a href=#1134 id=1134 data-nosnippet>1134</a><span class="attr">#[cfg(test)]
+<a href=#1135 id=1135 data-nosnippet>1135</a></span><span class="kw">mod </span>tests {
+<a href=#1136 id=1136 data-nosnippet>1136</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
 <a href=#1137 id=1137 data-nosnippet>1137</a>
-<a href=#1138 id=1138 data-nosnippet>1138</a>    <span class="kw">fn </span>sample() -&gt; Checkpoint {
-<a href=#1139 id=1139 data-nosnippet>1139</a>        <span class="kw">use </span>rand::{Rng, SeedableRng};
-<a href=#1140 id=1140 data-nosnippet>1140</a>        <span class="kw">let </span><span class="kw-2">mut </span>rng = ChaCha8Rng::seed_from_u64(<span class="number">42</span>);
-<a href=#1141 id=1141 data-nosnippet>1141</a>        <span class="kw">for _ in </span><span class="number">0</span>..<span class="number">7 </span>{
-<a href=#1142 id=1142 data-nosnippet>1142</a>            <span class="kw">let _</span>: i64 = rng.gen_range(-<span class="number">5</span>..=<span class="number">5</span>);
-<a href=#1143 id=1143 data-nosnippet>1143</a>        }
-<a href=#1144 id=1144 data-nosnippet>1144</a>        <span class="kw">let </span><span class="kw-2">mut </span>blobs = BlobMap::new();
-<a href=#1145 id=1145 data-nosnippet>1145</a>        blobs.insert_u32s(<span class="string">"state"</span>, <span class="kw-2">&amp;</span>[<span class="number">1</span>, <span class="number">2</span>, <span class="number">3</span>, <span class="number">0xdead_beef</span>]);
-<a href=#1146 id=1146 data-nosnippet>1146</a>        blobs.insert(<span class="string">"flash_data"</span>, <span class="macro">vec!</span>[<span class="number">0xa5</span>; <span class="number">16</span>]);
-<a href=#1147 id=1147 data-nosnippet>1147</a>        Checkpoint {
-<a href=#1148 id=1148 data-nosnippet>1148</a>            backend: <span class="string">"cpu"</span>.into(),
-<a href=#1149 id=1149 data-nosnippet>1149</a>            design_hash: <span class="string">"00000000000000aa"</span>.into(),
-<a href=#1150 id=1150 data-nosnippet>1150</a>            config_hash: <span class="string">"00000000000000bb"</span>.into(),
-<a href=#1151 id=1151 data-nosnippet>1151</a>            edge: <span class="number">100</span>,
-<a href=#1152 id=1152 data-nosnippet>1152</a>            schedule_offset: <span class="number">0</span>,
-<a href=#1153 id=1153 data-nosnippet>1153</a>            edges_per_period: <span class="number">2</span>,
-<a href=#1154 id=1154 data-nosnippet>1154</a>            rngs: <span class="macro">vec!</span>[<span class="prelude-val">None</span>, <span class="prelude-val">Some</span>(RngState::capture(<span class="kw-2">&amp;</span>rng))],
-<a href=#1155 id=1155 data-nosnippet>1155</a>            models: <span class="macro">vec!</span>[ModelState {
-<a href=#1156 id=1156 data-nosnippet>1156</a>                name: <span class="string">"uart_0"</span>.into(),
-<a href=#1157 id=1157 data-nosnippet>1157</a>                state: <span class="macro">serde_json::json!</span>({<span class="string">"tx_active"</span>: <span class="bool-val">false</span>}),
-<a href=#1158 id=1158 data-nosnippet>1158</a>            }],
-<a href=#1159 id=1159 data-nosnippet>1159</a>            blobs,
-<a href=#1160 id=1160 data-nosnippet>1160</a>        }
-<a href=#1161 id=1161 data-nosnippet>1161</a>    }
-<a href=#1162 id=1162 data-nosnippet>1162</a>
-<a href=#1163 id=1163 data-nosnippet>1163</a>    <span class="attr">#[test]
-<a href=#1164 id=1164 data-nosnippet>1164</a>    </span><span class="kw">fn </span>round_trip_preserves_everything() {
-<a href=#1165 id=1165 data-nosnippet>1165</a>        <span class="kw">let </span>tmp = tmpdir(<span class="string">"rt"</span>);
-<a href=#1166 id=1166 data-nosnippet>1166</a>        <span class="kw">let </span>dir = tmp.path();
-<a href=#1167 id=1167 data-nosnippet>1167</a>        <span class="kw">let </span>ck = sample();
-<a href=#1168 id=1168 data-nosnippet>1168</a>        <span class="kw">let </span>written = ck.write(dir).unwrap();
-<a href=#1169 id=1169 data-nosnippet>1169</a>        <span class="macro">assert_eq!</span>(written, <span class="number">16 </span>+ <span class="number">16</span>);
-<a href=#1170 id=1170 data-nosnippet>1170</a>        <span class="kw">let </span>back = Checkpoint::read(dir).unwrap();
-<a href=#1171 id=1171 data-nosnippet>1171</a>        <span class="macro">assert_eq!</span>(back.edge, <span class="number">100</span>);
-<a href=#1172 id=1172 data-nosnippet>1172</a>        <span class="macro">assert_eq!</span>(back.rngs, ck.rngs);
-<a href=#1173 id=1173 data-nosnippet>1173</a>        <span class="macro">assert_eq!</span>(back.models[<span class="number">0</span>].name, <span class="string">"uart_0"</span>);
-<a href=#1174 id=1174 data-nosnippet>1174</a>        <span class="macro">assert_eq!</span>(
-<a href=#1175 id=1175 data-nosnippet>1175</a>            back.blobs.get_u32s(<span class="string">"state"</span>, <span class="number">4</span>).unwrap(),
-<a href=#1176 id=1176 data-nosnippet>1176</a>            <span class="macro">vec!</span>[<span class="number">1</span>, <span class="number">2</span>, <span class="number">3</span>, <span class="number">0xdead_beef</span>]
-<a href=#1177 id=1177 data-nosnippet>1177</a>        );
-<a href=#1178 id=1178 data-nosnippet>1178</a>        <span class="macro">assert_eq!</span>(back.blobs.get(<span class="string">"flash_data"</span>).unwrap(), <span class="kw-2">&amp;</span>[<span class="number">0xa5</span>; <span class="number">16</span>][..]);
-<a href=#1179 id=1179 data-nosnippet>1179</a>        back.validate(<span class="string">"cpu"</span>, <span class="string">"00000000000000aa"</span>, <span class="string">"00000000000000bb"</span>, <span class="number">2</span>)
-<a href=#1180 id=1180 data-nosnippet>1180</a>            .unwrap();
-<a href=#1181 id=1181 data-nosnippet>1181</a>    }
-<a href=#1182 id=1182 data-nosnippet>1182</a>
-<a href=#1183 id=1183 data-nosnippet>1183</a>    <span class="attr">#[test]
-<a href=#1184 id=1184 data-nosnippet>1184</a>    </span><span class="kw">fn </span>design_hash_covers_the_logic() {
-<a href=#1185 id=1185 data-nosnippet>1185</a>        <span class="kw">let </span>layout = DesignLayout {
-<a href=#1186 id=1186 data-nosnippet>1186</a>            entries: <span class="macro">vec!</span>[(KEY_INPUT | <span class="number">3</span>, <span class="number">0</span>)],
-<a href=#1187 id=1187 data-nosnippet>1187</a>            sram_cells: <span class="macro">vec!</span>[(<span class="number">9</span>, <span class="number">0</span>)],
-<a href=#1188 id=1188 data-nosnippet>1188</a>            xprop: <span class="bool-val">false</span>,
-<a href=#1189 id=1189 data-nosnippet>1189</a>            rio: <span class="number">1</span>,
-<a href=#1190 id=1190 data-nosnippet>1190</a>            state_size: <span class="number">1</span>,
-<a href=#1191 id=1191 data-nosnippet>1191</a>            sram_len: SRAM_WORDS_PER_CELL,
-<a href=#1192 id=1192 data-nosnippet>1192</a>        };
-<a href=#1193 id=1193 data-nosnippet>1193</a>        <span class="comment">// Tie0, two inputs, a flop and the AND gate that feeds it.
-<a href=#1194 id=1194 data-nosnippet>1194</a>        </span><span class="kw">let </span>build = |edit: <span class="kw-2">&amp;</span><span class="kw">dyn </span>Fn(<span class="kw-2">&amp;mut </span>AIG)| {
-<a href=#1195 id=1195 data-nosnippet>1195</a>            <span class="kw">let </span><span class="kw-2">mut </span>aig = AIG {
-<a href=#1196 id=1196 data-nosnippet>1196</a>                num_aigpins: <span class="number">4</span>,
-<a href=#1197 id=1197 data-nosnippet>1197</a>                drivers: <span class="macro">vec!</span>[
-<a href=#1198 id=1198 data-nosnippet>1198</a>                    DriverType::Tie0,
-<a href=#1199 id=1199 data-nosnippet>1199</a>                    DriverType::InputPort(<span class="number">1</span>),
-<a href=#1200 id=1200 data-nosnippet>1200</a>                    DriverType::InputPort(<span class="number">2</span>),
-<a href=#1201 id=1201 data-nosnippet>1201</a>                    DriverType::DFF(<span class="number">7</span>),
-<a href=#1202 id=1202 data-nosnippet>1202</a>                    DriverType::AndGate(<span class="number">1 </span>&lt;&lt; <span class="number">1</span>, <span class="number">3 </span>&lt;&lt; <span class="number">1</span>),
-<a href=#1203 id=1203 data-nosnippet>1203</a>                ],
-<a href=#1204 id=1204 data-nosnippet>1204</a>                ..Default::default()
-<a href=#1205 id=1205 data-nosnippet>1205</a>            };
-<a href=#1206 id=1206 data-nosnippet>1206</a>            <span class="kw">let </span>(d_iv, en_iv, q) = (<span class="number">4 </span>&lt;&lt; <span class="number">1</span>, <span class="number">2 </span>&lt;&lt; <span class="number">1</span>, <span class="number">3</span>);
-<a href=#1207 id=1207 data-nosnippet>1207</a>            aig.dffs.insert(<span class="number">7</span>, DFF { d_iv, en_iv, q });
-<a href=#1208 id=1208 data-nosnippet>1208</a>            aig.srams.insert(<span class="number">9</span>, RAMBlock::default());
-<a href=#1209 id=1209 data-nosnippet>1209</a>            edit(<span class="kw-2">&amp;mut </span>aig);
-<a href=#1210 id=1210 data-nosnippet>1210</a>            design_hash(<span class="kw-2">&amp;</span>layout, <span class="kw-2">&amp;</span>aig)
-<a href=#1211 id=1211 data-nosnippet>1211</a>        };
-<a href=#1212 id=1212 data-nosnippet>1212</a>        <span class="kw">let </span>base = build(<span class="kw-2">&amp;</span>|<span class="kw">_</span>| {});
-<a href=#1213 id=1213 data-nosnippet>1213</a>        <span class="macro">assert_eq!</span>(base, build(<span class="kw-2">&amp;</span>|<span class="kw">_</span>| {}));
-<a href=#1214 id=1214 data-nosnippet>1214</a>        <span class="comment">// A traced net becomes a primary output, which changes no next state.
-<a href=#1215 id=1215 data-nosnippet>1215</a>        </span><span class="macro">assert_eq!</span>(
-<a href=#1216 id=1216 data-nosnippet>1216</a>            base,
-<a href=#1217 id=1217 data-nosnippet>1217</a>            build(<span class="kw-2">&amp;</span>|a| {
-<a href=#1218 id=1218 data-nosnippet>1218</a>                a.primary_outputs.insert(<span class="number">4 </span>&lt;&lt; <span class="number">1</span>);
-<a href=#1219 id=1219 data-nosnippet>1219</a>            })
-<a href=#1220 id=1220 data-nosnippet>1220</a>        );
-<a href=#1221 id=1221 data-nosnippet>1221</a>        <span class="kw">let </span>edits: [(<span class="kw-2">&amp;</span>str, <span class="kw-2">&amp;</span><span class="kw">dyn </span>Fn(<span class="kw-2">&amp;mut </span>AIG)); <span class="number">5</span>] = [
-<a href=#1222 id=1222 data-nosnippet>1222</a>            (<span class="string">"gate input inverted"</span>, <span class="kw-2">&amp;</span>|a| {
-<a href=#1223 id=1223 data-nosnippet>1223</a>                a.drivers[<span class="number">4</span>] = DriverType::AndGate(<span class="number">1 </span>&lt;&lt; <span class="number">1 </span>| <span class="number">1</span>, <span class="number">3 </span>&lt;&lt; <span class="number">1</span>)
-<a href=#1224 id=1224 data-nosnippet>1224</a>            }),
-<a href=#1225 id=1225 data-nosnippet>1225</a>            (<span class="string">"gate input moved"</span>, <span class="kw-2">&amp;</span>|a| {
-<a href=#1226 id=1226 data-nosnippet>1226</a>                a.drivers[<span class="number">4</span>] = DriverType::AndGate(<span class="number">2 </span>&lt;&lt; <span class="number">1</span>, <span class="number">3 </span>&lt;&lt; <span class="number">1</span>)
-<a href=#1227 id=1227 data-nosnippet>1227</a>            }),
-<a href=#1228 id=1228 data-nosnippet>1228</a>            (<span class="string">"flop D inverted"</span>, <span class="kw-2">&amp;</span>|a| a.dffs[<span class="number">0</span>].d_iv ^= <span class="number">1</span>),
-<a href=#1229 id=1229 data-nosnippet>1229</a>            (<span class="string">"flop enable inverted"</span>, <span class="kw-2">&amp;</span>|a| a.dffs[<span class="number">0</span>].en_iv ^= <span class="number">1</span>),
-<a href=#1230 id=1230 data-nosnippet>1230</a>            (<span class="string">"SRAM write enable moved"</span>, <span class="kw-2">&amp;</span>|a| {
-<a href=#1231 id=1231 data-nosnippet>1231</a>                a.srams[<span class="number">0</span>].port_w_wr_en_iv[<span class="number">5</span>] = <span class="number">4 </span>&lt;&lt; <span class="number">1
-<a href=#1232 id=1232 data-nosnippet>1232</a>            </span>}),
-<a href=#1233 id=1233 data-nosnippet>1233</a>        ];
-<a href=#1234 id=1234 data-nosnippet>1234</a>        <span class="kw">for </span>(what, edit) <span class="kw">in </span>edits {
-<a href=#1235 id=1235 data-nosnippet>1235</a>            <span class="macro">assert_ne!</span>(base, build(edit), <span class="string">"{what}"</span>);
-<a href=#1236 id=1236 data-nosnippet>1236</a>        }
-<a href=#1237 id=1237 data-nosnippet>1237</a>    }
-<a href=#1238 id=1238 data-nosnippet>1238</a>
-<a href=#1239 id=1239 data-nosnippet>1239</a>    <span class="attr">#[test]
-<a href=#1240 id=1240 data-nosnippet>1240</a>    </span><span class="kw">fn </span>rng_rebuild_continues_the_stream() {
-<a href=#1241 id=1241 data-nosnippet>1241</a>        <span class="kw">use </span>rand::{Rng, SeedableRng};
-<a href=#1242 id=1242 data-nosnippet>1242</a>        <span class="kw">let </span><span class="kw-2">mut </span>a = ChaCha8Rng::seed_from_u64(<span class="number">7</span>);
-<a href=#1243 id=1243 data-nosnippet>1243</a>        <span class="kw">for _ in </span><span class="number">0</span>..<span class="number">13 </span>{
-<a href=#1244 id=1244 data-nosnippet>1244</a>            <span class="kw">let _</span>: i64 = a.gen_range(-<span class="number">100</span>..=<span class="number">100</span>);
-<a href=#1245 id=1245 data-nosnippet>1245</a>        }
-<a href=#1246 id=1246 data-nosnippet>1246</a>        <span class="kw">let </span><span class="kw-2">mut </span>b = RngState::capture(<span class="kw-2">&amp;</span>a).rebuild().unwrap();
-<a href=#1247 id=1247 data-nosnippet>1247</a>        <span class="kw">for _ in </span><span class="number">0</span>..<span class="number">50 </span>{
-<a href=#1248 id=1248 data-nosnippet>1248</a>            <span class="macro">assert_eq!</span>(a.gen_range(-<span class="number">100i64</span>..=<span class="number">100</span>), b.gen_range(-<span class="number">100i64</span>..=<span class="number">100</span>));
+<a href=#1138 id=1138 data-nosnippet>1138</a>    <span class="kw">fn </span>tmpdir(tag: <span class="kw-2">&amp;</span>str) -&gt; tempdir::TempDir {
+<a href=#1139 id=1139 data-nosnippet>1139</a>        tempdir::TempDir::new(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"jacquard-ckpt-{tag}"</span>)).unwrap()
+<a href=#1140 id=1140 data-nosnippet>1140</a>    }
+<a href=#1141 id=1141 data-nosnippet>1141</a>
+<a href=#1142 id=1142 data-nosnippet>1142</a>    <span class="kw">fn </span>sample() -&gt; Checkpoint {
+<a href=#1143 id=1143 data-nosnippet>1143</a>        <span class="kw">use </span>rand::{Rng, SeedableRng};
+<a href=#1144 id=1144 data-nosnippet>1144</a>        <span class="kw">let </span><span class="kw-2">mut </span>rng = ChaCha8Rng::seed_from_u64(<span class="number">42</span>);
+<a href=#1145 id=1145 data-nosnippet>1145</a>        <span class="kw">for _ in </span><span class="number">0</span>..<span class="number">7 </span>{
+<a href=#1146 id=1146 data-nosnippet>1146</a>            <span class="kw">let _</span>: i64 = rng.gen_range(-<span class="number">5</span>..=<span class="number">5</span>);
+<a href=#1147 id=1147 data-nosnippet>1147</a>        }
+<a href=#1148 id=1148 data-nosnippet>1148</a>        <span class="kw">let </span><span class="kw-2">mut </span>blobs = BlobMap::new();
+<a href=#1149 id=1149 data-nosnippet>1149</a>        blobs.insert_u32s(<span class="string">"state"</span>, <span class="kw-2">&amp;</span>[<span class="number">1</span>, <span class="number">2</span>, <span class="number">3</span>, <span class="number">0xdead_beef</span>]);
+<a href=#1150 id=1150 data-nosnippet>1150</a>        blobs.insert(<span class="string">"flash_data"</span>, <span class="macro">vec!</span>[<span class="number">0xa5</span>; <span class="number">16</span>]);
+<a href=#1151 id=1151 data-nosnippet>1151</a>        Checkpoint {
+<a href=#1152 id=1152 data-nosnippet>1152</a>            backend: <span class="string">"cpu"</span>.into(),
+<a href=#1153 id=1153 data-nosnippet>1153</a>            design_hash: <span class="string">"00000000000000aa"</span>.into(),
+<a href=#1154 id=1154 data-nosnippet>1154</a>            config_hash: <span class="string">"00000000000000bb"</span>.into(),
+<a href=#1155 id=1155 data-nosnippet>1155</a>            edge: <span class="number">100</span>,
+<a href=#1156 id=1156 data-nosnippet>1156</a>            schedule_offset: <span class="number">0</span>,
+<a href=#1157 id=1157 data-nosnippet>1157</a>            edges_per_period: <span class="number">2</span>,
+<a href=#1158 id=1158 data-nosnippet>1158</a>            rngs: <span class="macro">vec!</span>[<span class="prelude-val">None</span>, <span class="prelude-val">Some</span>(RngState::capture(<span class="kw-2">&amp;</span>rng))],
+<a href=#1159 id=1159 data-nosnippet>1159</a>            models: <span class="macro">vec!</span>[ModelState {
+<a href=#1160 id=1160 data-nosnippet>1160</a>                name: <span class="string">"uart_0"</span>.into(),
+<a href=#1161 id=1161 data-nosnippet>1161</a>                state: <span class="macro">serde_json::json!</span>({<span class="string">"tx_active"</span>: <span class="bool-val">false</span>}),
+<a href=#1162 id=1162 data-nosnippet>1162</a>            }],
+<a href=#1163 id=1163 data-nosnippet>1163</a>            blobs,
+<a href=#1164 id=1164 data-nosnippet>1164</a>        }
+<a href=#1165 id=1165 data-nosnippet>1165</a>    }
+<a href=#1166 id=1166 data-nosnippet>1166</a>
+<a href=#1167 id=1167 data-nosnippet>1167</a>    <span class="attr">#[test]
+<a href=#1168 id=1168 data-nosnippet>1168</a>    </span><span class="kw">fn </span>round_trip_preserves_everything() {
+<a href=#1169 id=1169 data-nosnippet>1169</a>        <span class="kw">let </span>tmp = tmpdir(<span class="string">"rt"</span>);
+<a href=#1170 id=1170 data-nosnippet>1170</a>        <span class="kw">let </span>dir = tmp.path();
+<a href=#1171 id=1171 data-nosnippet>1171</a>        <span class="kw">let </span>ck = sample();
+<a href=#1172 id=1172 data-nosnippet>1172</a>        <span class="kw">let </span>written = ck.write(dir).unwrap();
+<a href=#1173 id=1173 data-nosnippet>1173</a>        <span class="macro">assert_eq!</span>(written, <span class="number">16 </span>+ <span class="number">16</span>);
+<a href=#1174 id=1174 data-nosnippet>1174</a>        <span class="kw">let </span>back = Checkpoint::read(dir).unwrap();
+<a href=#1175 id=1175 data-nosnippet>1175</a>        <span class="macro">assert_eq!</span>(back.edge, <span class="number">100</span>);
+<a href=#1176 id=1176 data-nosnippet>1176</a>        <span class="macro">assert_eq!</span>(back.rngs, ck.rngs);
+<a href=#1177 id=1177 data-nosnippet>1177</a>        <span class="macro">assert_eq!</span>(back.models[<span class="number">0</span>].name, <span class="string">"uart_0"</span>);
+<a href=#1178 id=1178 data-nosnippet>1178</a>        <span class="macro">assert_eq!</span>(
+<a href=#1179 id=1179 data-nosnippet>1179</a>            back.blobs.get_u32s(<span class="string">"state"</span>, <span class="number">4</span>).unwrap(),
+<a href=#1180 id=1180 data-nosnippet>1180</a>            <span class="macro">vec!</span>[<span class="number">1</span>, <span class="number">2</span>, <span class="number">3</span>, <span class="number">0xdead_beef</span>]
+<a href=#1181 id=1181 data-nosnippet>1181</a>        );
+<a href=#1182 id=1182 data-nosnippet>1182</a>        <span class="macro">assert_eq!</span>(back.blobs.get(<span class="string">"flash_data"</span>).unwrap(), <span class="kw-2">&amp;</span>[<span class="number">0xa5</span>; <span class="number">16</span>][..]);
+<a href=#1183 id=1183 data-nosnippet>1183</a>        back.validate(<span class="string">"cpu"</span>, <span class="string">"00000000000000aa"</span>, <span class="string">"00000000000000bb"</span>, <span class="number">2</span>)
+<a href=#1184 id=1184 data-nosnippet>1184</a>            .unwrap();
+<a href=#1185 id=1185 data-nosnippet>1185</a>    }
+<a href=#1186 id=1186 data-nosnippet>1186</a>
+<a href=#1187 id=1187 data-nosnippet>1187</a>    <span class="attr">#[test]
+<a href=#1188 id=1188 data-nosnippet>1188</a>    </span><span class="kw">fn </span>design_hash_covers_the_logic() {
+<a href=#1189 id=1189 data-nosnippet>1189</a>        <span class="kw">let </span>layout = DesignLayout {
+<a href=#1190 id=1190 data-nosnippet>1190</a>            entries: <span class="macro">vec!</span>[(KEY_INPUT | <span class="number">3</span>, <span class="number">0</span>)],
+<a href=#1191 id=1191 data-nosnippet>1191</a>            sram_cells: <span class="macro">vec!</span>[(<span class="number">9</span>, <span class="number">0</span>)],
+<a href=#1192 id=1192 data-nosnippet>1192</a>            xprop: <span class="bool-val">false</span>,
+<a href=#1193 id=1193 data-nosnippet>1193</a>            rio: <span class="number">1</span>,
+<a href=#1194 id=1194 data-nosnippet>1194</a>            state_size: <span class="number">1</span>,
+<a href=#1195 id=1195 data-nosnippet>1195</a>            sram_len: SRAM_WORDS_PER_CELL,
+<a href=#1196 id=1196 data-nosnippet>1196</a>        };
+<a href=#1197 id=1197 data-nosnippet>1197</a>        <span class="comment">// Tie0, two inputs, a flop and the AND gate that feeds it.
+<a href=#1198 id=1198 data-nosnippet>1198</a>        </span><span class="kw">let </span>build = |edit: <span class="kw-2">&amp;</span><span class="kw">dyn </span>Fn(<span class="kw-2">&amp;mut </span>AIG)| {
+<a href=#1199 id=1199 data-nosnippet>1199</a>            <span class="kw">let </span><span class="kw-2">mut </span>aig = AIG {
+<a href=#1200 id=1200 data-nosnippet>1200</a>                num_aigpins: <span class="number">4</span>,
+<a href=#1201 id=1201 data-nosnippet>1201</a>                drivers: <span class="macro">vec!</span>[
+<a href=#1202 id=1202 data-nosnippet>1202</a>                    DriverType::Tie0,
+<a href=#1203 id=1203 data-nosnippet>1203</a>                    DriverType::InputPort(<span class="number">1</span>),
+<a href=#1204 id=1204 data-nosnippet>1204</a>                    DriverType::InputPort(<span class="number">2</span>),
+<a href=#1205 id=1205 data-nosnippet>1205</a>                    DriverType::DFF(<span class="number">7</span>),
+<a href=#1206 id=1206 data-nosnippet>1206</a>                    DriverType::AndGate(<span class="number">1 </span>&lt;&lt; <span class="number">1</span>, <span class="number">3 </span>&lt;&lt; <span class="number">1</span>),
+<a href=#1207 id=1207 data-nosnippet>1207</a>                ],
+<a href=#1208 id=1208 data-nosnippet>1208</a>                ..Default::default()
+<a href=#1209 id=1209 data-nosnippet>1209</a>            };
+<a href=#1210 id=1210 data-nosnippet>1210</a>            <span class="kw">let </span>(d_iv, en_iv, q) = (<span class="number">4 </span>&lt;&lt; <span class="number">1</span>, <span class="number">2 </span>&lt;&lt; <span class="number">1</span>, <span class="number">3</span>);
+<a href=#1211 id=1211 data-nosnippet>1211</a>            <span class="kw">let </span>clock_en_iv = en_iv;
+<a href=#1212 id=1212 data-nosnippet>1212</a>            aig.dffs.insert(
+<a href=#1213 id=1213 data-nosnippet>1213</a>                <span class="number">7</span>,
+<a href=#1214 id=1214 data-nosnippet>1214</a>                DFF {
+<a href=#1215 id=1215 data-nosnippet>1215</a>                    d_iv,
+<a href=#1216 id=1216 data-nosnippet>1216</a>                    en_iv,
+<a href=#1217 id=1217 data-nosnippet>1217</a>                    clock_en_iv,
+<a href=#1218 id=1218 data-nosnippet>1218</a>                    q,
+<a href=#1219 id=1219 data-nosnippet>1219</a>                },
+<a href=#1220 id=1220 data-nosnippet>1220</a>            );
+<a href=#1221 id=1221 data-nosnippet>1221</a>            aig.srams.insert(<span class="number">9</span>, RAMBlock::default());
+<a href=#1222 id=1222 data-nosnippet>1222</a>            edit(<span class="kw-2">&amp;mut </span>aig);
+<a href=#1223 id=1223 data-nosnippet>1223</a>            design_hash(<span class="kw-2">&amp;</span>layout, <span class="kw-2">&amp;</span>aig)
+<a href=#1224 id=1224 data-nosnippet>1224</a>        };
+<a href=#1225 id=1225 data-nosnippet>1225</a>        <span class="kw">let </span>base = build(<span class="kw-2">&amp;</span>|<span class="kw">_</span>| {});
+<a href=#1226 id=1226 data-nosnippet>1226</a>        <span class="macro">assert_eq!</span>(base, build(<span class="kw-2">&amp;</span>|<span class="kw">_</span>| {}));
+<a href=#1227 id=1227 data-nosnippet>1227</a>        <span class="comment">// A traced net becomes a primary output, which changes no next state.
+<a href=#1228 id=1228 data-nosnippet>1228</a>        </span><span class="macro">assert_eq!</span>(
+<a href=#1229 id=1229 data-nosnippet>1229</a>            base,
+<a href=#1230 id=1230 data-nosnippet>1230</a>            build(<span class="kw-2">&amp;</span>|a| {
+<a href=#1231 id=1231 data-nosnippet>1231</a>                a.primary_outputs.insert(<span class="number">4 </span>&lt;&lt; <span class="number">1</span>);
+<a href=#1232 id=1232 data-nosnippet>1232</a>            })
+<a href=#1233 id=1233 data-nosnippet>1233</a>        );
+<a href=#1234 id=1234 data-nosnippet>1234</a>        <span class="kw">let </span>edits: [(<span class="kw-2">&amp;</span>str, <span class="kw-2">&amp;</span><span class="kw">dyn </span>Fn(<span class="kw-2">&amp;mut </span>AIG)); <span class="number">5</span>] = [
+<a href=#1235 id=1235 data-nosnippet>1235</a>            (<span class="string">"gate input inverted"</span>, <span class="kw-2">&amp;</span>|a| {
+<a href=#1236 id=1236 data-nosnippet>1236</a>                a.drivers[<span class="number">4</span>] = DriverType::AndGate(<span class="number">1 </span>&lt;&lt; <span class="number">1 </span>| <span class="number">1</span>, <span class="number">3 </span>&lt;&lt; <span class="number">1</span>)
+<a href=#1237 id=1237 data-nosnippet>1237</a>            }),
+<a href=#1238 id=1238 data-nosnippet>1238</a>            (<span class="string">"gate input moved"</span>, <span class="kw-2">&amp;</span>|a| {
+<a href=#1239 id=1239 data-nosnippet>1239</a>                a.drivers[<span class="number">4</span>] = DriverType::AndGate(<span class="number">2 </span>&lt;&lt; <span class="number">1</span>, <span class="number">3 </span>&lt;&lt; <span class="number">1</span>)
+<a href=#1240 id=1240 data-nosnippet>1240</a>            }),
+<a href=#1241 id=1241 data-nosnippet>1241</a>            (<span class="string">"flop D inverted"</span>, <span class="kw-2">&amp;</span>|a| a.dffs[<span class="number">0</span>].d_iv ^= <span class="number">1</span>),
+<a href=#1242 id=1242 data-nosnippet>1242</a>            (<span class="string">"flop enable inverted"</span>, <span class="kw-2">&amp;</span>|a| a.dffs[<span class="number">0</span>].en_iv ^= <span class="number">1</span>),
+<a href=#1243 id=1243 data-nosnippet>1243</a>            (<span class="string">"SRAM write enable moved"</span>, <span class="kw-2">&amp;</span>|a| {
+<a href=#1244 id=1244 data-nosnippet>1244</a>                a.srams[<span class="number">0</span>].port_w_wr_en_iv[<span class="number">5</span>] = <span class="number">4 </span>&lt;&lt; <span class="number">1
+<a href=#1245 id=1245 data-nosnippet>1245</a>            </span>}),
+<a href=#1246 id=1246 data-nosnippet>1246</a>        ];
+<a href=#1247 id=1247 data-nosnippet>1247</a>        <span class="kw">for </span>(what, edit) <span class="kw">in </span>edits {
+<a href=#1248 id=1248 data-nosnippet>1248</a>            <span class="macro">assert_ne!</span>(base, build(edit), <span class="string">"{what}"</span>);
 <a href=#1249 id=1249 data-nosnippet>1249</a>        }
 <a href=#1250 id=1250 data-nosnippet>1250</a>    }
 <a href=#1251 id=1251 data-nosnippet>1251</a>
 <a href=#1252 id=1252 data-nosnippet>1252</a>    <span class="attr">#[test]
-<a href=#1253 id=1253 data-nosnippet>1253</a>    </span><span class="kw">fn </span>validate_rejects_mismatches() {
-<a href=#1254 id=1254 data-nosnippet>1254</a>        <span class="kw">let </span>ck = sample();
-<a href=#1255 id=1255 data-nosnippet>1255</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
-<a href=#1256 id=1256 data-nosnippet>1256</a>            ck.validate(<span class="string">"metal"</span>, <span class="string">"00000000000000aa"</span>, <span class="string">"00000000000000bb"</span>, <span class="number">2</span>),
-<a href=#1257 id=1257 data-nosnippet>1257</a>            <span class="prelude-val">Err</span>(CheckpointError::Backend { .. })
-<a href=#1258 id=1258 data-nosnippet>1258</a>        ));
-<a href=#1259 id=1259 data-nosnippet>1259</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
-<a href=#1260 id=1260 data-nosnippet>1260</a>            ck.validate(<span class="string">"cpu"</span>, <span class="string">"ff"</span>, <span class="string">"00000000000000bb"</span>, <span class="number">2</span>),
-<a href=#1261 id=1261 data-nosnippet>1261</a>            <span class="prelude-val">Err</span>(CheckpointError::DesignMismatch { .. })
-<a href=#1262 id=1262 data-nosnippet>1262</a>        ));
-<a href=#1263 id=1263 data-nosnippet>1263</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
-<a href=#1264 id=1264 data-nosnippet>1264</a>            ck.validate(<span class="string">"cpu"</span>, <span class="string">"00000000000000aa"</span>, <span class="string">"ff"</span>, <span class="number">2</span>),
-<a href=#1265 id=1265 data-nosnippet>1265</a>            <span class="prelude-val">Err</span>(CheckpointError::ConfigMismatch { .. })
-<a href=#1266 id=1266 data-nosnippet>1266</a>        ));
-<a href=#1267 id=1267 data-nosnippet>1267</a>        <span class="macro">assert!</span>(ck
-<a href=#1268 id=1268 data-nosnippet>1268</a>            .validate(<span class="string">"cpu"</span>, <span class="string">"00000000000000aa"</span>, <span class="string">"00000000000000bb"</span>, <span class="number">4</span>)
-<a href=#1269 id=1269 data-nosnippet>1269</a>            .is_err());
-<a href=#1270 id=1270 data-nosnippet>1270</a>    }
-<a href=#1271 id=1271 data-nosnippet>1271</a>
-<a href=#1272 id=1272 data-nosnippet>1272</a>    <span class="attr">#[test]
-<a href=#1273 id=1273 data-nosnippet>1273</a>    </span><span class="kw">fn </span>read_rejects_corruption_and_old_versions() {
-<a href=#1274 id=1274 data-nosnippet>1274</a>        <span class="kw">let </span>tmp = tmpdir(<span class="string">"corrupt"</span>);
-<a href=#1275 id=1275 data-nosnippet>1275</a>        <span class="kw">let </span>dir = tmp.path();
-<a href=#1276 id=1276 data-nosnippet>1276</a>        sample().write(dir).unwrap();
-<a href=#1277 id=1277 data-nosnippet>1277</a>        std::fs::write(dir.join(<span class="string">"flash_data.bin"</span>), <span class="macro">vec!</span>[<span class="number">0u8</span>; <span class="number">16</span>]).unwrap();
-<a href=#1278 id=1278 data-nosnippet>1278</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
-<a href=#1279 id=1279 data-nosnippet>1279</a>            Checkpoint::read(dir),
-<a href=#1280 id=1280 data-nosnippet>1280</a>            <span class="prelude-val">Err</span>(CheckpointError::BlobChecksum(<span class="kw">_</span>))
-<a href=#1281 id=1281 data-nosnippet>1281</a>        ));
-<a href=#1282 id=1282 data-nosnippet>1282</a>        std::fs::write(dir.join(<span class="string">"flash_data.bin"</span>), <span class="macro">vec!</span>[<span class="number">0u8</span>; <span class="number">3</span>]).unwrap();
-<a href=#1283 id=1283 data-nosnippet>1283</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
-<a href=#1284 id=1284 data-nosnippet>1284</a>            Checkpoint::read(dir),
-<a href=#1285 id=1285 data-nosnippet>1285</a>            <span class="prelude-val">Err</span>(CheckpointError::BlobSize { .. })
-<a href=#1286 id=1286 data-nosnippet>1286</a>        ));
-<a href=#1287 id=1287 data-nosnippet>1287</a>
-<a href=#1288 id=1288 data-nosnippet>1288</a>        <span class="kw">let </span>tmp = tmpdir(<span class="string">"version"</span>);
-<a href=#1289 id=1289 data-nosnippet>1289</a>        <span class="kw">let </span>dir = tmp.path();
-<a href=#1290 id=1290 data-nosnippet>1290</a>        sample().write(dir).unwrap();
-<a href=#1291 id=1291 data-nosnippet>1291</a>        <span class="kw">let </span>mpath = dir.join(MANIFEST_FILE);
-<a href=#1292 id=1292 data-nosnippet>1292</a>        <span class="kw">let </span>text = std::fs::read_to_string(<span class="kw-2">&amp;</span>mpath).unwrap();
-<a href=#1293 id=1293 data-nosnippet>1293</a>        <span class="kw">let </span>text = text.replace(
-<a href=#1294 id=1294 data-nosnippet>1294</a>            <span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"\"format_version\": {FORMAT_VERSION}"</span>),
-<a href=#1295 id=1295 data-nosnippet>1295</a>            <span class="string">"\"format_version\": 999"</span>,
-<a href=#1296 id=1296 data-nosnippet>1296</a>        );
-<a href=#1297 id=1297 data-nosnippet>1297</a>        std::fs::write(<span class="kw-2">&amp;</span>mpath, text).unwrap();
-<a href=#1298 id=1298 data-nosnippet>1298</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
-<a href=#1299 id=1299 data-nosnippet>1299</a>            Checkpoint::read(dir),
-<a href=#1300 id=1300 data-nosnippet>1300</a>            <span class="prelude-val">Err</span>(CheckpointError::FormatVersion { found: <span class="number">999</span>, .. })
-<a href=#1301 id=1301 data-nosnippet>1301</a>        ));
-<a href=#1302 id=1302 data-nosnippet>1302</a>    }
-<a href=#1303 id=1303 data-nosnippet>1303</a>
-<a href=#1304 id=1304 data-nosnippet>1304</a>    <span class="attr">#[test]
-<a href=#1305 id=1305 data-nosnippet>1305</a>    </span><span class="kw">fn </span>blob_restore_checks_sizes() {
-<a href=#1306 id=1306 data-nosnippet>1306</a>        <span class="kw">let </span><span class="kw-2">mut </span>m = BlobMap::new();
-<a href=#1307 id=1307 data-nosnippet>1307</a>        m.insert_u32s(<span class="string">"state"</span>, <span class="kw-2">&amp;</span>[<span class="number">1</span>, <span class="number">2</span>]);
-<a href=#1308 id=1308 data-nosnippet>1308</a>        <span class="kw">let </span><span class="kw-2">mut </span>three = [<span class="number">0u32</span>; <span class="number">3</span>];
-<a href=#1309 id=1309 data-nosnippet>1309</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
-<a href=#1310 id=1310 data-nosnippet>1310</a>            m.restore_u32s(<span class="string">"state"</span>, <span class="kw-2">&amp;mut </span>three),
-<a href=#1311 id=1311 data-nosnippet>1311</a>            <span class="prelude-val">Err</span>(CheckpointError::BlobSize { .. })
-<a href=#1312 id=1312 data-nosnippet>1312</a>        ));
-<a href=#1313 id=1313 data-nosnippet>1313</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
-<a href=#1314 id=1314 data-nosnippet>1314</a>            m.restore_u32s(<span class="string">"nope"</span>, <span class="kw-2">&amp;mut </span>three),
-<a href=#1315 id=1315 data-nosnippet>1315</a>            <span class="prelude-val">Err</span>(CheckpointError::MissingBlob(<span class="kw">_</span>))
-<a href=#1316 id=1316 data-nosnippet>1316</a>        ));
-<a href=#1317 id=1317 data-nosnippet>1317</a>    }
-<a href=#1318 id=1318 data-nosnippet>1318</a>
-<a href=#1319 id=1319 data-nosnippet>1319</a>    <span class="attr">#[test]
-<a href=#1320 id=1320 data-nosnippet>1320</a>    </span><span class="kw">fn </span>plan_schedules_and_names() {
-<a href=#1321 id=1321 data-nosnippet>1321</a>        <span class="kw">let </span>p = CheckpointPlan::new(<span class="string">"ck"</span>.into(), <span class="kw-2">&amp;</span>[<span class="number">150</span>, <span class="number">40</span>], <span class="prelude-val">Some</span>(<span class="number">100</span>)).unwrap();
-<a href=#1322 id=1322 data-nosnippet>1322</a>        <span class="macro">assert_eq!</span>(p.next_after(<span class="number">0</span>), <span class="prelude-val">Some</span>(<span class="number">40</span>));
-<a href=#1323 id=1323 data-nosnippet>1323</a>        <span class="macro">assert_eq!</span>(p.next_after(<span class="number">40</span>), <span class="prelude-val">Some</span>(<span class="number">100</span>));
-<a href=#1324 id=1324 data-nosnippet>1324</a>        <span class="macro">assert_eq!</span>(p.next_after(<span class="number">100</span>), <span class="prelude-val">Some</span>(<span class="number">150</span>));
-<a href=#1325 id=1325 data-nosnippet>1325</a>        <span class="macro">assert_eq!</span>(p.next_after(<span class="number">150</span>), <span class="prelude-val">Some</span>(<span class="number">200</span>));
-<a href=#1326 id=1326 data-nosnippet>1326</a>        <span class="macro">assert_eq!</span>(p.path_for(<span class="number">100</span>), PathBuf::from(<span class="string">"ck-100"</span>));
-<a href=#1327 id=1327 data-nosnippet>1327</a>
-<a href=#1328 id=1328 data-nosnippet>1328</a>        <span class="kw">let </span>single = CheckpointPlan::new(<span class="string">"ck"</span>.into(), <span class="kw-2">&amp;</span>[<span class="number">5</span>], <span class="prelude-val">None</span>).unwrap();
-<a href=#1329 id=1329 data-nosnippet>1329</a>        <span class="macro">assert_eq!</span>(single.next_after(<span class="number">5</span>), <span class="prelude-val">None</span>);
-<a href=#1330 id=1330 data-nosnippet>1330</a>        <span class="macro">assert_eq!</span>(single.path_for(<span class="number">5</span>), PathBuf::from(<span class="string">"ck"</span>));
+<a href=#1253 id=1253 data-nosnippet>1253</a>    </span><span class="kw">fn </span>rng_rebuild_continues_the_stream() {
+<a href=#1254 id=1254 data-nosnippet>1254</a>        <span class="kw">use </span>rand::{Rng, SeedableRng};
+<a href=#1255 id=1255 data-nosnippet>1255</a>        <span class="kw">let </span><span class="kw-2">mut </span>a = ChaCha8Rng::seed_from_u64(<span class="number">7</span>);
+<a href=#1256 id=1256 data-nosnippet>1256</a>        <span class="kw">for _ in </span><span class="number">0</span>..<span class="number">13 </span>{
+<a href=#1257 id=1257 data-nosnippet>1257</a>            <span class="kw">let _</span>: i64 = a.gen_range(-<span class="number">100</span>..=<span class="number">100</span>);
+<a href=#1258 id=1258 data-nosnippet>1258</a>        }
+<a href=#1259 id=1259 data-nosnippet>1259</a>        <span class="kw">let </span><span class="kw-2">mut </span>b = RngState::capture(<span class="kw-2">&amp;</span>a).rebuild().unwrap();
+<a href=#1260 id=1260 data-nosnippet>1260</a>        <span class="kw">for _ in </span><span class="number">0</span>..<span class="number">50 </span>{
+<a href=#1261 id=1261 data-nosnippet>1261</a>            <span class="macro">assert_eq!</span>(a.gen_range(-<span class="number">100i64</span>..=<span class="number">100</span>), b.gen_range(-<span class="number">100i64</span>..=<span class="number">100</span>));
+<a href=#1262 id=1262 data-nosnippet>1262</a>        }
+<a href=#1263 id=1263 data-nosnippet>1263</a>    }
+<a href=#1264 id=1264 data-nosnippet>1264</a>
+<a href=#1265 id=1265 data-nosnippet>1265</a>    <span class="attr">#[test]
+<a href=#1266 id=1266 data-nosnippet>1266</a>    </span><span class="kw">fn </span>validate_rejects_mismatches() {
+<a href=#1267 id=1267 data-nosnippet>1267</a>        <span class="kw">let </span>ck = sample();
+<a href=#1268 id=1268 data-nosnippet>1268</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#1269 id=1269 data-nosnippet>1269</a>            ck.validate(<span class="string">"metal"</span>, <span class="string">"00000000000000aa"</span>, <span class="string">"00000000000000bb"</span>, <span class="number">2</span>),
+<a href=#1270 id=1270 data-nosnippet>1270</a>            <span class="prelude-val">Err</span>(CheckpointError::Backend { .. })
+<a href=#1271 id=1271 data-nosnippet>1271</a>        ));
+<a href=#1272 id=1272 data-nosnippet>1272</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#1273 id=1273 data-nosnippet>1273</a>            ck.validate(<span class="string">"cpu"</span>, <span class="string">"ff"</span>, <span class="string">"00000000000000bb"</span>, <span class="number">2</span>),
+<a href=#1274 id=1274 data-nosnippet>1274</a>            <span class="prelude-val">Err</span>(CheckpointError::DesignMismatch { .. })
+<a href=#1275 id=1275 data-nosnippet>1275</a>        ));
+<a href=#1276 id=1276 data-nosnippet>1276</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#1277 id=1277 data-nosnippet>1277</a>            ck.validate(<span class="string">"cpu"</span>, <span class="string">"00000000000000aa"</span>, <span class="string">"ff"</span>, <span class="number">2</span>),
+<a href=#1278 id=1278 data-nosnippet>1278</a>            <span class="prelude-val">Err</span>(CheckpointError::ConfigMismatch { .. })
+<a href=#1279 id=1279 data-nosnippet>1279</a>        ));
+<a href=#1280 id=1280 data-nosnippet>1280</a>        <span class="macro">assert!</span>(ck
+<a href=#1281 id=1281 data-nosnippet>1281</a>            .validate(<span class="string">"cpu"</span>, <span class="string">"00000000000000aa"</span>, <span class="string">"00000000000000bb"</span>, <span class="number">4</span>)
+<a href=#1282 id=1282 data-nosnippet>1282</a>            .is_err());
+<a href=#1283 id=1283 data-nosnippet>1283</a>    }
+<a href=#1284 id=1284 data-nosnippet>1284</a>
+<a href=#1285 id=1285 data-nosnippet>1285</a>    <span class="attr">#[test]
+<a href=#1286 id=1286 data-nosnippet>1286</a>    </span><span class="kw">fn </span>read_rejects_corruption_and_old_versions() {
+<a href=#1287 id=1287 data-nosnippet>1287</a>        <span class="kw">let </span>tmp = tmpdir(<span class="string">"corrupt"</span>);
+<a href=#1288 id=1288 data-nosnippet>1288</a>        <span class="kw">let </span>dir = tmp.path();
+<a href=#1289 id=1289 data-nosnippet>1289</a>        sample().write(dir).unwrap();
+<a href=#1290 id=1290 data-nosnippet>1290</a>        std::fs::write(dir.join(<span class="string">"flash_data.bin"</span>), <span class="macro">vec!</span>[<span class="number">0u8</span>; <span class="number">16</span>]).unwrap();
+<a href=#1291 id=1291 data-nosnippet>1291</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#1292 id=1292 data-nosnippet>1292</a>            Checkpoint::read(dir),
+<a href=#1293 id=1293 data-nosnippet>1293</a>            <span class="prelude-val">Err</span>(CheckpointError::BlobChecksum(<span class="kw">_</span>))
+<a href=#1294 id=1294 data-nosnippet>1294</a>        ));
+<a href=#1295 id=1295 data-nosnippet>1295</a>        std::fs::write(dir.join(<span class="string">"flash_data.bin"</span>), <span class="macro">vec!</span>[<span class="number">0u8</span>; <span class="number">3</span>]).unwrap();
+<a href=#1296 id=1296 data-nosnippet>1296</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#1297 id=1297 data-nosnippet>1297</a>            Checkpoint::read(dir),
+<a href=#1298 id=1298 data-nosnippet>1298</a>            <span class="prelude-val">Err</span>(CheckpointError::BlobSize { .. })
+<a href=#1299 id=1299 data-nosnippet>1299</a>        ));
+<a href=#1300 id=1300 data-nosnippet>1300</a>
+<a href=#1301 id=1301 data-nosnippet>1301</a>        <span class="kw">let </span>tmp = tmpdir(<span class="string">"version"</span>);
+<a href=#1302 id=1302 data-nosnippet>1302</a>        <span class="kw">let </span>dir = tmp.path();
+<a href=#1303 id=1303 data-nosnippet>1303</a>        sample().write(dir).unwrap();
+<a href=#1304 id=1304 data-nosnippet>1304</a>        <span class="kw">let </span>mpath = dir.join(MANIFEST_FILE);
+<a href=#1305 id=1305 data-nosnippet>1305</a>        <span class="kw">let </span>text = std::fs::read_to_string(<span class="kw-2">&amp;</span>mpath).unwrap();
+<a href=#1306 id=1306 data-nosnippet>1306</a>        <span class="kw">let </span>text = text.replace(
+<a href=#1307 id=1307 data-nosnippet>1307</a>            <span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"\"format_version\": {FORMAT_VERSION}"</span>),
+<a href=#1308 id=1308 data-nosnippet>1308</a>            <span class="string">"\"format_version\": 999"</span>,
+<a href=#1309 id=1309 data-nosnippet>1309</a>        );
+<a href=#1310 id=1310 data-nosnippet>1310</a>        std::fs::write(<span class="kw-2">&amp;</span>mpath, text).unwrap();
+<a href=#1311 id=1311 data-nosnippet>1311</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#1312 id=1312 data-nosnippet>1312</a>            Checkpoint::read(dir),
+<a href=#1313 id=1313 data-nosnippet>1313</a>            <span class="prelude-val">Err</span>(CheckpointError::FormatVersion { found: <span class="number">999</span>, .. })
+<a href=#1314 id=1314 data-nosnippet>1314</a>        ));
+<a href=#1315 id=1315 data-nosnippet>1315</a>    }
+<a href=#1316 id=1316 data-nosnippet>1316</a>
+<a href=#1317 id=1317 data-nosnippet>1317</a>    <span class="attr">#[test]
+<a href=#1318 id=1318 data-nosnippet>1318</a>    </span><span class="kw">fn </span>blob_restore_checks_sizes() {
+<a href=#1319 id=1319 data-nosnippet>1319</a>        <span class="kw">let </span><span class="kw-2">mut </span>m = BlobMap::new();
+<a href=#1320 id=1320 data-nosnippet>1320</a>        m.insert_u32s(<span class="string">"state"</span>, <span class="kw-2">&amp;</span>[<span class="number">1</span>, <span class="number">2</span>]);
+<a href=#1321 id=1321 data-nosnippet>1321</a>        <span class="kw">let </span><span class="kw-2">mut </span>three = [<span class="number">0u32</span>; <span class="number">3</span>];
+<a href=#1322 id=1322 data-nosnippet>1322</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#1323 id=1323 data-nosnippet>1323</a>            m.restore_u32s(<span class="string">"state"</span>, <span class="kw-2">&amp;mut </span>three),
+<a href=#1324 id=1324 data-nosnippet>1324</a>            <span class="prelude-val">Err</span>(CheckpointError::BlobSize { .. })
+<a href=#1325 id=1325 data-nosnippet>1325</a>        ));
+<a href=#1326 id=1326 data-nosnippet>1326</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#1327 id=1327 data-nosnippet>1327</a>            m.restore_u32s(<span class="string">"nope"</span>, <span class="kw-2">&amp;mut </span>three),
+<a href=#1328 id=1328 data-nosnippet>1328</a>            <span class="prelude-val">Err</span>(CheckpointError::MissingBlob(<span class="kw">_</span>))
+<a href=#1329 id=1329 data-nosnippet>1329</a>        ));
+<a href=#1330 id=1330 data-nosnippet>1330</a>    }
 <a href=#1331 id=1331 data-nosnippet>1331</a>
-<a href=#1332 id=1332 data-nosnippet>1332</a>        <span class="kw">let </span>tmpl = CheckpointPlan::new(<span class="string">"ck_{edge}.d"</span>.into(), <span class="kw-2">&amp;</span>[<span class="number">5</span>], <span class="prelude-val">None</span>).unwrap();
-<a href=#1333 id=1333 data-nosnippet>1333</a>        <span class="macro">assert_eq!</span>(tmpl.path_for(<span class="number">5</span>), PathBuf::from(<span class="string">"ck_5.d"</span>));
-<a href=#1334 id=1334 data-nosnippet>1334</a>
-<a href=#1335 id=1335 data-nosnippet>1335</a>        <span class="macro">assert!</span>(CheckpointPlan::new(<span class="string">"ck"</span>.into(), <span class="kw-2">&amp;</span>[<span class="number">0</span>], <span class="prelude-val">None</span>).is_err());
-<a href=#1336 id=1336 data-nosnippet>1336</a>        <span class="macro">assert!</span>(CheckpointPlan::new(<span class="string">"ck"</span>.into(), <span class="kw-2">&amp;</span>[], <span class="prelude-val">Some</span>(<span class="number">0</span>)).is_err());
-<a href=#1337 id=1337 data-nosnippet>1337</a>        <span class="macro">assert!</span>(CheckpointPlan::new(<span class="string">"ck"</span>.into(), <span class="kw-2">&amp;</span>[], <span class="prelude-val">None</span>).is_err());
-<a href=#1338 id=1338 data-nosnippet>1338</a>    }
-<a href=#1339 id=1339 data-nosnippet>1339</a>}
+<a href=#1332 id=1332 data-nosnippet>1332</a>    <span class="attr">#[test]
+<a href=#1333 id=1333 data-nosnippet>1333</a>    </span><span class="kw">fn </span>plan_schedules_and_names() {
+<a href=#1334 id=1334 data-nosnippet>1334</a>        <span class="kw">let </span>p = CheckpointPlan::new(<span class="string">"ck"</span>.into(), <span class="kw-2">&amp;</span>[<span class="number">150</span>, <span class="number">40</span>], <span class="prelude-val">Some</span>(<span class="number">100</span>)).unwrap();
+<a href=#1335 id=1335 data-nosnippet>1335</a>        <span class="macro">assert_eq!</span>(p.next_after(<span class="number">0</span>), <span class="prelude-val">Some</span>(<span class="number">40</span>));
+<a href=#1336 id=1336 data-nosnippet>1336</a>        <span class="macro">assert_eq!</span>(p.next_after(<span class="number">40</span>), <span class="prelude-val">Some</span>(<span class="number">100</span>));
+<a href=#1337 id=1337 data-nosnippet>1337</a>        <span class="macro">assert_eq!</span>(p.next_after(<span class="number">100</span>), <span class="prelude-val">Some</span>(<span class="number">150</span>));
+<a href=#1338 id=1338 data-nosnippet>1338</a>        <span class="macro">assert_eq!</span>(p.next_after(<span class="number">150</span>), <span class="prelude-val">Some</span>(<span class="number">200</span>));
+<a href=#1339 id=1339 data-nosnippet>1339</a>        <span class="macro">assert_eq!</span>(p.path_for(<span class="number">100</span>), PathBuf::from(<span class="string">"ck-100"</span>));
+<a href=#1340 id=1340 data-nosnippet>1340</a>
+<a href=#1341 id=1341 data-nosnippet>1341</a>        <span class="kw">let </span>single = CheckpointPlan::new(<span class="string">"ck"</span>.into(), <span class="kw-2">&amp;</span>[<span class="number">5</span>], <span class="prelude-val">None</span>).unwrap();
+<a href=#1342 id=1342 data-nosnippet>1342</a>        <span class="macro">assert_eq!</span>(single.next_after(<span class="number">5</span>), <span class="prelude-val">None</span>);
+<a href=#1343 id=1343 data-nosnippet>1343</a>        <span class="macro">assert_eq!</span>(single.path_for(<span class="number">5</span>), PathBuf::from(<span class="string">"ck"</span>));
+<a href=#1344 id=1344 data-nosnippet>1344</a>
+<a href=#1345 id=1345 data-nosnippet>1345</a>        <span class="kw">let </span>tmpl = CheckpointPlan::new(<span class="string">"ck_{edge}.d"</span>.into(), <span class="kw-2">&amp;</span>[<span class="number">5</span>], <span class="prelude-val">None</span>).unwrap();
+<a href=#1346 id=1346 data-nosnippet>1346</a>        <span class="macro">assert_eq!</span>(tmpl.path_for(<span class="number">5</span>), PathBuf::from(<span class="string">"ck_5.d"</span>));
+<a href=#1347 id=1347 data-nosnippet>1347</a>
+<a href=#1348 id=1348 data-nosnippet>1348</a>        <span class="macro">assert!</span>(CheckpointPlan::new(<span class="string">"ck"</span>.into(), <span class="kw-2">&amp;</span>[<span class="number">0</span>], <span class="prelude-val">None</span>).is_err());
+<a href=#1349 id=1349 data-nosnippet>1349</a>        <span class="macro">assert!</span>(CheckpointPlan::new(<span class="string">"ck"</span>.into(), <span class="kw-2">&amp;</span>[], <span class="prelude-val">Some</span>(<span class="number">0</span>)).is_err());
+<a href=#1350 id=1350 data-nosnippet>1350</a>        <span class="macro">assert!</span>(CheckpointPlan::new(<span class="string">"ck"</span>.into(), <span class="kw-2">&amp;</span>[], <span class="prelude-val">None</span>).is_err());
+<a href=#1351 id=1351 data-nosnippet>1351</a>    }
+<a href=#1352 id=1352 data-nosnippet>1352</a>}
 </code></pre></div></section></main></body></html>

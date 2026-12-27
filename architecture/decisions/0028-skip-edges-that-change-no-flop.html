@@ -36,7 +36,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-e85a20b1.js";
+            window.path_to_searchindex_js = "../../searchindex-379471ad.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-16af8146.js"></script>
@@ -179,7 +179,7 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="decision-0028--cosim-skips-edges-that-change-no-flop"><a class="header" href="#decision-0028--cosim-skips-edges-that-change-no-flop">Decision 0028 — Cosim skips edges that change no flop</a></h1>
-<p><strong>Status:</strong> Accepted (partial)</p>
+<p><strong>Status:</strong> Accepted</p>
 <p><strong>Current architecture:</strong> <a href="../cosim-runtime.html">Cosim runtime</a>.</p>
 <p><strong>Relates to:</strong> <a href="0017-cosim-execution-model.html">Decision 0017</a> (adds to its scheduler and
 batch dispatch), <a href="0027-internal-clocks-from-design-state.html">Decision 0027</a> (moved
@@ -187,7 +187,25 @@ divided clocks off their parent’s idle edge),
 <a href="0026-metal-cosim-dependent-dispatches.html">Decision 0026</a> (fewer dispatches), and Phase 7
 of the <a href="../../plans/small-design-cosim-throughput.html">small-design cosim throughput plan</a>.</p>
 <h2 id="implementation-status"><a class="header" href="#implementation-status">Implementation status</a></h2>
-<p>Accepted 2026-12-27. Not built yet: cosim still evaluates every edge.</p>
+<p>Accepted 2026-12-27 and built on every backend. <code>src/sim/cosim/edge_skip.rs</code> decides
+which edges to skip, and <code>csrc/peripherals/output_cone.h</code> evaluates the logic behind the
+peripheral pins. <code>--no-edge-skipping</code> turns it off.</p>
+<p>Building it showed that some more runs must keep every edge:</p>
+<ul>
+<li><strong>A peripheral model drives a clock</strong>, as JTAG does. Its edges aren’t in the schedule.</li>
+<li><strong>A memory pin depends on another memory pin within one edge</strong>, with no flop between.</li>
+<li><strong>A memory’s data can set or reset a flop directly.</strong> The reset could come and go within
+a skipped edge.</li>
+<li><strong>Under <code>--xprop</code>, an asynchronous set or reset can be unknown.</strong> A full idle edge would
+make the flop unknown, and a skipped one wouldn’t. Only resets driven entirely by the
+schedule count as known. The C64 has flops that other flops reset, so it skips nothing
+under <code>--xprop</code>.</li>
+<li><strong>A memory pin shares its state bit with another output</strong>, so it can’t be written alone.</li>
+</ul>
+<p>Two details also differ. The second-to-last edge of a batch is evaluated in full as well,
+because the last one copies its outputs into the input slot that a checkpoint saves. And a
+full run can report a setup or hold violation on an idle edge, for a flop in asynchronous
+reset or one that shares a state word with an output. A run that skips the edge doesn’t.</p>
 <h2 id="context"><a class="header" href="#context">Context</a></h2>
 <p>Cosim evaluates the whole design on every scheduler edge. In a design whose flops all use
 the rising edge, half of those evaluations change no flop.</p>

@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-e85a20b1.js";
+            window.path_to_searchindex_js = "searchindex-379471ad.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-16af8146.js"></script>
@@ -3346,6 +3346,7 @@ snapshot consumer and the same run without one.</li>
 <pre><code class="language-json">{
   "backend": "metal",
   "edges": 500000,
+  "edges_skipped": 0,
   "wall_seconds": 40.1,
   "total_us_per_edge": 74.24,
   "gpu_exec_us_per_edge": 65.85,
@@ -3365,6 +3366,9 @@ snapshot consumer and the same run without one.</li>
 <p><code>total_us_per_edge</code> sums the CPU categories: encode, spin, UART drain, taps,
 stimulus VCD and output VCD. <code>snapshot_drain_us_per_edge</code> overlaps the last
 three and is not added to the total.</p>
+<p><code>edges_skipped</code> is the part of <code>edges</code> that changed no flop and wasn’t evaluated in full
+(see <a href="#skipped-edges">skipped edges</a>). The per-edge times
+divide by all of <code>edges</code>.</p>
 <p>This is a report format, not a stable contract — it may gain fields.</p>
 <h2 id="ci"><a class="header" href="#ci">CI</a></h2>
 <p>The <code>mcu-soc-metal</code> job runs the mcu_soc cosim with <code>--cosim-perf-json</code>
@@ -6790,6 +6794,20 @@ client, holds the design at one edge per dispatch for as long as it needs
 per-edge coupling. This is the <code>force_single_edge</code> path; it is correct but slow,
 and it is the exception, not the norm. The why, and the measured batch-utilisation
 that justifies the fixed size, are in <a href="#decision-0017--cosim-execution-model">Decision 0017</a>.</p>
+<h2 id="skipped-edges"><a class="header" href="#skipped-edges">Skipped edges</a></h2>
+<p>In a design whose flops all use the rising edge, half of the scheduler edges change no
+flop. Cosim finds those edges at startup and doesn’t evaluate the design for them. The
+memory models still need the pins that settle on such an edge, so the memory kernel of the
+edge before evaluates the logic behind those pins from the new flop values, then steps
+each model once more. On the C64 that logic is 57 AND gates out of 26,423.</p>
+<p><code>src/sim/cosim/edge_skip.rs</code> holds the rules and builds the logic as a flat list of gates.
+<code>csrc/peripherals/output_cone.h</code> evaluates it on every backend. The first edge and the last
+two edges of a batch are always evaluated, so the state between batches, checkpoints
+included, is the same as without skipping. Skipped edges count as edges everywhere.</p>
+<p>Cosim evaluates every edge when a VCD, signal stream, UART or bus trace reads them all, or
+when the design breaks one of the rules. The startup log gives the reason, and
+<code>--no-edge-skipping</code> turns skipping off. The rules are in
+<a href="#decision-0028--cosim-skips-edges-that-change-no-flop">Decision 0028</a>.</p>
 <h2 id="backends"><a class="header" href="#backends">Backends</a></h2>
 <p>One orchestration driver runs above a <code>CosimBackend</code> trait; each backend owns the
 design state and runs N consecutive edges per call.</p>
@@ -6930,6 +6948,7 @@ die, declared by its <code>net</code> in <code>clocks[]</code>, takes its edges 
 rising when that flop is updating from 0 to 1, falling from 1 to 0. Its flops are then
 gated by those edges on the parent’s tick. A declared net that no flop drives falls back
 to a scheduler domain, and cosim warns that its phase may be wrong.</p>
+<p>A clock that the config leaves out never ticks, and cosim warns about it.</p>
 <h2 id="constraints-3"><a class="header" href="#constraints-3">Constraints</a></h2>
 <ul>
 <li>Synchronous logic only, inherited from the simulation engine.</li>
@@ -6942,7 +6961,7 @@ visibility must set <code>is_active()</code> and pay the single-edge dispatch.</
 <h2 id="implementation-status-3"><a class="header" href="#implementation-status-3">Implementation status</a></h2>
 <p>Built and in use: batch dispatch, the multi-clock scheduler, all four backends
 with cross-backend equivalence, the CPU and GPU peripheral tiers (1 and 2), plural
-configs, the interactive JTAG server, and checkpoint and restore. These are the sections above without a
+configs, the interactive JTAG server, checkpoint and restore, and skipped edges. These are the sections above without a
 “not yet.”</p>
 <p>Decided but not yet built:</p>
 <ul>
@@ -6983,6 +7002,8 @@ uses the scheduler’s edge timestamps as its injection point.</li>
 the future of the batch boundary).</li>
 <li><a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026</a> — Metal keeps
 dependent dispatches rather than a persistent kernel.</li>
+<li><a href="#decision-0028--cosim-skips-edges-that-change-no-flop">Decision 0028</a> — when cosim may skip
+an edge.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="rtl-on-ramp"><a class="header" href="#rtl-on-ramp">RTL on-ramp</a></h1>
@@ -12028,7 +12049,7 @@ netlists, where hold timing decides it.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0028--cosim-skips-edges-that-change-no-flop"><a class="header" href="#decision-0028--cosim-skips-edges-that-change-no-flop">Decision 0028 — Cosim skips edges that change no flop</a></h1>
-<p><strong>Status:</strong> Accepted (partial)</p>
+<p><strong>Status:</strong> Accepted</p>
 <p><strong>Current architecture:</strong> <a href="#cosim-runtime">Cosim runtime</a>.</p>
 <p><strong>Relates to:</strong> <a href="#decision-0017--cosim-execution-model">Decision 0017</a> (adds to its scheduler and
 batch dispatch), <a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027</a> (moved
@@ -12036,7 +12057,25 @@ divided clocks off their parent’s idle edge),
 <a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026</a> (fewer dispatches), and Phase 7
 of the <a href="#small-design-cosim-throughput">small-design cosim throughput plan</a>.</p>
 <h2 id="implementation-status-17"><a class="header" href="#implementation-status-17">Implementation status</a></h2>
-<p>Accepted 2026-12-27. Not built yet: cosim still evaluates every edge.</p>
+<p>Accepted 2026-12-27 and built on every backend. <code>src/sim/cosim/edge_skip.rs</code> decides
+which edges to skip, and <code>csrc/peripherals/output_cone.h</code> evaluates the logic behind the
+peripheral pins. <code>--no-edge-skipping</code> turns it off.</p>
+<p>Building it showed that some more runs must keep every edge:</p>
+<ul>
+<li><strong>A peripheral model drives a clock</strong>, as JTAG does. Its edges aren’t in the schedule.</li>
+<li><strong>A memory pin depends on another memory pin within one edge</strong>, with no flop between.</li>
+<li><strong>A memory’s data can set or reset a flop directly.</strong> The reset could come and go within
+a skipped edge.</li>
+<li><strong>Under <code>--xprop</code>, an asynchronous set or reset can be unknown.</strong> A full idle edge would
+make the flop unknown, and a skipped one wouldn’t. Only resets driven entirely by the
+schedule count as known. The C64 has flops that other flops reset, so it skips nothing
+under <code>--xprop</code>.</li>
+<li><strong>A memory pin shares its state bit with another output</strong>, so it can’t be written alone.</li>
+</ul>
+<p>Two details also differ. The second-to-last edge of a batch is evaluated in full as well,
+because the last one copies its outputs into the input slot that a checkpoint saves. And a
+full run can report a setup or hold violation on an idle edge, for a flop in asynchronous
+reset or one that shares a state word with an output. A run that skips the edge doesn’t.</p>
 <h2 id="context-25"><a class="header" href="#context-25">Context</a></h2>
 <p>Cosim evaluates the whole design on every scheduler edge. In a design whose flops all use
 the rising edge, half of those evaluations change no flop.</p>
@@ -14322,15 +14361,15 @@ shows what each one is for:</p>
 derives a divided clock’s edges from the divider flop. <code>clk32</code> now rises with
 <code>clk_pad</code> as in the table, which leaves both falling edges free to drop. Before, only
 one evaluation in four changed no flop.</li>
-<li><strong>Drop the falling-edge evaluations.</strong> No flop uses a falling edge and neither clock
+<li><strong>Drop the falling-edge evaluations.</strong> Done, on every backend; see
+<a href="#skipping-idle-edges-2026-12-27">Results</a>. No flop uses a falling edge and neither clock
 feeds logic. The evaluation can’t simply be skipped, though. A rising-edge
 evaluation computes outputs from the flop values before the edge, so it is the falling
 one that shows the flash model its new SCK, CSN and data. Without it the flash would
 answer one <code>clk_pad</code> cycle late. Evaluate only the cone of the peripheral-observed
 outputs, from the new flop values, before the flash step. On the C64 that is 57 AND
 gates. <a href="#decision-0028--cosim-skips-edges-that-change-no-flop">Decision 0028</a>
-sets out when an edge may go. A Metal prototype takes the C64 from 99.1 to
-58.5 µs per edge on an M2 (<a href="#dropping-falling-edges-2026-12-27">Results</a>).</li>
+sets out when an edge may go, and lists where the code departed from it.</li>
 <li><strong>Evaluate only the logic a clock domain needs.</strong> When only <code>clk_pad</code> flops can
 change, run only the partitions that feed them. That is 1,132 of 26,423 gates. It needs
 the partitioner to group logic by the clock or enable of the flops it feeds, and the
@@ -14344,8 +14383,8 @@ nets are in the evaluated cone. Timing arrivals and X-masks must match too.</li>
 </ul>
 <p>Dropping the falling edges leaves two evaluations per <code>clk32</code> cycle, and splitting the
 domains leaves one full and one small. The gains are bounded by 2× and 4×, ignoring
-dispatch cost and the added cones. The prototype gets 1.7× from the first. The second
-isn’t measured.</p>
+dispatch cost and the added cones. The first gives 1.7× on an M2. The second isn’t
+measured.</p>
 <p><strong>Exit:</strong> two evaluations per <code>clk32</code> cycle, then one full and one small; flop state
 and flash traffic identical to a run with every edge; equivalence unchanged on designs
 that do have negedge flops.</p>
@@ -14580,6 +14619,22 @@ Dropping the edges with no cone failed at 823.</p>
 <p>Neither prototype handles X-propagation, UARTs, bus traces or a snapshot consumer. The M4
 Pro isn’t measured yet. The code is on the local branch <code>spike/metal-skip-falling</code> (not
 pushed).</p>
+<h3 id="skipping-idle-edges-2026-12-27"><a class="header" href="#skipping-idle-edges-2026-12-27">Skipping idle edges (2026-12-27)</a></h3>
+<p>The code for Decision 0028, on the C64. Over 60,000 edges it skips 29,905, and all seven
+checkpoints are identical to those of a run with <code>--no-edge-skipping</code>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>M2 (<code>macos-runner-1</code>), 60,000 edges, 3 runs each</th><th>µs per edge</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--no-edge-skipping</code></td><td>99.1</td></tr>
+<tr><td>Default</td><td>59.1–59.2</td></tr>
+</tbody>
+</table>
+</div>
+<p>Under <code>--xprop</code> the C64 skips nothing, because some of its flops are reset by other flops
+and that reset could be unknown. The M4 Pro isn’t measured yet.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="plan-config-driven-ahbapb-bus-transaction-tracing"><a class="header" href="#plan-config-driven-ahbapb-bus-transaction-tracing">Plan: Config-driven AHB/APB bus transaction tracing</a></h1>
 <h2 id="goal-2"><a class="header" href="#goal-2">Goal</a></h2>
