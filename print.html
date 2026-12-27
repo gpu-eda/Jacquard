@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-379471ad.js";
+            window.path_to_searchindex_js = "searchindex-2fa3d9bc.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-16af8146.js"></script>
@@ -14383,8 +14383,8 @@ nets are in the evaluated cone. Timing arrivals and X-masks must match too.</li>
 </ul>
 <p>Dropping the falling edges leaves two evaluations per <code>clk32</code> cycle, and splitting the
 domains leaves one full and one small. The gains are bounded by 2× and 4×, ignoring
-dispatch cost and the added cones. The first gives 1.7× on an M2. The second isn’t
-measured.</p>
+dispatch cost and the added cones. The first gives 1.7× on an M2 and
+1.4× on an M4 Pro. The second isn’t measured.</p>
 <p><strong>Exit:</strong> two evaluations per <code>clk32</code> cycle, then one full and one small; flop state
 and flash traffic identical to a run with every edge; equivalence unchanged on designs
 that do have negedge flops.</p>
@@ -14413,7 +14413,7 @@ netlists for depth and major-stage count against post-PnR.</li>
 <tr><td>Single-threadgroup persistent kernel, if built</td><td>4</td><td>New record</td></tr>
 <tr><td>Traces from checkpoints and replay; live consumers become GPU device models</td><td>5</td><td>New record; narrows <a href="#decision-0022--flow-controlled-external-io-across-the-batch-boundary">Decision 0022</a>’s per-tap projection to a fallback</td></tr>
 <tr><td>Clocks made inside the design come from design state, not the scheduler</td><td>7</td><td><a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027</a>, Accepted</td></tr>
-<tr><td>Dropping evaluations on edges no flop uses</td><td>7</td><td><a href="#decision-0028--cosim-skips-edges-that-change-no-flop">Decision 0028</a>, Accepted (partial)</td></tr>
+<tr><td>Dropping evaluations on edges no flop uses</td><td>7</td><td><a href="#decision-0028--cosim-skips-edges-that-change-no-flop">Decision 0028</a>, Accepted</td></tr>
 </tbody>
 </table>
 </div>
@@ -14634,7 +14634,20 @@ checkpoints are identical to those of a run with <code>--no-edge-skipping</code>
 </table>
 </div>
 <p>Under <code>--xprop</code> the C64 skips nothing, because some of its flops are reset by other flops
-and that reset could be unknown. The M4 Pro isn’t measured yet.</p>
+and that reset could be unknown.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>M4 Pro, 300,000 edges, 3 runs each</th><th>µs per edge</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--no-edge-skipping</code></td><td>32.9–33.4</td></tr>
+<tr><td>Default</td><td>23.0–23.1</td></tr>
+</tbody>
+</table>
+</div>
+<p>The gain is 1.4× there, against 1.7× on the M2. At 23 µs per edge the C64 runs at about
+1/2,950 of real time.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="plan-config-driven-ahbapb-bus-transaction-tracing"><a class="header" href="#plan-config-driven-ahbapb-bus-transaction-tracing">Plan: Config-driven AHB/APB bus transaction tracing</a></h1>
 <h2 id="goal-2"><a class="header" href="#goal-2">Goal</a></h2>
