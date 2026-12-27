@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-b39b13a9.js";
+            window.path_to_searchindex_js = "searchindex-c11c00b1.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-bb3e1136.js"></script>
+        <script src="toc-fb231590.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -7573,6 +7573,7 @@ retired as the records are reframed to the immutable model.</em></p>
 <tr><td><a href="#decision-0020--python-engine-as-a-bundled-binary-wheel">0020</a></td><td>Python engine as a bundled binary wheel (cibuildwheel)</td><td>Draft — deferred (PyO3 preferred; see record)</td></tr>
 <tr><td><a href="#decision-0021--behavioral-rtl-support-via-an-embedded-synthesis-front-end">0021</a></td><td>Behavioral RTL support via an embedded synthesis front-end (YoWASP)</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0022--flow-controlled-external-io-across-the-batch-boundary">0022</a></td><td>Flow-controlled external I/O across the batch boundary</td><td>Proposed</td></tr>
+<tr><td><a href="#decision-0023--single-source-gpu-peripherals-in-a-portable-c-header">0023</a></td><td>Single-source GPU peripherals in a portable C++ header</td><td>Accepted (partial)</td></tr>
 <tr><td><a href="#decision-0025--deterministic-partitioning">0025</a></td><td>Deterministic partitioning</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">0026</a></td><td>Metal cosim keeps per-stage dispatches</td><td>Accepted (partial)</td></tr>
 </tbody>
@@ -11354,13 +11355,121 @@ const BATCH_SIZE: usize = 1024;
 <li>#184: the signal-streaming and video tap that surfaced the readback-versus-socket distinction.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="decision-0023--single-source-gpu-peripherals-in-a-portable-c-header"><a class="header" href="#decision-0023--single-source-gpu-peripherals-in-a-portable-c-header">Decision 0023 — Single-source GPU peripherals in a portable C++ header</a></h1>
+<p><strong>Status:</strong> Accepted (partial)</p>
+<p><strong>Current architecture:</strong> <a href="#cosim-runtime">Cosim runtime</a>.</p>
+<p><strong>Relates to:</strong> <a href="#decision-0017--cosim-execution-model">Decision 0017</a> (the three-tier
+peripheral model; this record chooses how its Tier 3 is reached), <a href="#decision-0013--cosim-peripheral-model-architecture">Decision 0013</a>
+(the peripheral contract), issue <a href="https://github.com/gpu-eda/Jacquard/issues/243">#243</a>
+(the QSPI flash model written three times), and the
+<a href="#small-design-cosim-throughput">small-design cosim throughput plan</a>
+(Phase 3), and <a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026</a> (the merged
+small-kernel dispatch, which calls peripherals as functions).</p>
+<h2 id="implementation-status-14"><a class="header" href="#implementation-status-14">Implementation status</a></h2>
+<p>Accepted 2026-12-27. No peripheral on <code>main</code> uses a shared header yet.
+<a href="https://github.com/gpu-eda/Jacquard/pull/265">#265</a> moves the QSPI memory model
+first. UART decode and bus trace follow.</p>
+<h2 id="context-20"><a class="header" href="#context-20">Context</a></h2>
+<p>Each GPU peripheral was written by hand once per substrate. The QSPI flash model
+had three copies: <code>flash_process_byte</code> and its callers in <code>csrc/kernel_v1.metal</code>,
+the same functions in <code>csrc/kernel_v1_impl.cuh</code> for CUDA and HIP, and the host
+C++ <code>SpiFlashModel</code> in <code>csrc/spiflash_model.cc</code> behind <code>CppSpiFlash</code>. Bug #222
+(QPI entry gated on <code>writable</code>) was present identically in all three, so the
+cross-backend equivalence check, which compares the copies against each other,
+couldn’t see it. UART decode and bus trace had the same per-substrate shape. The
+<code>#[repr(C)]</code> state structs in <code>src/sim/cosim/mod.rs</code> were kept in step with the
+kernels by hand, with size <code>static_assert</code>s on the CUDA side and “must match”
+comments elsewhere.</p>
+<p>Decision 0017 put the fix at Tier 3: a peripheral written once, in a
+restricted-Rust subset or a small peripheral-FSM IR, compiled to the CPU and every
+GPU backend. It was scheduled as later, demand-driven work.</p>
+<p>Two things changed the priority. First, the copies kept costing real bugs (#222,
+then the plural-memory work in #159 needing the same edits three times). Second,
+Decision 0026 merges Metal cosim’s small kernels into one dispatch per edge, which
+calls the peripherals as functions one after another. A peripheral then has
+to be a device function that the hand-written MSL and CUDA/HIP kernels can call,
+not a kernel of its own. That requirement rules out any tool whose output is only
+standalone kernels.</p>
+<h2 id="options-surveyed-december-2026"><a class="header" href="#options-surveyed-december-2026">Options surveyed (December 2026)</a></h2>
+<ul>
+<li><strong>A portable C++ header with a macro layer.</strong> MSL is a C++14 dialect, CUDA and
+HIP already share <code>kernel_v1_impl.cuh</code>, and the flash model’s host copy is
+already C++. One header can be included by all three compilers. It meets every
+requirement today and is inlinable by construction.</li>
+<li><strong>Slang.</strong> Emits readable CUDA, MSL and C++ source and is well maintained, but
+has no HIP target, its Metal target was marked experimental, and whether a
+non-entry-point function is emitted with a stable name and raw-pointer
+parameters was unconfirmed.</li>
+<li><strong>CubeCL.</strong> The strongest Rust-native multi-target option, covering CUDA, HIP,
+Metal and CPU, but it is a runtime that compiles and launches whole kernels and
+owns dispatch. Extracting one device function from it is unsupported.</li>
+<li><strong>rust-gpu, Rust-CUDA, cuda-oxide.</strong> rust-gpu targets SPIR-V and reaches Metal
+only through a whole-module translation; the other two target NVIDIA only. None
+covers all four substrates or emits inlinable functions.</li>
+<li><strong>naga/WGSL, Mojo, AdaptiveCpp.</strong> Each misses targets or emits compiled
+binaries rather than source.</li>
+</ul>
+<h2 id="decision-19"><a class="header" href="#decision-19">Decision</a></h2>
+<p>Each GPU peripheral’s state machine lives in one portable C++ header under
+<code>csrc/peripherals/</code>. The Metal kernel, the shared CUDA/HIP <code>kernel_v1_impl.cuh</code>,
+and a host C++ translation unit all include it, and Rust reaches the host build
+over FFI as <code>CppSpiFlash</code> does today.</p>
+<p>The header follows these rules:</p>
+<ul>
+<li><strong>Address spaces through macros.</strong> <code>JQ_DEVICE</code> expands to <code>device</code> on Metal and
+to nothing elsewhere, and <code>JQ_CONSTANT</code> likewise. Functions take explicit
+pointers to the state buffer, the peripheral’s state struct, and its params.</li>
+<li><strong>A restricted subset.</strong> No recursion, function pointers, exceptions, heap, or
+standard library beyond fixed-width integer types. Shared structs use only
+fixed-width integers, so their layout is the same on every compiler.</li>
+<li><strong>Layout checked on both sides.</strong> The header carries <code>static_assert</code>s on
+<code>sizeof</code> and field offsets for every shared struct, and the Rust mirrors carry
+matching <code>const</code> assertions. This replaces the hand-synced comments.</li>
+<li><strong>Kernels stay thin.</strong> A per-backend kernel or call site only binds buffers and
+thread indices and calls the header’s step function. The merged Metal kernel of
+Decision 0026 calls the same functions.</li>
+</ul>
+<p>Decision 0017’s Tier 3 is reached by generating this header later, from a
+restricted-Rust definition, if hand-written C++ becomes the bottleneck. The
+header is that generator’s output format, so nothing built now is discarded.</p>
+<h2 id="consequences-20"><a class="header" href="#consequences-20">Consequences</a></h2>
+<ul>
+<li><strong>One edit per fix.</strong> The flash, UART and bus-trace state machines each exist
+once, and #243 closes.</li>
+<li><strong>The CPU reference is no longer independent.</strong> Decision 0017 named the CPU
+<code>PeripheralModel</code> as the semantic ground truth. With one source, all substrates
+share any bug, which #222 showed was already true in practice. Ground truth
+moves to a separate check: a differential test that drives the shared model and
+an independently written protocol-level reference with the same randomized
+command and pin streams, plus protocol-level golden tests.</li>
+<li><strong>Rust-only peripherals become C++.</strong> A peripheral whose CPU model is Rust today,
+such as the UART decoder, gets its state machine rewritten in the header, with
+the Rust <code>PeripheralModel</code> becoming a thin FFI wrapper.</li>
+<li><strong>Metal compilation gains an include path.</strong> The <code>.metal</code> build must accept
+<code>#include</code> of the shared header.</li>
+<li><strong>Not adopted for the simulation kernel.</strong> This covers peripherals only. The
+boomerang kernels keep their per-backend sources, as Decision 0017 recorded.</li>
+</ul>
+<h2 id="alternatives-rejected"><a class="header" href="#alternatives-rejected">Alternatives rejected</a></h2>
+<ul>
+<li><strong>Slang</strong>, for the missing HIP target and the unconfirmed inlining. A half-day
+spike could reopen it if a third-party peripheral language becomes wanted.</li>
+<li><strong>CubeCL</strong>, because it would own dispatch, which conflicts with the
+hand-written kernels and with the merged Metal kernel.</li>
+<li><strong>A Rust front end first.</strong> It delays the fix behind a compiler project, and
+the header it would emit is the same artefact this decision builds now.</li>
+<li><strong>Keeping the copies and adding only a differential test</strong> (#243 option 3). It
+catches drift but not shared bugs, and it leaves the merged Metal kernel
+without shared peripherals to call.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0025--deterministic-partitioning"><a class="header" href="#decision-0025--deterministic-partitioning">Decision 0025 — Deterministic partitioning</a></h1>
 <p><strong>Status:</strong> Accepted</p>
 <p><strong>Current architecture:</strong> <a href="#partitioning">Simulation engine</a>.</p>
 <p><strong>Relates to:</strong> <a href="#decision-0015--boomerang-execution-model-and-gpu-resource-mapping">Decision 0015</a> (this record
 replaces its choice of mt-kahypar preset and its cancel-on-success rule for merge
 trials; the rest of 0015 stands).</p>
-<h2 id="context-20"><a class="header" href="#context-20">Context</a></h2>
+<h2 id="context-21"><a class="header" href="#context-21">Context</a></h2>
 <p>The same netlist and settings partitioned differently from run to run
 (<a href="https://github.com/gpu-eda/Jacquard/issues/127">#127</a>). Twelve runs of the C64
 tapeout netlist gave between 7 and 15 partitions in its first major stage, at a
@@ -11374,14 +11483,14 @@ when seeded.</li>
 cancelled the rest, including better-ranked ones. With the preset fixed and this
 rule left in place, six C64 runs still gave six different results.</li>
 </ul>
-<h2 id="decision-19"><a class="header" href="#decision-19">Decision</a></h2>
+<h2 id="decision-20"><a class="header" href="#decision-20">Decision</a></h2>
 <ul>
 <li>mt-kahypar runs with <code>Preset::Deterministic</code>. It takes no seed: the preset ignores
 the one the Rust binding sets.</li>
 <li>A successful merge trial cancels only lower-ranked trials, so the best-ranked
 merge that works is always the one taken.</li>
 </ul>
-<h2 id="consequences-20"><a class="header" href="#consequences-20">Consequences</a></h2>
+<h2 id="consequences-21"><a class="header" href="#consequences-21">Consequences</a></h2>
 <ul>
 <li>
 <p>The same gate-level netlist and settings give the same partitions on every run,
@@ -11423,7 +11532,7 @@ partition counts vary by a few from run to run.</p>
 partition. It used to rely on mt-kahypar answering differently on each retry.</p>
 </li>
 </ul>
-<h2 id="alternatives-rejected"><a class="header" href="#alternatives-rejected">Alternatives rejected</a></h2>
+<h2 id="alternatives-rejected-1"><a class="header" href="#alternatives-rejected-1">Alternatives rejected</a></h2>
 <ul>
 <li><strong><code>LargeK</code> with a seed and one thread.</strong> Three C64 runs were identical, but
 Gemmini gave 114 partitions on an M4 Pro and 111 on an M2, where <code>Deterministic</code>
@@ -11438,7 +11547,7 @@ between two runs but does not remove it.</li>
 <p><strong>Current architecture:</strong> <a href="#batch-dispatch">Cosim runtime</a>.</p>
 <p><strong>Relates to:</strong> <a href="#decision-0017--cosim-execution-model">Decision 0017</a> (this record keeps
 its per-edge sequence of dependent kernels and plans to shorten it).</p>
-<h2 id="context-21"><a class="header" href="#context-21">Context</a></h2>
+<h2 id="context-22"><a class="header" href="#context-22">Context</a></h2>
 <p>Metal cosim ran each scheduler edge as a chain of dependent compute dispatches:
 <code>state_prep</code>, flash din, one <code>simulate_v1_stage</code> per major stage, the flash step and
 <code>gpu_io_step</code> when a UART or bus trace was configured. The alternative was a
@@ -11476,7 +11585,7 @@ details are in the <a href="#dispatch-cost-on-the-c64-2026-12-27">throughput pla
 </tbody>
 </table>
 </div>
-<h2 id="decision-20"><a class="header" href="#decision-20">Decision</a></h2>
+<h2 id="decision-21"><a class="header" href="#decision-21">Decision</a></h2>
 <ul>
 <li>Metal cosim merges its small kernels into one dispatch per edge. It runs after the
 last major stage: the flash step and <code>gpu_io_step</code> for the current edge, then
@@ -11487,7 +11596,7 @@ persistent kernel that spans several threadgroups.</li>
 <li>A persistent kernel confined to one threadgroup stays open for designs with one
 partition. It is untested, and building it needs its own decision.</li>
 </ul>
-<h2 id="consequences-21"><a class="header" href="#consequences-21">Consequences</a></h2>
+<h2 id="consequences-22"><a class="header" href="#consequences-22">Consequences</a></h2>
 <ul>
 <li>The C64 goes from 5 dispatches per edge to 3. The prototype saved 1.6 µs per edge on
 the current kernel and 1.8 µs without timing and X work.</li>
@@ -11505,7 +11614,7 @@ cover them.</li>
 cheaper than a dependent dispatch, or a documented Metal guarantee for ordering
 and co-residency across threadgroups.</li>
 </ul>
-<h2 id="alternatives-rejected-1"><a class="header" href="#alternatives-rejected-1">Alternatives rejected</a></h2>
+<h2 id="alternatives-rejected-2"><a class="header" href="#alternatives-rejected-2">Alternatives rejected</a></h2>
 <ul>
 <li><strong>Folding the small kernels into the stage kernels.</strong> Folding into the last stage was
 0.8 µs per edge faster than merging on the current kernel, and no faster without
@@ -11521,7 +11630,7 @@ threadgroups.</li>
 <li><strong>Merging encoders to save GPU time.</strong> One serial encoder cost the same GPU time
 per dispatch as one encoder each.</li>
 </ul>
-<h2 id="implementation-status-14"><a class="header" href="#implementation-status-14">Implementation status</a></h2>
+<h2 id="implementation-status-15"><a class="header" href="#implementation-status-15">Implementation status</a></h2>
 <ul>
 <li><strong>Implemented:</strong> the dependent dispatches, in <code>encode_and_commit_gpu_batch</code>
 (<code>src/sim/cosim/metal.rs</code>).</li>
@@ -11531,7 +11640,7 @@ per dispatch as one encoder each.</li>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0003--opentimer-as-in-process-reference-sta"><a class="header" href="#decision-0003--opentimer-as-in-process-reference-sta">Decision 0003 — OpenTimer as in-process reference STA</a></h1>
 <p><strong>Status:</strong> Superseded (2026-05-01). Spike (<code>../spikes/opentimer-sky130.md</code>) failed Q2 — OpenTimer’s input pipeline cannot handle real OpenROAD-flow <code>.v</code>/<code>.spef</code> for SKY130 designs with bus ports. Fallback is OpenSTA subprocess validation only (Decision 0001); a future ADR may revisit libreda-sta or an in-house walker if an in-process reference is wanted later.</p>
-<h2 id="context-22"><a class="header" href="#context-22">Context</a></h2>
+<h2 id="context-23"><a class="header" href="#context-23">Context</a></h2>
 <p>Jacquard needs an in-process reference STA path to:</p>
 <ul>
 <li>Validate SDF-derived timing against an independent computation at load time and on demand (requirement R2 in <code>timing-correctness.md</code>).</li>
@@ -11545,7 +11654,7 @@ per dispatch as one encoder each.</li>
 <li><strong>Tatum</strong> (MIT, C++). Analysis engine only; does not parse Liberty/SDF/Verilog. Using Tatum would require supplying our own parsers, so it does not solve the problem directly.</li>
 <li><strong>In-house Rust walker.</strong> Author-shared blind spots with Jacquard’s main pipeline reduce the independence benefit.</li>
 </ul>
-<h2 id="decision-21"><a class="header" href="#decision-21">Decision</a></h2>
+<h2 id="decision-22"><a class="header" href="#decision-22">Decision</a></h2>
 <p><strong>Subject to the spike’s success</strong>, OpenTimer becomes Jacquard’s in-process reference STA, integrated via C++ FFI (<code>bindgen</code> or equivalent).</p>
 <ul>
 <li>Linked directly; MIT licence satisfies <code>project-scope.md</code>.</li>
@@ -11553,7 +11662,7 @@ per dispatch as one encoder each.</li>
 <li>Emits timing IR (per Decision 0002) so its output is directly diffable against Jacquard’s SDF-derived IR.</li>
 </ul>
 <p>Spike criteria in <code>../spikes/opentimer-sky130.md</code>. On spike failure, fallback is to drop the in-process reference entirely and rely on OpenSTA subprocess validation (Decision 0001). This weakens per-PR feedback on timing correctness but is not fatal.</p>
-<h2 id="consequences-22"><a class="header" href="#consequences-22">Consequences</a></h2>
+<h2 id="consequences-23"><a class="header" href="#consequences-23">Consequences</a></h2>
 <ul>
 <li>C++ FFI dependency; <code>bindgen</code>-generated bindings; build complexity rises modestly.</li>
 <li>Direct linking preserves permissive licensing (MIT).</li>
@@ -11727,7 +11836,7 @@ it’s the surrounding ecosystem that doesn’t.</p>
 <p>Q3 (cross-check vs OpenSTA) and Q4 (correlation with Jacquard’s
 <code>timing-analysis</code>) both depend on OpenTimer producing arrivals. With Q2
 unable to produce a single path, they’re moot for this spike.</p>
-<h3 id="decision-22"><a class="header" href="#decision-22">Decision</a></h3>
+<h3 id="decision-23"><a class="header" href="#decision-23">Decision</a></h3>
 <p><strong>Decision 0003 → Superseded.</strong> Per the spike’s decision matrix
 (“Fail on any → Decision 0003 → Superseded. Fall back to OpenSTA-subprocess-only
 validation”), the right move is to retire the in-process-OpenTimer plan
