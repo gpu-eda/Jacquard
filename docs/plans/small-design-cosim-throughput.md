@@ -306,8 +306,8 @@ shows what each one is for:
 
 Dropping the falling edges leaves two evaluations per `clk32` cycle, and splitting the
 domains leaves one full and one small. The gains are bounded by 2× and 4×, ignoring
-dispatch cost and the added cones. The first gives 1.7× on an M2. The second isn't
-measured.
+dispatch cost and the added cones. The first gives 1.7× on an M2 and
+1.4× on an M4 Pro. The second isn't measured.
 
 **Exit:** two evaluations per `clk32` cycle, then one full and one small; flop state
 and flash traffic identical to a run with every edge; equivalence unchanged on designs
@@ -337,7 +337,7 @@ Each lands as a Proposed record before the code that implements it.
 | Single-threadgroup persistent kernel, if built | 4 | New record |
 | Traces from checkpoints and replay; live consumers become GPU device models | 5 | New record; narrows [Decision 0022](../architecture/decisions/0022-flow-controlled-io.md)'s per-tap projection to a fallback |
 | Clocks made inside the design come from design state, not the scheduler | 7 | [Decision 0027](../architecture/decisions/0027-internal-clocks-from-design-state.md), Accepted |
-| Dropping evaluations on edges no flop uses | 7 | [Decision 0028](../architecture/decisions/0028-skip-edges-that-change-no-flop.md), Accepted (partial) |
+| Dropping evaluations on edges no flop uses | 7 | [Decision 0028](../architecture/decisions/0028-skip-edges-that-change-no-flop.md), Accepted |
 
 Phase 1 and the raster sink's config need no decision record.
 
@@ -537,4 +537,12 @@ checkpoints are identical to those of a run with `--no-edge-skipping`.
 | Default | 59.1–59.2 |
 
 Under `--xprop` the C64 skips nothing, because some of its flops are reset by other flops
-and that reset could be unknown. The M4 Pro isn't measured yet.
+and that reset could be unknown.
+
+| M4 Pro, 300,000 edges, 3 runs each | µs per edge |
+|---|---|
+| `--no-edge-skipping` | 32.9–33.4 |
+| Default | 23.0–23.1 |
+
+The gain is 1.4× there, against 1.7× on the M2. At 23 µs per edge the C64 runs at about
+1/2,950 of real time.

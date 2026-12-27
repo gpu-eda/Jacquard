@@ -9,12 +9,12 @@ whole plan; check with Rob only at real decision points.
 
 | PR | What | Merge rule |
 |---|---|---|
-| #275 | Decision 0028's code: cosim skips edges that change no flop | code only, merge when green |
+| none | | |
 
 #262 (the plan, Decision 0026), #263 (Decision 0023), #264 (Decision 0024), #265 (QSPI
 model in `csrc/peripherals/qspi_memory.h`), #266 (Phase 5: checkpoint and restore), #267
 (Phase 1), #268 (Decision 0025), #269 (plan changes), #270 (Decision 0027), #271 (its
-code) and #272 (Decision 0028) merged on 2026-12-27. #273 tracks finding divided clocks
+code), #272 (Decision 0028) and #275 (its code) merged on 2026-12-27. #273 tracks finding divided clocks
 without declaring them in `clocks[]`, and #274 the false mismatches from `--check-with-cpu`.
 
 ## Next up
@@ -30,8 +30,7 @@ without declaring them in `clocks[]`, and #274 the false mismatches from `--chec
    after this. The prototypes are on the local branch `spike/kernel-variants` (not
    pushed), with the scripts that generate, check and time them.
 3. Phase 7, alongside Phase 4. Decisions 0027 (divided clocks from their divider) and 0028
-   (skipping idle edges) are built. Time 0028 on the M4 Pro once Rob says the GPU is free.
-   Then split the `clk_pad` logic, 1,132 of 26,423 gates.
+   (skipping idle edges) are built: the C64 takes 23 µs/edge on the M4 Pro. Next, split the `clk_pad` logic, 1,132 of 26,423 gates.
 4. Phase 3 steps 2–3 (UART, bus trace) and the Phase 5 replay half.
 
 ## Gotchas
