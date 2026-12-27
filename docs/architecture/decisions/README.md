@@ -104,7 +104,7 @@ retired as the records are reframed to the immutable model.*
 | [0021](0021-behavioral-rtl-support.md) | Behavioral RTL support via an embedded synthesis front-end (YoWASP) | Accepted |
 | [0022](0022-flow-controlled-io.md) | Flow-controlled external I/O across the batch boundary | Proposed |
 | [0023](0023-single-source-peripherals.md) | Single-source GPU peripherals in a portable C++ header | Accepted (partial) |
-| [0024](0024-traces-from-checkpoints.md) | Cosim traces from checkpoints and replay | Proposed |
+| [0024](0024-traces-from-checkpoints.md) | Cosim traces from checkpoints and replay | Accepted (partial) |
 | [0025](0025-deterministic-partitioning.md) | Deterministic partitioning | Accepted |
 | [0026](0026-metal-cosim-dependent-dispatches.md) | Metal cosim keeps per-stage dispatches | Accepted (partial) |
 
