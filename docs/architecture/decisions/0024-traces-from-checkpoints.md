@@ -15,10 +15,10 @@ this record narrows its per-tap projection to a fallback), [Decision 0013](0013-
 
 ## Implementation status
 
-Accepted 2026-12-27. Nothing here is on `main` yet.
-[#266](https://github.com/gpu-eda/Jacquard/pull/266) adds checkpoint and restore. Its
-design check does not cover the logic yet, and must before it merges. The override log,
-replay of a window and the raster sink are unbuilt.
+Accepted 2026-12-27. Checkpoint and restore are built
+([#266](https://github.com/gpu-eda/Jacquard/pull/266)). A restore is refused if the run
+traces different nets from the one that wrote the checkpoint, which replay has to lift.
+The override log, replay of a window and the raster sink are unbuilt.
 
 ## Context
 

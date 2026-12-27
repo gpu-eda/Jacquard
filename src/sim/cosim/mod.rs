@@ -365,6 +365,24 @@ pub(crate) struct FlashState {
     pub(crate) qpi: u32,
 }
 
+impl FlashState {
+    /// The struct as raw bytes, for a checkpoint blob.
+    fn as_bytes(&self) -> &[u8] {
+        // SAFETY: `repr(C)` integers with every padding byte a named field, so
+        // all bytes are initialised.
+        unsafe {
+            std::slice::from_raw_parts((self as *const Self).cast(), std::mem::size_of::<Self>())
+        }
+    }
+
+    fn as_bytes_mut(&mut self) -> &mut [u8] {
+        // SAFETY: as in `as_bytes`, and every bit pattern is a valid value.
+        unsafe {
+            std::slice::from_raw_parts_mut((self as *mut Self).cast(), std::mem::size_of::<Self>())
+        }
+    }
+}
+
 /// Maximum number of QSPI memory instances a single GPU cosim can drive
 /// (`MAX_QSPI_MEMS` in `qspi_memory.h`); the `*All` param blocks carry a
 /// fixed-size array.
@@ -5796,18 +5814,11 @@ impl CosimBackend for CpuBackend {
         blobs.insert_u32s("bus_trace", &bus);
         for (i, inst) in self.flashes.iter().enumerate() {
             // SAFETY: as above.
-            let (pins, model) = unsafe {
-                (
-                    [
-                        *inst.d_i.get() as u32,
-                        *inst.prev_csn.get(),
-                        *inst.prev_d_out.get() as u32,
-                    ],
-                    &*inst.model.get(),
-                )
-            };
-            blobs.insert_u32s(&format!("flash{i}.pins"), &pins);
-            blobs.insert(&format!("flash{i}.model"), model.save_state());
+            let model = unsafe { &*inst.model.get() };
+            blobs.insert(
+                &format!("flash{i}.state"),
+                model.state().as_bytes().to_vec(),
+            );
             blobs.insert(&format!("flash{i}.data"), model.data().to_vec());
         }
     }
@@ -5835,20 +5846,10 @@ impl CosimBackend for CpuBackend {
         *self.bus_prev_gate.get_mut() = bus[0];
         *self.bus_current_tick.get_mut() = bus[1];
         for (i, inst) in self.flashes.iter_mut().enumerate() {
-            let pins = blobs.get_u32s(&format!("flash{i}.pins"), 3)?;
-            *inst.d_i.get_mut() = pins[0] as u8;
-            *inst.prev_csn.get_mut() = pins[1];
-            *inst.prev_d_out.get_mut() = pins[2] as u8;
-            let name = format!("flash{i}.model");
-            let model_bytes = blobs.get(&name)?;
             let model = inst.model.get_mut();
-            model.restore_state(model_bytes).map_err(|expected| {
-                checkpoint::CheckpointError::BlobSize {
-                    name,
-                    found: model_bytes.len(),
-                    expected,
-                }
-            })?;
+            let mut state = model.state();
+            blobs.restore_into(&format!("flash{i}.state"), state.as_bytes_mut())?;
+            model.set_state(&state);
             blobs.restore_into(&format!("flash{i}.data"), model.data_mut())?;
         }
         self.uart_decoded.get_mut().clear();

@@ -5,8 +5,7 @@ later run from one of those saves. A design that takes hours to boot to the poin
 you care about pays for the boot once. Every later run starts from the
 checkpoint.
 
-The design is Decision 0024, proposed in
-[#264](https://github.com/gpu-eda/Jacquard/pull/264). How the runtime captures
+The design is [Decision 0024](architecture/decisions/0024-traces-from-checkpoints.md). How the runtime captures
 and restores state is under "Checkpoints" in
 [Cosim runtime](architecture/cosim-runtime.md#checkpoints).
 
