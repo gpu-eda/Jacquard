@@ -172,6 +172,13 @@ Script bandwidth was the first hypothesis for the ~30 µs, and the profile in
 is about 2 µs per boomerang stage on the critical path, spent on barriers and
 the shuffle gather. Steps:
 
+- **Compile out timing and X work when a run doesn't use it.** Build a kernel
+  variant without arrival tracking and X-propagation, and select it when both are
+  off for the whole design. On the C64 a prototype cut 33.2 µs/edge to 23.6 with
+  identical output ([Results](#hardware-profile-and-kernel-variants-2026-12-27)).
+  This comes first because it is the largest measured gain and leaves the
+  algorithm alone. Metal function constants are the likely mechanism. CUDA and
+  HIP share the same per-stage work and need their own measurement.
 - **Cut the per-stage latency.** Fewer barriers per stage, and a gather that
   issues fewer threadgroup-memory loads per thread, for example more bits per
   load or a wider tree level per barrier.
@@ -186,8 +193,9 @@ the shuffle gather. Steps:
 - **Single-threadgroup persistent kernel** as an opt-in for one- and
   two-partition designs.
 
-With dispatches folded, the C64's ceiling at today's partitioning is about
-25 µs/edge. Getting below it means cutting the 2 µs per stage.
+Taking 4–6 µs for folded dispatches off the variant's 23.6 µs/edge puts the C64
+at an estimated 18–20 µs/edge. Getting below that means cutting the remaining
+per-stage latency.
 
 **Exit:** C64 edges/s against Phase 1, measured on a quiet machine;
 equivalence unchanged.
@@ -386,3 +394,34 @@ Removing parts of the per-stage loop in copies of the kernel attributed the
 Each stage is latency inside one threadgroup on one core: barriers, plus the
 number of threadgroup-memory loads the gather issues. Bank conflicts made no
 difference.
+
+The harness kept arrival tracking and X writes in place, so these shares need
+re-measuring on the reduced kernel. The current source has 7 barriers per stage,
+not the 5 in the table. Whether the harness removed all of them is unknown.
+
+### Hardware profile and kernel variants (2026-12-27)
+
+`gpudebug` (Xcode 27.3) profiled 40 captured C64 edges on the M4 Pro, with no
+snapshot consumer and deterministic partitioning (12 + 1 partitions, depth 4).
+`simulate_v1_stage` takes about 90% of GPU time, `state_prep` 5% and the two flash
+kernels 5%. ALU utilisation is under 3% and kernel occupancy about 3%, which
+agrees with the conclusion that latency is the limit. The command-line profile
+gives costs per shader and per dispatch, not per source line.
+
+The kernel computes arrival times and writes the X arrays on every stage, even
+when timing and X-propagation are off. Four variants tested what that costs. Each
+was timed three times, interleaved, over 100k edges, and the runs agreed within
+0.1 µs.
+
+| Variant | µs/edge | Instructions | Spilled bytes |
+|---|---|---|---|
+| current kernel | 33.2 | 2080 | 144 |
+| no arrival tracking | 30.6 | 1881 | 112 |
+| no arrival tracking or X-propagation | 23.6 | 1026 | 48 |
+| the same, with script words read at use instead of prefetched | 24.4 | 1004 | 0 |
+
+Removing both saves 29% and reaches 42k edges/s, or 1/3000 of real time. Register
+spilling is not the main cost, because the last variant spills nothing and is
+slightly slower. All four variants wrote byte-identical output VCDs over 20k
+edges. That covers the top-level outputs of one design. The full cosim fixtures
+have not run on the variants.

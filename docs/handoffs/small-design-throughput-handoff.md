@@ -25,8 +25,12 @@ first, then rebase them. #267 (Phase 1) merged on 2026-12-27.
    bring-up ROM (c64-tapeout branch `feat/bringup-rom`, commit `0c67373`, not
    pushed) gives colour by about edge 8.8k, plus an expected-frame JSON and a
    checker script.
-2. Phase 4: per-stage latency (barriers ~42%, shuffle gather ~47%), kernel
-   folding, and defaulting `--num-blocks` to at least the partition count.
+2. Phase 4, first step: a kernel variant without timing and X work, selected when
+   both are off. The prototype took the C64 from 33.2 to 23.6 µs/edge. Its
+   generator script and a `JQ_METALLIB` override are on the local branch
+   `spike/kernel-variants` (not pushed). Then re-measure the per-stage shares,
+   fold the small kernels, and default `--num-blocks` to at least the partition
+   count.
 3. Phase 3 steps 2–3 (UART, bus trace), Phase 7 (edge elision), the Phase 5
    replay half.
 
