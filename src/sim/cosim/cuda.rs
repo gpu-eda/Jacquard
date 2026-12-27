@@ -689,12 +689,11 @@ impl CosimBackend for CudaBackend {
     // follow-up (cudaEventElapsedTime around the batch), validated on nvidia1.
 
     fn save_checkpoint(&self, blobs: &mut super::checkpoint::BlobMap) {
-        // SAFETY: sequential dispatch — no batch in flight. Indexing a UVec
-        // returns the host-visible slice (device→host copy if stale).
-        unsafe {
-            for (name, cell) in self.checkpoint_buffers() {
-                blobs.insert(name, (*cell.get())[..].to_vec());
-            }
+        for (name, cell) in self.checkpoint_buffers() {
+            // SAFETY: sequential dispatch — no batch in flight. Indexing a
+            // UVec returns the host-visible slice (device→host copy if stale).
+            let buf: &UVec<u8> = unsafe { &*cell.get() };
+            blobs.insert(name, buf[..].to_vec());
         }
         let mut heads = self.uart_read_heads.clone();
         heads.push(self.bus_trace_read_head);
