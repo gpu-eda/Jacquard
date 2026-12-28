@@ -39,6 +39,10 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Fixed
 
+- **`sim` no longer misses assertion failures and `$display` messages.** It read each
+  condition one bit away from where the GPU wrote it, so an assertion could fail
+  silently, or a message go missing. An output that was also a `$display` argument
+  had wrong values in the VCD.
 - **Clocks missing from `clocks[]` are reported.** Cosim now warns that such a clock never
   ticks. Before, it said nothing, or stopped with an index error, depending on the order of
   the clocks in the netlist.
