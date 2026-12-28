@@ -16,8 +16,8 @@ declaring them in `clocks[]`, and #274 the false mismatches from `--check-with-c
 
 ## Next session should pick up
 
-**Build the compiled CPU backend**, once Rob approves
-[Decision 0030](../architecture/decisions/0030-compiled-cpu-backend.md). Rob set the direction on
+**Build the compiled CPU backend.** Rob accepted
+[Decision 0030](../architecture/decisions/0030-compiled-cpu-backend.md) on 2026-12-28. Rob set the direction on
 2026-12-28: match Verilator on the CPU, with X and timing, before more GPU work. Start with Phase 1 of
 [its plan](../plans/compiled-cpu-backend.md). The
 [spike](../architecture/decisions/spikes/compiled-backend.md) has a working generator, and runs the
@@ -25,7 +25,7 @@ C64 at 0.67 µs per edge without X and 2.7 with it.
 
 - **Fix the kernel's arrival times first if timing matters to anyone now.** They reset at every
   boomerang stage, so they are too small and setup violations can be missed. The spike has the
-  evidence. No issue is filed yet.
+  evidence, and [#281](https://github.com/gpu-eda/Jacquard/issues/281) a reproduction.
 - **Find a busy workload.** Every benchmark here is nearly idle, and the CPU's lead depends on that.
 - **[Decision 0029](../architecture/decisions/0029-specialised-kernels-for-timing-and-x.md)**
   (specialised GPU kernels) is still Proposed, and now comes after the CPU backend.
