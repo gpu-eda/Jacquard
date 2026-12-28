@@ -23,7 +23,7 @@ run() {
 }
 
 run tests/assert_test/assert_synth tests/assert_test/assert_fail.vcd "$@"
-grep -Eq "Total assertion failures: 3$|with 3 assertion failures$" "$OUT/log" || fail "expected 3 assertion failures"
+grep -q "Total assertion failures: 3$" "$OUT/log" || fail "expected 3 assertion failures"
 
 run tests/display_test/display_gates tests/display_test/display_gates.vcd "$@"
 for cell in 42 43; do

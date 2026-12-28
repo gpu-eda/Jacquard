@@ -27,6 +27,23 @@ Generate machine code from the AIG with Cranelift, and run `jacquard sim` on it.
 **Exit:** outputs identical to the GPU's on the regression designs, Rocket and NVDLA; speed within
 20% of the spike's C++, and Gemmini built in under 5 seconds.
 
+**Built** as `jacquard sim --backend cpu`. Output VCDs match Metal's for all of the Rocket and NVDLA
+recordings and 9,000 cycles of Gemmini.
+
+| µs per cycle, M4 Pro | Spike, C++ | `--backend cpu` | Time to build the model |
+|---|---|---|---|
+| Rocket | 1.63 | 1.64–1.75 | 0.21 s |
+| NVDLA | 8.5 | 9.3–9.8 | 0.42 s |
+| Gemmini | 8.2 | 8.8 | 1.1 s |
+
+It differs from the spike in three ways:
+
+- It uses Cranelift 0.124, the version Jacquard's `synth` feature already brings in.
+- It skips partitioning, which took far longer than building the model.
+- Comparing the backends found two GPU bugs:
+  [assertions and `$display`](https://github.com/gpu-eda/Jacquard/pull/283), and
+  [outputs that feed a gated flop](https://github.com/gpu-eda/Jacquard/issues/284).
+
 ### Phase 2 — `cosim`
 
 Drive the model with the existing schedule and host-side peripheral models.

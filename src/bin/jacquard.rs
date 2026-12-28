@@ -134,6 +134,44 @@ enum Commands {
     JtagOpenocdConfig(JtagOpenocdConfigArgs),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum SimBackend {
+    /// The GPU this binary was built for.
+    Gpu,
+    /// Machine code compiled from the design.
+    Cpu,
+}
+
+impl SimArgs {
+    /// Options that the compiled CPU backend can't honour yet. Ignoring one would
+    /// make a run look checked when it wasn't.
+    fn unsupported_on_cpu(&self) -> Vec<&'static str> {
+        [
+            (self.xprop, "--xprop"),
+            (self.timed, "--timed"),
+            (self.sdf.is_some(), "--sdf"),
+            (self.timing_ir.is_some(), "--timing-ir"),
+            (self.timing_report.is_some(), "--timing-report"),
+            (self.timing_summary, "--timing-summary"),
+            (self.check_with_cpu, "--check-with-cpu"),
+            // Without --enable-timing it only turns on the GPU's timing checks.
+            (
+                self.liberty.is_some() && !self.enable_timing,
+                "--liberty without --enable-timing",
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(given, name)| given.then_some(name))
+        .collect()
+    }
+}
+
+/// Report bad usage and stop.
+fn usage_error(message: std::fmt::Arguments) -> ! {
+    eprintln!("Error: {message}");
+    std::process::exit(1);
+}
+
 #[derive(Parser)]
 struct SimArgs {
     /// Gate-level Verilog path synthesized with AIGPDK, SKY130, or GF180MCU.
@@ -149,7 +187,14 @@ struct SimArgs {
     ///
     /// For CUDA: set to 2x the number of GPU SMs.
     /// For Metal: set to 1.
-    num_blocks: usize,
+    /// Not needed with `--backend cpu`.
+    num_blocks: Option<usize>,
+
+    /// Where to simulate. `cpu` compiles the design to machine code and runs on one
+    /// thread, which suits small or mostly idle designs. It doesn't support `--xprop`,
+    /// `--timed` or the timing checks yet.
+    #[clap(long, value_enum, default_value_t = SimBackend::Gpu)]
+    backend: SimBackend,
 
     /// Top module name in the netlist.
     #[clap(long)]
@@ -684,6 +729,29 @@ fn cmd_sim(args: SimArgs) {
     use jacquard::sim::setup;
     use jacquard::sim::vcd_io;
 
+    let on_cpu = args.backend == SimBackend::Cpu;
+    if on_cpu {
+        let unsupported = args.unsupported_on_cpu();
+        if !unsupported.is_empty() {
+            usage_error(format_args!(
+                "--backend cpu doesn't support {}",
+                unsupported.join(", ")
+            ));
+        }
+    } else if !cfg!(any(feature = "metal", feature = "cuda", feature = "hip")) {
+        usage_error(format_args!(
+            "this binary was built without GPU support. Use --backend cpu, or build with:\n\
+             \n  cargo build -r --features metal --bin jacquard   (macOS)\n\
+             \n  cargo build -r --features cuda --bin jacquard    (Linux/NVIDIA)\n\
+             \n  cargo build -r --features hip --bin jacquard     (Linux/AMD)"
+        ));
+    }
+    let num_blocks = match args.num_blocks {
+        Some(n) => n,
+        None if on_cpu => 0,
+        None => usage_error(format_args!("NUM_BLOCKS is required on a GPU")),
+    };
+
     // ADR 0021 §1: classify the input (gate-level netlist vs behavioral RTL)
     // and, for RTL, synthesize transparently. Returns the path to load.
     let dispatch = setup::InputDispatch {
@@ -708,7 +776,7 @@ fn cmd_sim(args: SimArgs) {
         netlist_verilog: netlist_path.clone(),
         top_module: args.top_module.clone(),
         level_split: args.level_split.clone(),
-        num_blocks: args.num_blocks,
+        num_blocks,
         json_path: args.json_path.clone(),
         sdf: args.sdf.clone(),
         sdf_corner: args.sdf_corner.clone(),
@@ -731,7 +799,11 @@ fn cmd_sim(args: SimArgs) {
     };
 
     #[allow(unused_mut)]
-    let mut design = setup::load_design(&design_args);
+    let mut design = if on_cpu {
+        setup::load_design_io_only(&design_args)
+    } else {
+        setup::load_design(&design_args)
+    };
 
     // `--timed` accepts any timing source, including a descriptor that matches the
     // netlist, so check that one was loaded rather than look for a flag.
@@ -826,22 +898,20 @@ fn cmd_sim(args: SimArgs) {
         &design.script,
     );
 
-    // GPU dispatch
     let input_states = parsed.input_states;
     let offsets_timestamps = parsed.offsets_timestamps;
     let num_cycles = offsets_timestamps.len();
 
-    #[cfg(not(any(feature = "metal", feature = "cuda", feature = "hip")))]
-    {
-        eprintln!(
-            "jacquard sim requires GPU support. Build with:\n\
-             \n  cargo build -r --features metal --bin jacquard   (macOS)\n\
-             \n  cargo build -r --features cuda --bin jacquard    (Linux/NVIDIA)\n\
-             \n  cargo build -r --features hip --bin jacquard     (Linux/AMD)\n"
-        );
-        std::process::exit(1);
+    if on_cpu {
+        let states = sim_cpu(&design, input_states, num_cycles);
+        if args.enable_timing {
+            run_timing_analysis(&mut design.aig, &design.netlistdb, &args);
+        }
+        vcd_io::write_output_vcd(&mut writer, &output_mapping, &offsets_timestamps, &states);
+        return;
     }
 
+    // GPU dispatch
     #[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
     let report_cfg = TimingReportConfig {
         json_path: args.timing_report.as_deref(),
@@ -990,6 +1060,195 @@ fn cmd_sim(args: SimArgs) {
     }
 }
 
+/// Raise an event for each assertion, `$stop`, `$finish` and `$display` whose
+/// condition is high in `snapshot`, the state after `cycle_i`. Prints the displays.
+fn raise_state_events(
+    script: &jacquard::flatten::FlattenedScriptV1,
+    snapshot: &[u32],
+    cycle_i: usize,
+    events: &mut jacquard::event_buffer::EventBuffer,
+) {
+    use jacquard::aig::SimControlType;
+    use jacquard::event_buffer::{EventBuffer, EventType, MAX_EVENTS};
+
+    let bit = |pos: u32| snapshot[(pos >> 5) as usize] >> (pos & 31) & 1;
+    let raise = |events: &mut EventBuffer, event_type: EventType, message_id: u32| {
+        let count = events
+            .count
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel) as usize;
+        if count < MAX_EVENTS {
+            let event = &mut events.events[count];
+            event.event_type = event_type as u32;
+            event.message_id = message_id;
+            event.cycle = cycle_i as u32;
+        } else {
+            events
+                .overflow
+                .store(1, std::sync::atomic::Ordering::Release);
+        }
+    };
+
+    for &(cell_id, pos, message_id, control_type) in &script.assertion_positions {
+        if bit(pos) == 1 {
+            let event_type = match control_type {
+                None => EventType::AssertFail,
+                Some(SimControlType::Stop) => EventType::Stop,
+                Some(SimControlType::Finish) => EventType::Finish,
+            };
+            raise(events, event_type, message_id);
+            clilog::debug!(
+                "[cycle {}] Assertion condition fired: cell={}, pos={}, type={:?}",
+                cycle_i,
+                cell_id,
+                pos,
+                control_type
+            );
+        }
+    }
+    for (cell_id, enable_pos, format, arg_positions, arg_widths) in &script.display_positions {
+        if bit(*enable_pos) == 1 {
+            let args: Vec<u64> = arg_positions.iter().map(|&pos| bit(pos) as u64).collect();
+            print!(
+                "{}",
+                jacquard::display::format_display_message(format, &args, arg_widths)
+            );
+            raise(events, EventType::Display, *cell_id as u32);
+            clilog::debug!(
+                "[cycle {}] Display fired: cell={}, format='{}'",
+                cycle_i,
+                cell_id,
+                format
+            );
+        }
+    }
+}
+
+/// Log how the simulation ended.
+fn report_end(
+    control: &jacquard::event_buffer::SimControl,
+    cycles: usize,
+    stats: &jacquard::event_buffer::SimStats,
+) {
+    use jacquard::event_buffer::SimControl;
+    match control {
+        SimControl::Continue => clilog::info!("Simulation completed {} cycles", cycles),
+        SimControl::Pause => {
+            clilog::info!("Simulation paused at cycle {} ($stop encountered)", cycles)
+        }
+        SimControl::Terminate => clilog::info!(
+            "Simulation terminated at cycle {} ($finish encountered)",
+            cycles
+        ),
+    }
+    if stats.assertion_failures > 0 {
+        clilog::warn!("Total assertion failures: {}", stats.assertion_failures);
+    }
+}
+
+/// Checks each cycle's assertions, `$stop`, `$finish` and `$display`, for backends
+/// whose kernels don't raise events of their own in the same buffer.
+struct StateEvents<'a> {
+    script: &'a jacquard::flatten::FlattenedScriptV1,
+    buffer: Box<jacquard::event_buffer::EventBuffer>,
+    stats: jacquard::event_buffer::SimStats,
+    control: jacquard::event_buffer::SimControl,
+    ended_at: Option<usize>,
+}
+
+impl<'a> StateEvents<'a> {
+    fn new(script: &'a jacquard::flatten::FlattenedScriptV1) -> Self {
+        Self {
+            script,
+            buffer: Box::new(jacquard::event_buffer::EventBuffer::new()),
+            stats: Default::default(),
+            control: jacquard::event_buffer::SimControl::Continue,
+            ended_at: None,
+        }
+    }
+
+    /// Handle the events in `snapshot`, the state after `cycle_i`. Returns false
+    /// if they end the simulation.
+    fn check(&mut self, snapshot: &[u32], cycle_i: usize) -> bool {
+        use jacquard::event_buffer::{process_events, AssertConfig, ReportingCtx, SimControl};
+        if self.script.assertion_positions.is_empty() && self.script.display_positions.is_empty() {
+            return true;
+        }
+        self.buffer.reset();
+        raise_state_events(self.script, snapshot, cycle_i, &mut self.buffer);
+        match process_events(
+            &self.buffer,
+            &AssertConfig::default(),
+            &mut self.stats,
+            ReportingCtx::default(),
+            |_, _, _| {},
+        ) {
+            SimControl::Continue => true,
+            SimControl::Pause => {
+                self.control = SimControl::Pause;
+                true
+            }
+            SimControl::Terminate => {
+                self.control = SimControl::Terminate;
+                self.ended_at = Some(cycle_i + 1);
+                false
+            }
+        }
+    }
+
+    fn report(&self, cycles: usize) {
+        report_end(&self.control, self.ended_at.unwrap_or(cycles), &self.stats);
+    }
+}
+
+/// Simulate on the CPU, with code compiled from the AIG (Decision 0030).
+///
+/// `states` holds the inputs. The result adds each cycle's outputs to the next
+/// snapshot, as the GPU backends do.
+fn sim_cpu(
+    design: &jacquard::sim::setup::LoadedDesign,
+    mut states: Vec<u32>,
+    num_cycles: usize,
+) -> Vec<u32> {
+    let script = &design.script;
+    let start = std::time::Instant::now();
+    let mut model = jacquard::compiled::Model::new(&design.aig, script);
+    let plan = model.plan();
+    clilog::info!(
+        "Compiled {} gates, {} flops and {} RAMs into {} chunks with {} clock domains in {:.2} s",
+        plan.num_gates,
+        plan.num_flops,
+        plan.rams.len(),
+        plan.chunk_ranges.len(),
+        plan.domains.len(),
+        start.elapsed().as_secs_f64()
+    );
+
+    let slot = script.reg_io_state_size as usize;
+    assert_eq!(states.len(), (num_cycles + 1) * slot);
+    let mut events = StateEvents::new(script);
+    let mut cycles_completed = 0;
+
+    let start = std::time::Instant::now();
+    for cycle_i in 0..num_cycles {
+        let (before, after) = states[cycle_i * slot..].split_at_mut(slot);
+        model.step(before);
+        model.write_outputs(after);
+        cycles_completed = cycle_i + 1;
+        if !events.check(&after[..slot], cycle_i) {
+            break;
+        }
+    }
+    let elapsed = start.elapsed().as_secs_f64();
+    clilog::info!(
+        "Simulated {} cycles in {:.3} s ({:.3} us each)",
+        cycles_completed,
+        elapsed,
+        elapsed * 1e6 / cycles_completed.max(1) as f64
+    );
+    events.report(cycles_completed);
+    states
+}
+
 #[cfg(feature = "metal")]
 fn sim_metal(
     design: &jacquard::sim::setup::LoadedDesign,
@@ -997,11 +1256,8 @@ fn sim_metal(
     offsets_timestamps: &[(usize, u64)],
     report_cfg: &TimingReportConfig<'_>,
 ) -> Vec<u32> {
-    use jacquard::aig::SimControlType;
-    use jacquard::display::format_display_message;
     use jacquard::event_buffer::{
-        process_events, AssertConfig, EventBuffer, EventType, ReportingCtx, SimControl, SimStats,
-        MAX_EVENTS,
+        process_events, AssertConfig, EventBuffer, ReportingCtx, SimControl, SimStats,
     };
     use metal::{Device as MTLDevice, MTLResourceOptions, MTLSize};
     use ulib::{AsUPtr, AsUPtrMut, Device, UVec};
@@ -1175,101 +1431,16 @@ fn sim_metal(
             command_buffer.wait_until_completed();
         }
 
-        // Check assertions
-        if !script.assertion_positions.is_empty() {
-            let states_slice =
-                unsafe { std::slice::from_raw_parts(states_ptr, input_states_uvec.len()) };
-            let cycle_output_offset = (cycle_i + 1) * script.effective_state_size() as usize;
-
-            for &(cell_id, pos, message_id, control_type) in &script.assertion_positions {
-                let word_idx = (pos >> 5) as usize;
-                let bit_idx = pos & 31;
-                let abs_word_idx = cycle_output_offset + word_idx;
-                if abs_word_idx < states_slice.len() {
-                    let condition = (states_slice[abs_word_idx] >> bit_idx) & 1;
-                    if condition == 1 {
-                        let event_type = match control_type {
-                            None => EventType::AssertFail,
-                            Some(SimControlType::Stop) => EventType::Stop,
-                            Some(SimControlType::Finish) => EventType::Finish,
-                        };
-
-                        unsafe {
-                            let count = (*event_buffer_ptr)
-                                .count
-                                .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
-                                as usize;
-                            if count < MAX_EVENTS {
-                                let event = &mut (*event_buffer_ptr).events[count];
-                                event.event_type = event_type as u32;
-                                event.message_id = message_id;
-                                event.cycle = cycle_i as u32;
-                            }
-                        }
-
-                        clilog::debug!(
-                            "[cycle {}] Assertion condition fired: cell={}, pos={}, type={:?}",
-                            cycle_i,
-                            cell_id,
-                            pos,
-                            control_type
-                        );
-                    }
-                }
-            }
-        }
-
-        // Check display conditions
-        if !script.display_positions.is_empty() {
-            let states_slice =
-                unsafe { std::slice::from_raw_parts(states_ptr, input_states_uvec.len()) };
-            let cycle_output_offset = (cycle_i + 1) * script.effective_state_size() as usize;
-
-            for (cell_id, enable_pos, format, arg_positions, arg_widths) in
-                &script.display_positions
-            {
-                let word_idx = (*enable_pos >> 5) as usize;
-                let bit_idx = *enable_pos & 31;
-                let abs_word_idx = cycle_output_offset + word_idx;
-                if abs_word_idx < states_slice.len() {
-                    let enable = (states_slice[abs_word_idx] >> bit_idx) & 1;
-                    if enable == 1 {
-                        let mut display_args: Vec<u64> = Vec::new();
-                        for &arg_pos in arg_positions {
-                            let arg_word_idx = (arg_pos >> 5) as usize;
-                            let arg_bit_idx = arg_pos & 31;
-                            let abs_arg_idx = cycle_output_offset + arg_word_idx;
-                            if abs_arg_idx < states_slice.len() {
-                                let val = ((states_slice[abs_arg_idx] >> arg_bit_idx) & 1) as u64;
-                                display_args.push(val);
-                            }
-                        }
-
-                        let message = format_display_message(format, &display_args, arg_widths);
-                        print!("{}", message);
-
-                        unsafe {
-                            let count = (*event_buffer_ptr)
-                                .count
-                                .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
-                                as usize;
-                            if count < MAX_EVENTS {
-                                let event = &mut (*event_buffer_ptr).events[count];
-                                event.event_type = EventType::Display as u32;
-                                event.message_id = *cell_id as u32;
-                                event.cycle = cycle_i as u32;
-                            }
-                        }
-
-                        clilog::debug!(
-                            "[cycle {}] Display fired: cell={}, format='{}'",
-                            cycle_i,
-                            cell_id,
-                            format
-                        );
-                    }
-                }
-            }
+        // SAFETY: the GPU has finished with both buffers, and nothing else borrows them.
+        unsafe {
+            let states_slice = std::slice::from_raw_parts(states_ptr, input_states_uvec.len());
+            let slot = script.effective_state_size() as usize;
+            raise_state_events(
+                script,
+                &states_slice[(cycle_i + 1) * slot..][..slot],
+                cycle_i,
+                &mut *event_buffer_ptr,
+            );
         }
 
         // Process events
@@ -1310,28 +1481,7 @@ fn sim_metal(
 
     clilog::finish!(timer_sim);
 
-    // Report simulation result
-    match final_control {
-        SimControl::Continue => {
-            clilog::info!("Simulation completed {} cycles", cycles_completed);
-        }
-        SimControl::Pause => {
-            clilog::info!(
-                "Simulation paused at cycle {} ($stop encountered)",
-                cycles_completed
-            );
-        }
-        SimControl::Terminate => {
-            clilog::info!(
-                "Simulation terminated at cycle {} ($finish encountered)",
-                cycles_completed
-            );
-        }
-    }
-
-    if sim_stats.assertion_failures > 0 {
-        clilog::warn!("Total assertion failures: {}", sim_stats.assertion_failures);
-    }
+    report_end(&final_control, cycles_completed, &sim_stats);
 
     if let Some(builder) = report_builder {
         report_cfg.emit_report(builder, &sim_stats, cycles_completed as u32);
@@ -1352,9 +1502,7 @@ fn sim_cuda(
     offsets_timestamps: &[(usize, u64)],
     report_cfg: &TimingReportConfig<'_>,
 ) -> Vec<u32> {
-    use jacquard::aig::SimControlType;
-    use jacquard::display::format_display_message;
-    use jacquard::event_buffer::{AssertAction, AssertConfig, EventType, SimStats};
+    use jacquard::event_buffer::{AssertConfig, SimStats};
     use ulib::{AsUPtrMut, Device, UVec};
 
     mod ucci {
@@ -1493,108 +1641,14 @@ fn sim_cuda(
         clilog::finish!(timer_sim);
     }
 
-    // Process display outputs (post-sim scan)
-    if !script.display_positions.is_empty() {
-        clilog::info!(
-            "Processing {} display nodes",
-            script.display_positions.len()
-        );
-
-        let eff_size = script.effective_state_size() as usize;
-        let states_slice = &input_states_uvec[eff_size..];
-        for cycle_i in 0..num_cycles {
-            let cycle_offset = cycle_i * eff_size;
-            for (_cell_id, enable_pos, format, arg_positions, arg_widths) in
-                &script.display_positions
-            {
-                let word_idx = (*enable_pos >> 5) as usize;
-                let bit_idx = *enable_pos & 31;
-                let abs_word_idx = cycle_offset + word_idx;
-                if abs_word_idx < states_slice.len() {
-                    let enable = (states_slice[abs_word_idx] >> bit_idx) & 1;
-                    if enable == 1 {
-                        let mut args: Vec<u64> = Vec::new();
-                        for &arg_pos in arg_positions {
-                            let arg_word_idx = (arg_pos >> 5) as usize;
-                            let arg_bit_idx = arg_pos & 31;
-                            let abs_arg_idx = cycle_offset + arg_word_idx;
-                            if abs_arg_idx < states_slice.len() {
-                                let val = ((states_slice[abs_arg_idx] >> arg_bit_idx) & 1) as u64;
-                                args.push(val);
-                            }
-                        }
-                        let message = format_display_message(format, &args, arg_widths);
-                        print!("{}", message);
-                    }
-                }
-            }
+    let slot = script.effective_state_size() as usize;
+    let mut events = StateEvents::new(script);
+    for (cycle_i, snapshot) in input_states_uvec[slot..].chunks(slot).enumerate() {
+        if !events.check(snapshot, cycle_i) {
+            break;
         }
     }
-
-    // Process assertion conditions (post-sim scan)
-    if !script.assertion_positions.is_empty() {
-        clilog::info!(
-            "Processing {} assertion nodes",
-            script.assertion_positions.len()
-        );
-
-        let assert_config = AssertConfig::default();
-        let mut sim_stats = SimStats::default();
-
-        let eff_size = script.effective_state_size() as usize;
-        let states_slice = &input_states_uvec[eff_size..];
-        for cycle_i in 0..num_cycles {
-            let cycle_offset = cycle_i * eff_size;
-            for &(_cell_id, pos, _message_id, control_type) in &script.assertion_positions {
-                let word_idx = (pos >> 5) as usize;
-                let bit_idx = pos & 31;
-                let abs_word_idx = cycle_offset + word_idx;
-                if abs_word_idx < states_slice.len() {
-                    let condition = (states_slice[abs_word_idx] >> bit_idx) & 1;
-                    if condition == 1 {
-                        let event_type = match control_type {
-                            None => EventType::AssertFail,
-                            Some(SimControlType::Stop) => EventType::Stop,
-                            Some(SimControlType::Finish) => EventType::Finish,
-                        };
-                        clilog::warn!(
-                            "[cycle {}] Assertion condition fired: pos={}, type={:?}",
-                            cycle_i,
-                            pos,
-                            control_type
-                        );
-                        match (event_type, assert_config.on_failure) {
-                            (EventType::AssertFail, AssertAction::Log) => {
-                                sim_stats.assertion_failures += 1;
-                            }
-                            (EventType::AssertFail, AssertAction::Terminate) => {
-                                clilog::error!("Assertion failed - terminating simulation");
-                                sim_stats.assertion_failures += 1;
-                                std::process::exit(1);
-                            }
-                            (EventType::Stop, _) => {
-                                clilog::info!("$stop encountered at cycle {}", cycle_i);
-                                sim_stats.stop_count += 1;
-                                break;
-                            }
-                            (EventType::Finish, _) => {
-                                clilog::info!("$finish encountered at cycle {}", cycle_i);
-                                break;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
-        }
-
-        if sim_stats.assertion_failures > 0 {
-            clilog::warn!(
-                "Simulation completed with {} assertion failures",
-                sim_stats.assertion_failures
-            );
-        }
-    }
+    events.report(num_cycles);
 
     input_states_uvec[..].to_vec()
 }
@@ -1606,9 +1660,7 @@ fn sim_hip(
     offsets_timestamps: &[(usize, u64)],
     report_cfg: &TimingReportConfig<'_>,
 ) -> Vec<u32> {
-    use jacquard::aig::SimControlType;
-    use jacquard::display::format_display_message;
-    use jacquard::event_buffer::{AssertAction, AssertConfig, EventType, SimStats};
+    use jacquard::event_buffer::{AssertConfig, SimStats};
     use ulib::{AsUPtrMut, Device, UVec};
 
     mod ucci_hip {
@@ -1777,119 +1829,24 @@ fn sim_hip(
         clilog::finish!(timer_sim);
     }
 
-    // Process display outputs (post-sim scan)
-    if !script.display_positions.is_empty() {
-        clilog::info!(
-            "Processing {} display nodes",
-            script.display_positions.len()
-        );
-
-        let eff_size = script.effective_state_size() as usize;
-        let states_slice = &input_states_uvec[eff_size..];
-        for cycle_i in 0..num_cycles {
-            let cycle_offset = cycle_i * eff_size;
-            for (_cell_id, enable_pos, format, arg_positions, arg_widths) in
-                &script.display_positions
-            {
-                let word_idx = (*enable_pos >> 5) as usize;
-                let bit_idx = *enable_pos & 31;
-                let abs_word_idx = cycle_offset + word_idx;
-                if abs_word_idx < states_slice.len() {
-                    let enable = (states_slice[abs_word_idx] >> bit_idx) & 1;
-                    if enable == 1 {
-                        let mut args: Vec<u64> = Vec::new();
-                        for &arg_pos in arg_positions {
-                            let arg_word_idx = (arg_pos >> 5) as usize;
-                            let arg_bit_idx = arg_pos & 31;
-                            let abs_arg_idx = cycle_offset + arg_word_idx;
-                            if abs_arg_idx < states_slice.len() {
-                                let val = ((states_slice[abs_arg_idx] >> arg_bit_idx) & 1) as u64;
-                                args.push(val);
-                            }
-                        }
-                        let message = format_display_message(format, &args, arg_widths);
-                        print!("{}", message);
-                    }
-                }
-            }
+    let slot = script.effective_state_size() as usize;
+    let mut events = StateEvents::new(script);
+    for (cycle_i, snapshot) in input_states_uvec[slot..].chunks(slot).enumerate() {
+        if !events.check(snapshot, cycle_i) {
+            break;
         }
     }
-
-    // Process assertion conditions (post-sim scan)
-    if !script.assertion_positions.is_empty() {
-        clilog::info!(
-            "Processing {} assertion nodes",
-            script.assertion_positions.len()
-        );
-
-        let assert_config = AssertConfig::default();
-        let mut sim_stats = SimStats::default();
-
-        let eff_size = script.effective_state_size() as usize;
-        let states_slice = &input_states_uvec[eff_size..];
-        for cycle_i in 0..num_cycles {
-            let cycle_offset = cycle_i * eff_size;
-            for &(_cell_id, pos, _message_id, control_type) in &script.assertion_positions {
-                let word_idx = (pos >> 5) as usize;
-                let bit_idx = pos & 31;
-                let abs_word_idx = cycle_offset + word_idx;
-                if abs_word_idx < states_slice.len() {
-                    let condition = (states_slice[abs_word_idx] >> bit_idx) & 1;
-                    if condition == 1 {
-                        let event_type = match control_type {
-                            None => EventType::AssertFail,
-                            Some(SimControlType::Stop) => EventType::Stop,
-                            Some(SimControlType::Finish) => EventType::Finish,
-                        };
-                        clilog::warn!(
-                            "[cycle {}] Assertion condition fired: pos={}, type={:?}",
-                            cycle_i,
-                            pos,
-                            control_type
-                        );
-                        match (event_type, assert_config.on_failure) {
-                            (EventType::AssertFail, AssertAction::Log) => {
-                                sim_stats.assertion_failures += 1;
-                            }
-                            (EventType::AssertFail, AssertAction::Terminate) => {
-                                clilog::error!("Assertion failed - terminating simulation");
-                                sim_stats.assertion_failures += 1;
-                                std::process::exit(1);
-                            }
-                            (EventType::Stop, _) => {
-                                clilog::info!("$stop encountered at cycle {}", cycle_i);
-                                sim_stats.stop_count += 1;
-                                break;
-                            }
-                            (EventType::Finish, _) => {
-                                clilog::info!("$finish encountered at cycle {}", cycle_i);
-                                break;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
-        }
-
-        if sim_stats.assertion_failures > 0 {
-            clilog::warn!(
-                "Simulation completed with {} assertion failures",
-                sim_stats.assertion_failures
-            );
-        }
-    }
+    events.report(num_cycles);
 
     input_states_uvec[..].to_vec()
 }
 
-#[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
 fn run_timing_analysis(
     aig: &mut jacquard::aig::AIG,
     netlistdb: &netlistdb::NetlistDB,
     args: &SimArgs,
 ) {
-    clilog::info!("Running timing analysis on GPU simulation results...");
+    clilog::info!("Running timing analysis...");
     let timer_timing = clilog::stimer!("timing_analysis");
 
     // ADR 0019 D5: prefer the cell-model-IR descriptor's L4 timing (corner-

@@ -27,6 +27,8 @@ __pycache__/
 # Simulation artifacts
 *.vvp
 *.vcd
+# Stimulus for scripts/ci/sim_backend_check.sh.
+!tests/multi_mem_cosim/sim_stimulus.vcd
 # Stimulus and golden for scripts/ci/sim_event_check.sh.
 !tests/assert_test/assert_fail.vcd
 !tests/display_test/display_gates.vcd
@@ -65,7 +67,6 @@ tb_verify_sim
 # Timing data for scripts/ci/kernel_variant_check.sh.
 !tests/kernel_variants/*.jtir
 !tests/kernel_variants/expected/*.vcd
-!tests/multi_mem_cosim/sim_stimulus.vcd
 
 # Build output directories
 **/build/results/

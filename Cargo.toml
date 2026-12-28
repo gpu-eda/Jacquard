@@ -69,6 +69,11 @@ wasmtime-wasi = { version = "37", optional = true }
 ureq = { version = "2", optional = true }
 sha2 = { version = "0.10", optional = true }
 zip = { version = "2", optional = true, default-features = false, features = ["deflate"] }
+cranelift-jit = "0.124"
+cranelift-module = "0.124"
+cranelift-codegen = "0.124"
+cranelift-frontend = "0.124"
+cranelift-native = "0.124"
 
 [build-dependencies]
 ucc = { version = "0.2.5", path = "vendor/eda-infra-rs/ucc" }

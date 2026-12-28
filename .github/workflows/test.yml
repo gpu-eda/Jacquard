@@ -128,6 +128,8 @@ jobs:
         uses: ./.github/actions/download-jacquard
         with:
           backend: cpu
+      - name: Run sim on the compiled CPU backend
+        run: JACQUARD_BIN=target/release/jacquard bash scripts/ci/sim_event_check.sh --backend cpu
       - name: Run cosim CpuBackend regression
         run: bash scripts/ci/cosim_cpu_check.sh
       # Phase 2 Stage C (#105): the mcu_soc flash cosim (kept out of the fast

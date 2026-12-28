@@ -12,7 +12,7 @@ current-state doc and the decisions behind it.
 | Area | Reference | Decisions behind it |
 |---|---|---|
 | Timing correctness | [timing-correctness](timing-correctness.md) | 0001, 0002, 0005, 0006, 0008, 0009, 0019; roadmap 0007 |
-| Simulation engine | [simulation-engine](simulation-engine.md) | 0014, 0015, 0016, 0029 |
+| Simulation engine | [simulation-engine](simulation-engine.md) | 0014, 0015, 0016, 0029, 0030 |
 | Cosim runtime | [cosim-runtime](cosim-runtime.md) | 0012, 0013, 0017, 0022 |
 | RTL on-ramp | [rtl-onramp](rtl-onramp.md) | 0021 |
 | PDK enablement | [pdk-enablement](pdk-enablement.md) | 0004, 0010, 0011, 0019 |
