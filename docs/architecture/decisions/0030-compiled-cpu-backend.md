@@ -27,15 +27,17 @@ it shrinks as a design gets busier.
   wake their logic.
 - X is a compile-time variant with the same rules as the GPU kernel.
 - Arrival times are computed once per run. Each cycle only checks the flops that capture.
-- The first version emits C++ and calls the host's compiler, as Verilator does. Built models are
-  cached.
+- Cranelift generates the machine code inside Jacquard, so users don't need a compiler. In the spike it
+  built Gemmini in 0.9 seconds, against 30 for C++, and its code ran 10 to 20% slower.
+- The chunk generator is kept separate from Cranelift, so that an LLVM route can be added for long runs.
 - The GPU kernel stays, for large and busy designs. The user chooses the backend, and Jacquard
   doesn't guess.
 
 ## Consequences
 
 - Small designs no longer need a GPU, and cosim can call peripheral models directly on every edge.
-- The CPU backend needs a C++ compiler on the user's machine.
+- Jacquard gains Cranelift as a dependency. It's written in Rust, like Jacquard.
+- Models build so quickly that the first version doesn't need a cache.
 - There are two execution engines to keep equivalent. Every feature needs a test that compares them.
 - A busy design can run slower than in Verilator. The spike saw that on Rocket at under 1% of flops
   inverted at random per cycle.
@@ -46,7 +48,9 @@ it shrinks as a design gets busier.
 - **Compile the flattened script.** Its 8192-bit shuffles suit a GPU and hide which logic is idle.
 - **Use Verilator.** It has no X-propagation of this kind and no timing checks, and was slower on
   the same gates in every recorded workload.
-- **Generate machine code in-process, for example with Cranelift.** It would remove the compiler
-  dependency. It's unmeasured, so the plan keeps it as a later step.
+- **Emit C, C++ or Zig.** Each needs a compiler on the user's machine and spends nearly all its time in
+  LLVM. Gemmini took 24, 30 and 82 seconds.
+- **Emit LLVM IR.** It runs about as fast as C++ and takes half as long to build, but Jacquard would have
+  to ship LLVM or require it. It's the best option if a run is long enough to repay 15 seconds.
 - **Keep working only on the GPU kernel.** The C64's whole edge now costs less on one core than one
   dependent dispatch on the M4 Pro.

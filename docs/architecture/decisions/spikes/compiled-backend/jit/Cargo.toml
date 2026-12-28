@@ -1,0 +1,13 @@
+[package]
+name = "aigjit"
+version = "0.0.0"
+edition = "2021"
+[dependencies]
+cranelift-codegen = "0.139"
+cranelift-frontend = "0.139"
+cranelift-module = "0.139"
+cranelift-object = "0.139"
+cranelift-native = "0.139"
+[profile.release]
+debug = false
+[workspace]
