@@ -68,6 +68,9 @@ Answered in [the spike](../architecture/decisions/spikes/size-crossover.md).
 
 - **Its CPU baseline was slower.** 8-thread Verilator took 105–133 µs per cycle on Rocket,
   against 14 on the M4 Pro.
+- **Its NVDLA baseline used an old Verilator.** It ran the RTL in 3.912. On one CPU, 5.054 is five
+  times faster on the same RTL, with every recorded output matching. On the M4 Pro 5.054 takes
+  27–28 µs per cycle on one thread, less than Jacquard's 37 on the GPU.
 - **Jacquard does more work.** Rob pointed out that the core is GEM's, plus the Metal port,
   timing and X. On an RTX 5060 Ti, GEM's original kernel runs the same scripts in 11.6 µs on
   Rocket and 11.9 on NVDLA. Jacquard's takes 16.7 and 16.8 with timing and X switched off, and
