@@ -75,6 +75,7 @@
     - [Reaching AMD laptops](architecture/decisions/spikes/amd-laptop-backend.md)
     - [Live video streaming tap for cosim](architecture/decisions/spikes/video-streaming-tap.md)
     - [Metal dispatch boundaries vs. a persistent kernel](architecture/decisions/spikes/metal-grid-barrier.md)
+    - [GPU against Verilator, by design size and copies per dispatch](architecture/decisions/spikes/size-crossover.md)
     - [Which edge does a divided clock land on?](architecture/decisions/spikes/divided-clock-edges.md)
     - [Architecture documentation redesign](architecture/decisions/spikes/architecture-doc-redesign.md)
 - [Implementation Plans](plans/README.md)

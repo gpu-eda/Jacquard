@@ -16,9 +16,14 @@ declaring them in `clocks[]`, and #274 the false mismatches from `--check-with-c
 
 ## Next session should pick up
 
-**Settle the order of the remaining work with Rob.** Verilator turned out much faster
-than Jacquard on the C64, which questions the GPU tuning in Phase 4. Rob has seen the
-numbers and the proposal below, and hasn't decided.
+**Decide with Rob whether to plan a compiled CPU backend.** Rob agreed on 2026-12-28 to put
+Phase 4 on hold and measure first. Both measurements are done and went against the GPU; see
+[the spike](../architecture/decisions/spikes/size-crossover.md).
+
+- **Design size:** 8-thread Verilator beat Jacquard's GPU time on Rocket (7 against 33.5
+  µs/edge) and NVDLA (14 against 36.8).
+- **Many C64s per dispatch:** 128 copies cost 2.2 µs/edge each. Ten Verilator processes at
+  once cost 0.25.
 
 | C64 on the M4 Pro | µs/edge |
 |---|---|
@@ -35,17 +40,13 @@ checks, which Verilator doesn't offer. A GPU run was keeping one CPU core busy d
 the Verilator timings.
 
 **Proposal:** use Verilator on the RTL for speed and Jacquard for netlist checks with
-timing and X. Put these two ahead of Phase 4:
+timing and X. A compiled CPU backend would generate code from the AIG, not the flattened
+script, whose 8192-bit shuffles suit a GPU. Verilator already covers plain functional runs, so
+the backend is worth building only if it keeps timing and X checks at a useful speed. Nobody
+has measured what those cost in compiled code, so test that first. The backend needs a plan
+and a Proposed decision before code.
 
-1. **A compiled CPU backend.** Generate code from the AIG, not the flattened script,
-   whose 8192-bit shuffles suit a GPU. The netlist result shows what compiled code can do
-   at this size. It needs a plan and a Proposed decision before code.
-2. **Many C64s per GPU dispatch** (MC.5, cross-test sharing). Measure µs/edge against
-   the number of copies. The GPU has to run about 10 copies at no extra cost to match one
-   Verilator thread on the netlist.
-
-If Rob agrees, change the plan first: it still calls word-level RTL simulation
-unmeasured. `docs/why-jacquard.md` could then cite the numbers.
+`docs/why-jacquard.md` could cite these numbers.
 
 **To reproduce:** the local branch `spike/verilator-c64` (not pushed) has the sources in
 `docs/architecture/decisions/spikes/verilator-c64/`.
@@ -58,21 +59,11 @@ C64=~/Code/Retro/c64-tapeout build.sh gl 2 <output dir>   # or: rtl 1, boot 1
 
 ## Rob's question: why did the GEM paper do better?
 
-Rob suggested re-running the experiments from the
-[GEM paper](https://d1qx31qr3h6wln.cloudfront.net/publications/GEM.pdf) to see why it
-beat Verilator when the C64 doesn't. Not started, and the paper still needs a proper read.
-
-- A research agent reported that the paper averages 5.98× over 8-thread Verilator, and
-  that its lead over a commercial event-driven tool nearly vanishes on the partly idle
-  OpenPiton8 (0.95× in one test). Check both against the paper.
-- Likely reason, untested: design size. The C64 has 26,423 gates in 13 partitions, so
-  its time goes on latency and it can't fill the GPU. The paper's designs are far larger.
-- `benchmarks/dataset` (a submodule, not initialised here) has pre-synthesized NVDLA,
-  Rocket and Gemmini with stimulus. Run those first, on Jacquard and on Verilator with 1
-  and 8 threads. Note the paper's GPU, CPU, and whether its Verilator ran RTL or gates:
-  on the C64 that choice alone is worth about 29×.
-- The result also shows at what size the GPU starts to win, which bears on the CPU
-  backend proposal above.
+Answered in [the spike](../architecture/decisions/spikes/size-crossover.md), except above
+669k gates. The paper's CPU baseline was much slower: 105–133 µs per cycle for 8-thread
+Verilator on Rocket, against 14 here. Its A100 was also about twice as fast as the M4 Pro's GPU
+per evaluation. Design size matters less than expected. Gemmini (1.8M gates) is the one
+benchmark left to try. Its files aren't downloaded.
 
 ## Boot to READY
 
@@ -98,14 +89,16 @@ $K/jacquard cosim --config $K/c64_raster.json \
 
 ## Other open work
 
-1. Phase 4: merge the small kernels into one dispatch (Decision 0026). The prototype
+1. Phase 4, on hold: merge the small kernels into one dispatch (Decision 0026). The prototype
    took the C64 from 33.5 to 32.0 µs/edge, before edge skipping. It is on the local branch
    `spike/kernel-variants` (not pushed). Keep timing and X work in the kernel: Rob wants
    both, so the variant without them comes last.
 2. Phase 7: split the `clk_pad` logic, 1,132 of 26,423 gates.
 3. Phase 3 steps 2–3 (UART, bus trace) and the Phase 5 replay half, which must allow a
    different set of traced nets from the run that saved the checkpoint.
-4. Decision 0022 still says readback is the main cost. Correct that before Rob decides
+4. `jacquard sim` on Metal waits after every dispatch, so NVDLA takes 146 µs of wall time per
+   edge for 37 µs of GPU time. Batching, as cosim does, should recover most of it.
+5. Decision 0022 still says readback is the main cost. Correct that before Rob decides
    on it.
 
 ## Gotchas
@@ -126,4 +119,4 @@ $K/jacquard cosim --config $K/c64_raster.json \
 - #277's single model-step kernel costs the M2 about 0.5 µs/edge over two kernels. That
   was accepted for the simpler code.
 - Agent worktrees under `.claude/worktrees/` can be removed once their PRs merge. Keep
-  `profile`, `skipneg` and `verilator`: they hold local-only spikes.
+  `profile`, `skipneg`, `verilator` and `crossover`: they hold local-only spikes.

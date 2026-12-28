@@ -53,8 +53,8 @@ real time (*estimate*). At that rate a PAL frame takes about 2 s and a cold boot
 Approaching 1× needs a different abstraction level, and this plan doesn't
 schedule it:
 
-- **Word-level RTL simulation on the CPU cores**, such as Verilator on a
-  `ghdl --synth` Verilog export of the original RTL. Unmeasured.
+- **Word-level RTL simulation on the CPU cores.** Verilator runs the C64's RTL at
+  0.083 µs/edge on one thread of the M4 Pro, about 1/11 of real time.
 - **Fast-forward hybrid.** Run at RTL speed to the point of interest, then load
   that state into the post-PnR netlist by flop-name mapping and continue
   gate-level in Jacquard. Phase 5's checkpoint format is the natural landing
@@ -145,6 +145,10 @@ because one source can no longer catch a bug shared by all copies.
 differential test in CI.
 
 ### Phase 4 — the simulation kernel's own cost
+
+**On hold since 2026-12-28.** Verilator runs the C64's netlist about nine times faster than
+Jacquard on one thread, and the steps below can't close that. See
+[Against Verilator](#against-verilator-2026-12-28).
 
 The Phase 2 spike ([Metal grid barrier](../architecture/decisions/spikes/metal-grid-barrier.md))
 measured a dependent dispatch at about 1 µs on the M4 Pro, whether or not it opens
@@ -360,6 +364,26 @@ Each lands as a Proposed record before the code that implements it.
 Phase 1 and the raster sink's config need no decision record.
 
 ## Results
+
+### Against Verilator (2026-12-28)
+
+The C64 on the M4 Pro, with the bring-up ROM. Verilator has no timing or X checks, and
+Jacquard ran without them.
+
+| Simulator | µs/edge |
+|---|---|
+| Jacquard on Metal, post-CTS netlist | 23.0–23.1 |
+| Verilator, same netlist, 1 thread | 2.4–2.5 |
+| Verilator, same netlist, 2 threads | 1.1 |
+| Verilator, RTL, 1 thread | 0.083 |
+
+[A spike](../architecture/decisions/spikes/size-crossover.md) then tested two ways the GPU
+might win:
+
+- **Larger designs.** 8-thread Verilator took 7 µs per edge on Rocket and 14 on NVDLA.
+  Jacquard's GPU time was 33.5 and 36.8.
+- **Many copies per dispatch.** 128 copies of the C64 cost 2.2 µs per edge each, about the
+  same as one Verilator thread. Ten Verilator processes at once cost 0.25.
 
 ### Phase 0 baseline (2026-12-27)
 
