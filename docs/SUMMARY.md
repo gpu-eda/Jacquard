@@ -70,6 +70,7 @@
   - [0028 — Cosim skips edges that change no flop](architecture/decisions/0028-skip-edges-that-change-no-flop.md)
   - [0029 — Kernels are specialised for timing and X-propagation](architecture/decisions/0029-specialised-kernels-for-timing-and-x.md)
   - [0030 — A CPU backend compiled from the AIG](architecture/decisions/0030-compiled-cpu-backend.md)
+  - [0031 — Arrival times are computed once, on the host](architecture/decisions/0031-arrival-times-computed-once.md)
   - [Archive]()
     - [0003 — OpenTimer as in-process reference STA (Superseded)](architecture/decisions/archive/0003-opentimer-primary-sta.md)
   - [Spikes]()
