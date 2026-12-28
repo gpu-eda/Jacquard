@@ -23,7 +23,7 @@ static void put(const Port& p, uint64_t v) {
 struct Change { int port; uint64_t v; bool x; };
 struct Step { std::vector<Change> clk, data, out; };
 int main(int argc, char** argv) {
-  VerilatedContext ctx; ctx.threads(atoi(argv[5]));
+  VerilatedContext ctx; ctx.commandArgs(argc, argv); ctx.threads(atoi(argv[5]));
   Vgltop top(&ctx);
   std::vector<Port> ports = {
 #define P(n, w, o) {#n, w, o != 0, &top.n},

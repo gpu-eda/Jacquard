@@ -12,7 +12,7 @@ costs about 40% against GEM's original kernel on Rocket and NVDLA. On Gemmini th
 outgrows the GPU's caches, and memory bandwidth sets the speed. [Kernel cost](kernel-cost.md)
 confirms both.
 
-Verilator was given the same gate-level netlists as Jacquard. It checks neither timing nor
+Except where noted, Verilator was given the same gate-level netlists as Jacquard. It checks neither timing nor
 X-propagation, and Jacquard ran with both switched off.
 
 ## Questions
@@ -81,9 +81,30 @@ times the memory bandwidth.
 The comparison is loose. The paper used a Xeon Gold 6136, and Verilator 3.912 for NVDLA.
 `median` isn't one of its Rocket tests. Its Verilator almost certainly ran the RTL:
 the paper calls its benchmarks RTL and says NVDLA only simulates correctly with Verilator 3.912.
-Verilator here ran gates, which is much slower. On the C64 the RTL ran about 29 times faster than
-the netlist. The paper's Rocket and NVDLA times are still 3 to 5 times slower on one thread than
-the M4 Pro's on gates, and this spike doesn't explain why.
+Verilator above ran gates, which is slower.
+
+**NVDLA's RTL.** The same recorded inputs, replayed into NVIDIA's `nv_small` RTL. Every recorded
+output sample matched in every 5.054 build:
+
+| µs per clock cycle, 1 thread unless stated | M4 Pro | Ryzen 5 7600 |
+|---|---|---|
+| Verilator 5.054, gates | 133–151 | not run |
+| Verilator 5.054, RTL | 27–28 | 36–37 |
+| Verilator 5.054, RTL, 8 threads | 21 | not run |
+| Verilator 5.054, RTL, C++ built without optimisation | 137–140 | 362–365 |
+| Verilator 3.912, RTL, NVIDIA's testbench, optimised | not run | 182 |
+| Verilator 3.912, RTL, NVIDIA's testbench as shipped | not run | 207 |
+
+- **The paper's 643 µs is plausible.** It ran Verilator 3.912 on a Xeon Gold 6136. The
+  same version takes 182–207 µs on a much newer desktop CPU. That leaves a factor of about 3 for
+  the older Xeon and an unknown setup.
+- **Most of the gap to today is the Verilator version.** On one CPU, 5.054 is five times faster
+  than 3.912. The paper used 3.912 because later versions didn't simulate NVDLA correctly. Here
+  5.054 did, with `--no-timing` and inputs applied before the clock edge.
+- **One thread on the RTL beats Jacquard's GPU time on the M4 Pro**, 27–28 µs against 36.6.
+
+If the Xeon gained as much from 5.054, the paper's 42× on this test would be about 7–8×
+(*estimate*). Its Rocket and Gemmini runs used Verilator 5.028, so none of this explains Rocket.
 
 `jacquard sim` on Metal also waits for the GPU after every dispatch. That added 100–130 µs of
 wall time per cycle on all three designs. Cosim batches 1,024 edges and doesn't have this cost.
