@@ -9,7 +9,7 @@ from pathlib import Path
 
 s = Path(sys.argv[1]).read_text()
 out = Path(sys.argv[2])
-top = re.search(r"^module (\w+)", s, re.M).group(1)
+top = re.findall(r"^module (\w+)", s, re.M)[-1]  # the netlists put the top module last
 counts: dict[str, int] = {}
 
 
@@ -17,6 +17,8 @@ def cell(m: re.Match) -> str:
     kind, body = m.group(1), m.group(2)
     n = counts[kind] = counts.get(kind, 0) + 1
     p = {k: v + " " for k, v in re.findall(r"\.(\w+)\(\s*(.*?)\s*\)(?=\s*[,)])", body, re.S)}
+    if not kind.startswith("DFF") and "Y" not in p:
+        return ""
     if kind == "INV":
         return f"assign {p['Y']}= ~{p['A']};\n"
     if kind == "BUF":
@@ -44,7 +46,8 @@ leftover = set(re.findall(r"^\s*((?!module|input|output|wire|assign|endmodule|re
 print("other cells:", leftover)
 
 ports = []
-for kind, rng, names in re.findall(r"^\s*(input|output)\s+(?:\[(\d+):0\])?([^;]*);", s, re.M):
+top_text = s[s.rindex(f"module {top}"):]
+for kind, rng, names in re.findall(r"^\s*(input|output)\s+(?:\[(\d+):0\])?([^;]*);", top_text, re.M):
     for name in names.replace("\n", " ").split(","):
         ports.append((name.strip(), int(rng or 0) + 1, kind == "output"))
 (out / "ports.inc").write_text(
