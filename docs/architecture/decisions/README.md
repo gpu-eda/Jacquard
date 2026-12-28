@@ -111,6 +111,7 @@ retired as the records are reframed to the immutable model.*
 | [0028](0028-skip-edges-that-change-no-flop.md) | Cosim skips edges that change no flop | Accepted (partial) |
 | [0029](0029-specialised-kernels-for-timing-and-x.md) | Kernels are specialised for timing and X-propagation | Accepted |
 | [0030](0030-compiled-cpu-backend.md) | A CPU backend compiled from the AIG | Accepted |
+| [0031](0031-arrival-times-computed-once.md) | Arrival times are computed once, on the host | Proposed |
 
 ## How the decisions relate
 
