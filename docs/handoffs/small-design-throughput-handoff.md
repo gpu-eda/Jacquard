@@ -76,7 +76,25 @@ beat Verilator when the C64 doesn't. Not started, and the paper still needs a pr
 
 ## Boot to READY
 
-BOOT_RESULT
+Done. The post-CTS netlist booted the real ROMs on the M4 Pro's GPU to
+`38911 BASIC BYTES FREE` and `READY.`, read from screen memory in the PSRAM model. The
+prompt was there in the checkpoint at edge 280M and not in the one at 270M. That took
+2 hours 2 minutes. Verilator on the RTL reached the same screen in 24 seconds, by edge
+277M.
+
+`~/jacquard-c64-ready/` on Rob's laptop holds what's needed to continue from the prompt:
+the checkpoint at edge 280M, the `jacquard` binary that wrote it, its config, the frame
+log, and `screen.py`, which prints the text screen from a checkpoint. A restore from it
+gave the same next frame as the original run (CRC `db826653`, ending at edge 281,690,418).
+
+```sh
+cd ~/Code/Retro/c64-tapeout; K=~/jacquard-c64-ready
+$K/jacquard cosim --config $K/c64_raster.json \
+  librelane/runs/RUN_2026-07-16_05-38-58/35-openroad-resizertimingpostcts/chip_top.pnl.v \
+  --top-module chip_top --cell-library tools/jacquard_cell_lib/sram_shim.v --level-split 30 \
+  --restore $K/checkpoint --max-clock-edges 281800000
+# Expect: /tmp/claude/c64_frames.jsonl has one frame, crc32 db826653. About a minute.
+```
 
 ## Other open work
 
