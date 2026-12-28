@@ -691,6 +691,11 @@ impl FlatteningPart {
         r_pos
     }
 
+    /// Place an output, and return its bit position in the whole state.
+    fn place_output(&mut self, pin_iv: usize, clken_iv: usize) -> u32 {
+        self.state_start * 32 + self.get_or_place_output_with_activation(pin_iv, clken_iv) as u32
+    }
+
     fn make_inputs_outputs(
         &mut self,
         aig: &AIG,
@@ -772,16 +777,14 @@ impl FlatteningPart {
                         output_map.insert(idx_iv, 0);
                         continue;
                     }
-                    let pos = self.state_start * 32
-                        + self.get_or_place_output_with_activation(idx_iv, 1) as u32;
+                    let pos = self.place_output(idx_iv, 1);
                     output_map.insert(idx_iv, pos);
                 }
                 EndpointGroup::StagedIOPin(idx) => {
                     if idx == 0 {
                         panic!("staged IO pin has zero..??")
                     }
-                    let pos = self.state_start * 32
-                        + self.get_or_place_output_with_activation(idx << 1, 1) as u32;
+                    let pos = self.place_output(idx << 1, 1);
                     staged_io_map.insert(idx, pos);
                 }
                 EndpointGroup::DFF(dff) => {
@@ -807,8 +810,7 @@ impl FlatteningPart {
                         input_map.insert(dff.q, const_zero_pos);
                         continue;
                     }
-                    let pos = self.state_start * 32
-                        + self.get_or_place_output_with_activation(dff.d_iv, dff.en_iv) as u32;
+                    let pos = self.place_output(dff.d_iv, dff.en_iv);
                     output_map.insert(dff.d_iv, pos);
                     input_map.insert(dff.q, pos);
                 }
@@ -817,13 +819,7 @@ impl FlatteningPart {
                     if ctrl.condition_iv == 0 {
                         continue;
                     }
-                    let local_pos =
-                        self.get_or_place_output_with_activation(ctrl.condition_iv, 1) as u32;
-                    // Note: The position returned by get_or_place_output_with_activation is
-                    // 1-indexed from how the combinational logic is scheduled. We need to
-                    // convert to 0-indexed by subtracting 1.
-                    // TODO: investigate root cause of off-by-one
-                    let pos = self.state_start * 32 + local_pos.saturating_sub(1);
+                    let pos = self.place_output(ctrl.condition_iv, 1);
                     output_map.insert(ctrl.condition_iv, pos);
                 }
                 EndpointGroup::Display(disp) => {
@@ -831,17 +827,13 @@ impl FlatteningPart {
                     if disp.enable_iv == 0 {
                         continue;
                     }
-                    let local_pos =
-                        self.get_or_place_output_with_activation(disp.enable_iv, 1) as u32;
-                    let pos = self.state_start * 32 + local_pos.saturating_sub(1);
+                    let pos = self.place_output(disp.enable_iv, 1);
                     output_map.insert(disp.enable_iv, pos);
 
                     // Also place argument signals
                     for &arg_iv in &disp.args_iv {
                         if arg_iv > 1 {
-                            let local_pos =
-                                self.get_or_place_output_with_activation(arg_iv, 1) as u32;
-                            let pos = self.state_start * 32 + local_pos.saturating_sub(1);
+                            let pos = self.place_output(arg_iv, 1);
                             output_map.insert(arg_iv, pos);
                         }
                     }

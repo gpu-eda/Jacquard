@@ -48,6 +48,10 @@ else
 fi
 echo "::endgroup::"
 
+echo "::group::[$PREFIX] assertions and \$display"
+bash scripts/ci/sim_event_check.sh
+echo "::endgroup::"
+
 # #104: exercise the timed path (timed launcher + EventBuffer drain + report
 # finalize). Arrival/violation logic is shared kernel code; this asserts the
 # per-backend Rust wiring runs and emits a structurally valid report.
