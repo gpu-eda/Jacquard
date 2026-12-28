@@ -22,11 +22,10 @@ The [multi-clock plan](multi-clock-and-stimulus-architecture.md) has two axes:
 
 ### Phase 1 — `sim`, two-state
 
-Generate C++ from the AIG in Rust, build it with the host's compiler, cache it, and run `jacquard
-sim` on it. Chunks, waking and clock domains work as in the spike.
+Generate machine code from the AIG with Cranelift, and run `jacquard sim` on it. Chunks, waking and clock domains work as in the spike.
 
 **Exit:** outputs identical to the GPU's on the regression designs, Rocket and NVDLA; speed within
-20% of the spike's.
+20% of the spike's C++, and Gemmini built in under 5 seconds.
 
 ### Phase 2 — `cosim`
 
@@ -37,7 +36,7 @@ faster than Verilator on the same netlist.
 
 ### Phase 3 — X and timing
 
-- X as a compile-time variant.
+- X as a compile-time variant. The spike built X only through C++, so measure it with Cranelift first.
 - Arrivals computed once per run, then checked when a flop captures. The GPU kernel's arrivals are too
   small today, so fix that first and agree on the right values against OpenSTA.
 
@@ -59,11 +58,11 @@ why not.
 
 - **Fault simulation.** 128 to 512 faulty copies per word already work in the spike. The CPU beat both
   GPUs at it.
-- **Machine code without a C++ compiler**, if the dependency proves a problem.
+- **An optional LLVM route** for runs of many minutes, where 10 to 20% more speed repays the build.
 
 ## Risks
 
 - **Activity.** Every measured workload was quiet. Find a busy one before Phase 4, because that
   decides how much Phase 4 matters.
-- **Compile time.** Gemmini took 49 seconds. Caching hides that only from the second run.
+- **Cranelift is unproven here beyond two-state on Apple silicon.** Check X, 128-bit words and x86 early.
 - **Two engines.** Each feature needs an equivalence test, or they will drift apart.

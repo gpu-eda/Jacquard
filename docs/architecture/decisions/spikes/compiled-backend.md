@@ -50,6 +50,35 @@ What each step was worth on the C64 and Rocket:
 | Skip idle chunks and RAMs | 4.1–5.1 | 3.0 |
 | Shared enables as clock domains | 0.67–0.69 | 1.6–1.7 |
 
+## What to compile with
+
+The chunks are only loads, ANDs, inversions and stores, so most of a C++ compiler's work is wasted.
+This compares routes from the same chunks, two-state, with eight parallel jobs on the M4 Pro.
+`languages.sh` runs it.
+
+| Route | C64 build, s | Rocket | Gemmini | C64 run, µs | Rocket | Gemmini |
+|---|---|---|---|---|---|---|
+| C++, clang `-O2` | 0.88 | 5.4 | 30 | 0.67 | 1.6–1.7 | 8.2 |
+| C, clang `-O2` | 0.66 | 4.3 | 24 | 0.67 | 1.6 | 8.2 |
+| C, clang `-O1` | 0.61 | 3.8 | 18 | 0.72 | 1.8 | 8.9 |
+| Zig 0.17.1, `ReleaseFast` | 1.9 | 14 | 82 | 0.68 | 1.7 | 8.3 |
+| LLVM IR, `opt -O1` then `llc` | 0.66 | 3.4 | 15 | 0.72 | 1.8 | 8.6 |
+| LLVM IR, `llc -O0` | 0.09 | 0.41 | 2.0 | 0.88 | 2.3 | 10.5 |
+| Cranelift, no optimisation | 0.03 | 0.18 | 0.87 | 0.78 | 1.9 | 9.8 |
+
+- **Cranelift builds 25 to 35 times faster than C++**, and its code runs 10 to 20% slower. It builds
+  Gemmini's 1.8 million gates in under a second. Its own optimiser gave slower code.
+- **LLVM IR saves half of C++'s build time at best** for nearly the same speed. The time goes into
+  LLVM, not the language in front of it. With optimisation off it's slower than Cranelift at both.
+- **Zig uses LLVM too** for optimised builds, and took longest here. Its own debug backend was as quick
+  as `llc -O0`, but its object files didn't link.
+- With 10,000 flops of Rocket inverted per cycle, the code takes 292 µs from C++, 323 from LLVM IR and
+  379 from Cranelift.
+
+Every Rocket and Gemmini build here matches the GPU kernel on every flop. The C64's first frame from
+Cranelift has the right CRC. X and wide words weren't
+built with Cranelift. Blood, a new language, wasn't tried: it's in early pre-alpha.
+
 ## The benchmarks are nearly idle
 
 Those ratios hold for these workloads only. About 6 flop bits change per cycle on Rocket and 13 on
@@ -164,5 +193,4 @@ than the 1 µs that a single dependent dispatch costs on the M4 Pro.
 - Threads within one design.
 - Timing checks in the compiled code.
 - HIP, and any workload that is busy by nature. The activity sweep is synthetic.
-- Compile time for users. The C64 builds in 2 seconds and Gemmini in 49, with clang at `-O2` and
-  five to eight parallel jobs.
+- X, 128-bit words and x86 with Cranelift.
