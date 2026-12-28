@@ -146,6 +146,13 @@ differential test in CI.
 
 ### Phase 4 — the simulation kernel's own cost
 
+**A CPU backend is proposed ahead of this phase.** Code compiled from the AIG runs the C64 at 0.67 µs
+per edge on one M4 Pro core, against 23 on its GPU
+([spike](../architecture/decisions/spikes/compiled-backend.md)). The
+[compiled CPU backend plan](compiled-cpu-backend.md) covers it. This phase then serves large, busy
+designs, and that spike adds a step worth doing early: skip blocks whose inputs didn't change. That
+is 79–87% of block runs on Rocket, NVDLA and Gemmini.
+
 **Order changed 2026-12-28.** Specialised kernels come first, because they gain the most for the
 least risk. The [kernel cost spike](../architecture/decisions/spikes/kernel-cost.md) shows where
 the time goes on four designs:
