@@ -380,8 +380,9 @@ Jacquard ran without them.
 [A spike](../architecture/decisions/spikes/size-crossover.md) then tested two ways the GPU
 might win:
 
-- **Larger designs.** 8-thread Verilator took 7 µs per edge on Rocket and 14 on NVDLA.
-  Jacquard's GPU time was 33.5 and 36.8.
+- **Larger designs.** 8-thread Verilator took 14 µs per clock cycle on Rocket and 27 on
+  NVDLA. Jacquard's GPU time was 33 and 37. The gap narrows with size, and the GPU probably
+  wins from about 1M gates (*estimate*).
 - **Many copies per dispatch.** 128 copies of the C64 cost 2.2 µs per edge each, about the
   same as one Verilator thread. Ten Verilator processes at once cost 0.25.
 
