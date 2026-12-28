@@ -146,8 +146,27 @@ differential test in CI.
 
 ### Phase 4 — the simulation kernel's own cost
 
-**On hold since 2026-12-28.** Verilator runs the C64's netlist about nine times faster than
-Jacquard on one thread, and the steps below can't close that. See
+**Order changed 2026-12-28.** Specialised kernels come first, because they gain the most for the
+least risk. The [kernel cost spike](../architecture/decisions/spikes/kernel-cost.md) shows where
+the time goes on four designs:
+
+1. **Compile timing and X out of runs that don't use them.**
+   [Decision 0029](../architecture/decisions/0029-specialised-kernels-for-timing-and-x.md)
+   (Proposed). It takes 36% off the C64's stage kernels, 31% off Rocket, 14% off NVDLA and 12%
+   off Gemmini on the M4 Pro. Both features stay.
+   - Add `TIMING` and `XPROP` to `csrc/kernel_v1_impl.cuh` as template parameters, and to
+     `csrc/kernel_v1.metal` as function constants.
+   - Choose the variant in one place per backend, for `sim` and `cosim`.
+   - Test each of the four combinations against today's kernel with the feature really on: X-masks,
+     arrivals and violation events must be identical.
+   - Record CUDA and HIP build time and binary size before and after.
+2. **Read less script per stage.** Each boomerang stage reads 20 KB whatever it holds. Leaving
+   those reads out halves Rocket and NVDLA on the M4 Pro and takes three quarters off Gemmini.
+   35–60% of the shuffle entries are zero. Start with a spike on a smaller format, and on reading
+   two stages ahead. A format change needs its own decision.
+3. **The steps below**, which mostly help the C64.
+
+These steps don't catch Verilator on the M4 Pro by themselves. See
 [Against Verilator](#against-verilator-2026-12-28).
 
 The Phase 2 spike ([Metal grid barrier](../architecture/decisions/spikes/metal-grid-barrier.md))
@@ -187,13 +206,9 @@ in the three small kernels, and about 8 µs in the rest of the stage kernels. St
   only fewer.
 - **Single-threadgroup persistent kernel** as an opt-in for
   one-partition designs. Untested.
-- **Later: a kernel variant without timing and X work.** Cosim needs arrival tracking
-  and X-propagation, so the steps above keep both. A variant for runs with both off is
-  worth revisiting after them. A prototype took the C64 from 33.2 to 23.6 µs/edge with
-  identical output ([Results](#hardware-profile-and-kernel-variants-2026-12-27)).
 
-**Exit:** C64 edges/s against Phase 1, measured on a quiet machine;
-equivalence unchanged.
+**Exit:** C64 edges/s against Phase 1, and Rocket, NVDLA and Gemmini cycles/s, measured on a
+quiet machine; equivalence unchanged.
 
 ### Phase 5 — traces from checkpoints, not per-edge snapshots
 
@@ -355,7 +370,8 @@ Each lands as a Proposed record before the code that implements it.
 |---|---|---|
 | Peripherals single-sourced in a portable C++ header; restricted Rust generates it later | 3 | Amends [Decision 0017](../architecture/decisions/0017-cosim-execution-model.md) Tier 3 |
 | Keep dependent dispatches on Metal; merge the small kernels; no multi-threadgroup persistent kernel | 4 | [Decision 0026](../architecture/decisions/0026-metal-cosim-dependent-dispatches.md), Accepted (partial) |
-| Selecting a kernel variant without timing and X work, if revisited | 4 | New record |
+| Kernels specialised for timing and X-propagation | 4 | [Decision 0029](../architecture/decisions/0029-specialised-kernels-for-timing-and-x.md), Proposed |
+| A smaller script format, if the spike supports one | 4 | New record; amends [Decision 0015](../architecture/decisions/0015-boomerang-execution-model.md) |
 | Single-threadgroup persistent kernel, if built | 4 | New record |
 | Traces from checkpoints and replay; live consumers become GPU device models | 5 | New record; narrows [Decision 0022](../architecture/decisions/0022-flow-controlled-io.md)'s per-tap projection to a fallback |
 | Clocks made inside the design come from design state, not the scheduler | 7 | [Decision 0027](../architecture/decisions/0027-internal-clocks-from-design-state.md), Accepted |

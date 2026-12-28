@@ -9,7 +9,8 @@ copies of the C64 on the GPU match about one Verilator thread.
 
 Two causes stand out. Jacquard's kernel does timing and X work even when both are off, which
 costs about 40% against GEM's original kernel on Rocket and NVDLA. On Gemmini the script
-probably outgrows the GPU's caches, and memory bandwidth sets the speed.
+outgrows the GPU's caches, and memory bandwidth sets the speed. [Kernel cost](kernel-cost.md)
+confirms both.
 
 Verilator was given the same gate-level netlists as Jacquard. It checks neither timing nor
 X-propagation, and Jacquard ran with both switched off.
@@ -60,9 +61,9 @@ vendor's peak bandwidth gives a floor for a GPU that caches none of it:
 | Gemmini | 37.9–39.5 MB | 145 µs | 85 µs |
 
 Gemmini runs within 6% of the floor on the 5060 Ti with either kernel, and within 31% on the
-M4 Pro. Rocket and NVDLA beat it, so part of their scripts must come from cache. This fits a
-bandwidth limit but doesn't prove one: no hardware counters were read. If it holds, a smaller
-script would speed up large designs more than a faster kernel would.
+M4 Pro. Rocket and NVDLA beat it, so part of their scripts must come from cache. [Kernel
+cost](kernel-cost.md) tests this directly: reading Gemmini's script takes 95% of its time on both
+GPUs.
 
 **Against the paper.** Its Table II speeds as time per clock cycle:
 

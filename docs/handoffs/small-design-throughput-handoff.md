@@ -16,8 +16,13 @@ declaring them in `clocks[]`, and #274 the false mismatches from `--check-with-c
 
 ## Next session should pick up
 
-**Decide with Rob whether to plan a compiled CPU backend.** Rob agreed on 2026-12-28 to put
-Phase 4 on hold and measure first. Both measurements are done and went against the GPU; see
+**Build specialised kernels**, once Rob approves
+[Decision 0029](../architecture/decisions/0029-specialised-kernels-for-timing-and-x.md). Rob moved
+them to the front of Phase 4 on 2026-12-28. The plan's Phase 4 has the steps, and
+[kernel cost](../architecture/decisions/spikes/kernel-cost.md) has the evidence and a generator
+that already makes the edits. After that comes a spike on a smaller script format.
+
+**Still open: whether to plan a compiled CPU backend.** Two measurements went against the GPU; see
 [the spike](../architecture/decisions/spikes/size-crossover.md).
 
 - **Design size:** 8-thread Verilator beat Jacquard's GPU time on Rocket (14 against 33 µs per
@@ -65,12 +70,12 @@ Answered in [the spike](../architecture/decisions/spikes/size-crossover.md).
   against 14 on the M4 Pro.
 - **Jacquard does more work.** Rob pointed out that the core is GEM's, plus the Metal port,
   timing and X. On an RTX 5060 Ti, GEM's original kernel runs the same scripts in 11.6 µs on
-  Rocket and 11.9 on NVDLA. Jacquard's takes 16.7 and 16.8 with timing and X switched off.
+  Rocket and 11.9 on NVDLA. Jacquard's takes 16.7 and 16.8 with timing and X switched off, and
+  matches GEM's once they are compiled out.
 - **Its A100 has more memory bandwidth.** Gemmini's script is about 39 MB, and reading it once
-  per cycle nearly fills the 5060 Ti's peak bandwidth. That's a likely limit, not a proven one.
+  per cycle takes 95% of the run on the 5060 Ti.
 
-Two ideas follow, neither started: skip the timing and X work when both are off, and shrink the
-script. The first needs a decision record, and Rob wants both features kept.
+The Metal port isn't a cause: the M4 Pro is slower than the 5060 Ti by less than its arithmetic is.
 
 The source, data and logs are in `~/jacquard-bench` on `nvidia1` (5.3 GB).
 
@@ -98,10 +103,9 @@ $K/jacquard cosim --config $K/c64_raster.json \
 
 ## Other open work
 
-1. Phase 4, on hold: merge the small kernels into one dispatch (Decision 0026). The prototype
+1. The rest of Phase 4: merge the small kernels into one dispatch (Decision 0026). The prototype
    took the C64 from 33.5 to 32.0 µs/edge, before edge skipping. It is on the local branch
-   `spike/kernel-variants` (not pushed). Keep timing and X work in the kernel: Rob wants
-   both, so the variant without them comes last.
+   `spike/kernel-variants` (not pushed).
 2. Phase 7: split the `clk_pad` logic, 1,132 of 26,423 gates.
 3. Phase 3 steps 2–3 (UART, bus trace) and the Phase 5 replay half, which must allow a
    different set of traced nets from the run that saved the checkpoint.
