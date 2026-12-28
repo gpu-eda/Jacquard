@@ -1,0 +1,416 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Cuts an AIG into chunks, and lays out the state they share.
+//!
+//! Gates are ordered depth first from the flops, then cut into chunks. A value
+//! used only inside its chunk stays in a register. The rest get a slot in the
+//! state: flops first, then other sources, then shared gates.
+
+use crate::aig::{DriverType, RAMBlock, AIG};
+use crate::aigpdk::AIGPDK_SRAM_ADDR_WIDTH;
+use crate::flatten::FlattenedScriptV1;
+use std::ops::Range;
+
+/// Gates per chunk. Smaller chunks skip more idle logic but share more values.
+const CHUNK_GATES: usize = 200;
+/// An enable that at least this many flops share is a clock domain.
+const DOMAIN_FLOPS: usize = 64;
+/// Marks a pin that has no slot, or a state bit that has none.
+pub const NONE: u32 = u32::MAX;
+
+/// A slot and an inversion flag, encoded like an AIG operand: `slot << 1 | invert`.
+pub type SlotIv = u32;
+
+/// Shared gates that wake the same users when any of them changes.
+pub struct StoreGroup {
+    pub pins: Vec<usize>,
+    pub wakes: Vec<u32>,
+}
+
+/// Computes a flop's next value.
+pub struct NextValue {
+    pub flop: u32,
+    pub d_iv: usize,
+    /// `(enable, own output pin)` for a flop outside any clock domain, which
+    /// holds its value while the enable is low.
+    pub hold: Option<(usize, usize)>,
+}
+
+#[derive(Default)]
+pub struct Chunk {
+    /// `(pin, operand, operand)` in topological order.
+    pub gates: Vec<(usize, usize, usize)>,
+    pub stores: Vec<StoreGroup>,
+    pub next: Vec<NextValue>,
+}
+
+/// Consecutive flops computed by one chunk in one domain.
+pub struct FlopRange {
+    pub flops: Range<usize>,
+    /// Index into [`Plan::domains`], or its length if the flops always commit.
+    pub domain: usize,
+}
+
+pub struct Ram {
+    pub read_addr: [SlotIv; AIGPDK_SRAM_ADDR_WIDTH],
+    pub read_en: SlotIv,
+    /// Slots, or [`NONE`] for an unconnected bit.
+    pub read_data: [u32; 32],
+    pub write_addr: [SlotIv; AIGPDK_SRAM_ADDR_WIDTH],
+    pub write_en: [SlotIv; 32],
+    pub write_data: [SlotIv; 32],
+}
+
+/// One 32-bit word of outputs in the state buffer.
+pub struct OutputWord {
+    pub word: usize,
+    pub bits: Vec<(SlotIv, u32)>,
+}
+
+/// What the code generator needs. The model doesn't, so it can be dropped once
+/// the code exists.
+pub struct Program {
+    pub chunks: Vec<Chunk>,
+    /// Chunk that computes each gate, [`NONE`] for anything else.
+    pub chunk_of: Vec<u32>,
+    /// Slot of each pin, [`NONE`] if it's only used inside its chunk.
+    pub slot_of: Vec<u32>,
+}
+
+/// The layout of the state, and what wakes what.
+pub struct Plan {
+    pub num_slots: usize,
+    pub num_flops: usize,
+    pub num_gates: usize,
+    pub ranges: Vec<FlopRange>,
+    /// The part of `ranges` that each chunk computes.
+    pub chunk_ranges: Vec<Range<usize>>,
+    /// Enable of each clock domain.
+    pub domains: Vec<SlotIv>,
+    /// Users of source slot `s` are `wake_items[wake_start[s]..wake_start[s + 1]]`.
+    pub wake_start: Vec<u32>,
+    pub wake_items: Vec<u32>,
+    /// Slot fed by each bit of the state buffer's input words, or [`NONE`].
+    pub input_slots: Vec<u32>,
+    pub rams: Vec<Ram>,
+    pub outputs: Vec<OutputWord>,
+    /// Wake flags cover the chunks, then the RAMs, then the output words.
+    pub ram_wake_base: usize,
+    pub output_wake_base: usize,
+    pub num_wakes: usize,
+}
+
+/// Depth-first topological order of the gates that `roots` depend on.
+fn order_gates(aig: &AIG, roots: &[usize]) -> Vec<usize> {
+    let mut seen = vec![false; aig.drivers.len()];
+    let mut order = Vec::new();
+    let mut stack = Vec::new();
+    for &root in roots {
+        stack.push((root, false));
+        while let Some((pin, inputs_done)) = stack.pop() {
+            if inputs_done {
+                order.push(pin);
+                continue;
+            }
+            let DriverType::AndGate(a, b) = aig.drivers[pin] else {
+                continue;
+            };
+            if std::mem::replace(&mut seen[pin], true) {
+                continue;
+            }
+            stack.extend([(pin, true), (b >> 1, false), (a >> 1, false)]);
+        }
+    }
+    order
+}
+
+fn ram_inputs(ram: &RAMBlock) -> impl Iterator<Item = usize> + '_ {
+    std::iter::once(ram.port_r_en_iv)
+        .chain(ram.port_r_addr_iv)
+        .chain(ram.port_w_addr_iv)
+        .chain(ram.port_w_wr_en_iv)
+        .chain(ram.port_w_wr_data_iv)
+}
+
+/// The distinct users of each pin, in ascending order.
+struct Users {
+    start: Vec<u32>,
+    items: Vec<u32>,
+}
+
+impl Users {
+    /// `pairs` are `(pin, user)`, with the users in ascending order.
+    fn new(pairs: &[(u32, u32)], num_pins: usize) -> Self {
+        assert!(pairs.is_sorted_by_key(|&(_, user)| user));
+        // A pin's repeats of one user are consecutive among that pin's pairs.
+        let mut last = vec![NONE; num_pins];
+        let mut start = vec![0u32; num_pins + 1];
+        for &(pin, user) in pairs {
+            if std::mem::replace(&mut last[pin as usize], user) != user {
+                start[pin as usize + 1] += 1;
+            }
+        }
+        for pin in 0..num_pins {
+            start[pin + 1] += start[pin];
+        }
+        let mut items = vec![0; start[num_pins] as usize];
+        let mut fill = start.clone();
+        last.fill(NONE);
+        for &(pin, user) in pairs {
+            if std::mem::replace(&mut last[pin as usize], user) != user {
+                items[fill[pin as usize] as usize] = user;
+                fill[pin as usize] += 1;
+            }
+        }
+        Self { start, items }
+    }
+
+    fn of(&self, pin: usize) -> &[u32] {
+        &self.items[self.start[pin] as usize..self.start[pin + 1] as usize]
+    }
+}
+
+impl Plan {
+    /// Plan the logic behind the script's outputs, the flops and the RAMs.
+    /// `script` gives only the place of each input and output in the state buffer.
+    pub fn new(aig: &AIG, script: &FlattenedScriptV1) -> (Self, Program) {
+        let num_pins = aig.drivers.len();
+        let mut outputs: Vec<(usize, u32)> =
+            script.output_map.iter().map(|(&iv, &p)| (iv, p)).collect();
+        outputs.sort_unstable_by_key(|&(_, pos)| pos);
+
+        let mut roots = Vec::new();
+        for flop in aig.dffs.values() {
+            roots.extend([flop.d_iv >> 1, flop.en_iv >> 1]);
+        }
+        for ram in aig.srams.values() {
+            roots.extend(ram_inputs(ram).map(|iv| iv >> 1));
+        }
+        roots.extend(outputs.iter().map(|&(iv, _)| iv >> 1));
+        let order = order_gates(aig, &roots);
+
+        let mut chunk_of = vec![NONE; num_pins];
+        // Flops need a chunk to compute them, even in a design without gates.
+        let mut chunks: Vec<Chunk> = Vec::new();
+        chunks.resize_with(order.len().div_ceil(CHUNK_GATES).max(1), Chunk::default);
+        for (c, pins) in order.chunks(CHUNK_GATES).enumerate() {
+            for &pin in pins {
+                let DriverType::AndGate(a, b) = aig.drivers[pin] else {
+                    unreachable!("only gates are ordered")
+                };
+                chunk_of[pin] = c as u32;
+                chunks[c].gates.push((pin, a, b));
+            }
+        }
+
+        // Clock domains: the enables that many flops share.
+        let mut enables: Vec<usize> = aig.dffs.values().map(|f| f.en_iv).collect();
+        enables.sort_unstable();
+        let domain_ivs: Vec<usize> = enables
+            .chunk_by(|a, b| a == b)
+            .filter(|same| same.len() >= DOMAIN_FLOPS && same[0] > 1)
+            .map(|same| same[0])
+            .collect();
+        let always = domain_ivs.len();
+
+        // A flop's next value is computed where its data is, or its enable if that
+        // comes later. Flops are numbered by chunk, so a chunk's flops are together.
+        let gate_chunk = |iv: usize| match chunk_of[iv >> 1] {
+            NONE => 0,
+            c => c as usize,
+        };
+        let mut flops: Vec<(usize, usize, usize)> = aig
+            .dffs
+            .values()
+            .enumerate()
+            .map(|(i, f)| match domain_ivs.binary_search(&f.en_iv) {
+                Ok(domain) => (gate_chunk(f.d_iv), domain, i),
+                Err(_) => (gate_chunk(f.d_iv).max(gate_chunk(f.en_iv)), always, i),
+            })
+            .collect();
+        flops.sort_unstable();
+
+        let mut ranges: Vec<FlopRange> = Vec::new();
+        let mut chunk_ranges = Vec::with_capacity(chunks.len());
+        let mut at = 0;
+        for c in 0..chunks.len() {
+            let first = ranges.len();
+            while at < flops.len() && flops[at].0 == c {
+                let domain = flops[at].1;
+                let len = flops[at..]
+                    .iter()
+                    .take_while(|f| (f.0, f.1) == (c, domain))
+                    .count();
+                ranges.push(FlopRange {
+                    flops: at..at + len,
+                    domain,
+                });
+                at += len;
+            }
+            chunk_ranges.push(first..ranges.len());
+        }
+        assert_eq!(at, flops.len(), "every flop belongs to a chunk");
+
+        // Who has to run again when a pin changes. The run loop scans the chunks'
+        // flags eight at a time, so the next group starts on a multiple of eight.
+        let ram_wake_base = chunks.len().next_multiple_of(8);
+        let output_wake_base = ram_wake_base + aig.srams.len();
+        let mut pairs: Vec<(u32, u32)> = Vec::with_capacity(order.len() * 2);
+        // Pins read by something other than a chunk, which therefore need a slot.
+        let mut shared = vec![false; num_pins];
+        for (c, chunk) in chunks.iter_mut().enumerate() {
+            for &(_, a, b) in &chunk.gates {
+                pairs.extend([((a >> 1) as u32, c as u32), ((b >> 1) as u32, c as u32)]);
+            }
+            let Some(first) = ranges[chunk_ranges[c].clone()].first() else {
+                continue;
+            };
+            let last = &ranges[chunk_ranges[c].end - 1];
+            for (at, &(_, domain, i)) in flops[first.flops.start..last.flops.end].iter().enumerate()
+            {
+                let f = &aig.dffs[i];
+                let hold = (domain == always).then_some((f.en_iv, f.q));
+                pairs.push(((f.d_iv >> 1) as u32, c as u32));
+                if let Some((en_iv, _)) = hold {
+                    // A change of `q` alone can't change the result: it's either `d`
+                    // or `q` itself, which the last commit made equal.
+                    pairs.push(((en_iv >> 1) as u32, c as u32));
+                }
+                chunk.next.push(NextValue {
+                    flop: (first.flops.start + at) as u32,
+                    d_iv: f.d_iv,
+                    hold,
+                });
+            }
+        }
+        for (r, ram) in aig.srams.values().enumerate() {
+            for iv in ram_inputs(ram) {
+                pairs.push(((iv >> 1) as u32, (ram_wake_base + r) as u32));
+                shared[iv >> 1] = true;
+            }
+        }
+        let output_words: Vec<&[(usize, u32)]> =
+            outputs.chunk_by(|a, b| a.1 >> 5 == b.1 >> 5).collect();
+        for (w, bits) in output_words.iter().enumerate() {
+            for &(iv, _) in *bits {
+                pairs.push(((iv >> 1) as u32, (output_wake_base + w) as u32));
+                shared[iv >> 1] = true;
+            }
+        }
+        for &iv in &domain_ivs {
+            shared[iv >> 1] = true;
+        }
+        let users = Users::new(&pairs, num_pins);
+
+        // Slots: flops in commit order, then the other sources, then shared gates.
+        let mut slot_of = vec![NONE; num_pins];
+        for (slot, &(_, _, i)) in flops.iter().enumerate() {
+            let q = aig.dffs[i].q;
+            assert!(matches!(aig.drivers[q], DriverType::DFF(_)));
+            assert_eq!(slot_of[q], NONE, "two flops drive aigpin {q}");
+            slot_of[q] = slot as u32;
+        }
+        let mut num_slots = flops.len();
+        let mut source_pins: Vec<usize> = flops.iter().map(|&(_, _, i)| aig.dffs[i].q).collect();
+        let mut input_slots = vec![NONE; script.input_layout.len()];
+        for (pin, driver) in aig.drivers.iter().enumerate() {
+            match driver {
+                DriverType::AndGate(..) => continue,
+                // A flop with both Q and Q_N connected leaves behind a pin that no
+                // flop drives. It gets no slot, so using it is an error.
+                DriverType::DFF(_) => continue,
+                DriverType::InputPort(_) | DriverType::InputClockFlag(..) => {
+                    if let Some(&pos) = script.input_map.get(&pin) {
+                        input_slots[pos as usize] = num_slots as u32;
+                    }
+                }
+                DriverType::SRAM(_) | DriverType::Tie0 => {}
+            }
+            slot_of[pin] = num_slots as u32;
+            source_pins.push(pin);
+            num_slots += 1;
+        }
+        let mut wake_start = vec![0u32];
+        let mut wake_items = Vec::new();
+        for &pin in &source_pins {
+            wake_items.extend_from_slice(users.of(pin));
+            wake_start.push(wake_items.len() as u32);
+        }
+
+        for (c, chunk) in chunks.iter_mut().enumerate() {
+            let mut stores: Vec<(&[u32], usize)> = Vec::new();
+            for &(pin, ..) in &chunk.gates {
+                // Its own chunk comes first if it's there, as the others are later.
+                let all = users.of(pin);
+                let wakes = all.strip_prefix(&[c as u32]).unwrap_or(all);
+                if !wakes.is_empty() || shared[pin] {
+                    assert!(
+                        wakes.first().is_none_or(|&u| u > c as u32),
+                        "a gate can only wake a later chunk"
+                    );
+                    slot_of[pin] = num_slots as u32;
+                    num_slots += 1;
+                    stores.push((wakes, pin));
+                }
+            }
+            stores.sort();
+            chunk.stores = stores
+                .chunk_by(|a, b| a.0 == b.0)
+                .map(|group| StoreGroup {
+                    pins: group.iter().map(|&(_, pin)| pin).collect(),
+                    wakes: group[0].0.to_vec(),
+                })
+                .collect();
+        }
+
+        let slot_iv = |iv: usize| -> SlotIv {
+            let slot = slot_of[iv >> 1];
+            assert_ne!(slot, NONE, "aigpin {} has no slot", iv >> 1);
+            slot << 1 | (iv & 1) as u32
+        };
+        let rams = aig
+            .srams
+            .values()
+            .map(|ram| Ram {
+                read_addr: ram.port_r_addr_iv.map(slot_iv),
+                read_en: slot_iv(ram.port_r_en_iv),
+                read_data: ram.port_r_rd_data.map(|pin| match pin {
+                    0 | usize::MAX => NONE,
+                    pin => slot_of[pin],
+                }),
+                write_addr: ram.port_w_addr_iv.map(slot_iv),
+                write_en: ram.port_w_wr_en_iv.map(slot_iv),
+                write_data: ram.port_w_wr_data_iv.map(slot_iv),
+            })
+            .collect();
+        let outputs: Vec<OutputWord> = output_words
+            .iter()
+            .map(|bits| OutputWord {
+                word: (bits[0].1 >> 5) as usize,
+                bits: bits.iter().map(|&(iv, p)| (slot_iv(iv), p & 31)).collect(),
+            })
+            .collect();
+
+        let plan = Plan {
+            num_slots,
+            num_flops: flops.len(),
+            num_gates: order.len(),
+            domains: domain_ivs.iter().map(|&iv| slot_iv(iv)).collect(),
+            num_wakes: output_wake_base + outputs.len(),
+            ranges,
+            chunk_ranges,
+            wake_start,
+            wake_items,
+            input_slots,
+            rams,
+            outputs,
+            ram_wake_base,
+            output_wake_base,
+        };
+        let program = Program {
+            chunks,
+            chunk_of,
+            slot_of,
+        };
+        (plan, program)
+    }
+}

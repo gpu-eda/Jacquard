@@ -123,12 +123,9 @@ pub struct FlattenedScriptV1 {
     /// part indices as given in construction.
     pub stages_blocks_parts: Vec<Vec<Vec<usize>>>,
     /// Maps from assertion cell IDs to their condition positions in state.
-    /// Each entry is (cell_id, state_bit_position, message_id, control_type).
-    /// control_type: None = assertion, Some(Stop) = $stop, Some(Finish) = $finish
-    pub assertion_positions: Vec<(usize, u32, u32, Option<crate::aig::SimControlType>)>,
+    pub assertion_positions: Vec<AssertionPosition>,
     /// Maps from display cell IDs to their enable positions and format info.
-    /// Each entry is (cell_id, enable_pos, format_string, arg_positions, arg_widths).
-    pub display_positions: Vec<(usize, u32, String, Vec<u32>, Vec<u32>)>,
+    pub display_positions: Vec<DisplayPosition>,
 
     // === Timing Analysis Fields ===
     /// Path delays and per-flop checks. `None` until timing is loaded.
@@ -908,6 +905,83 @@ impl FlatteningPart {
     }
 }
 
+/// (cell_id, state_bit_position, message_id, control_type).
+/// control_type: None = assertion, Some(Stop) = $stop, Some(Finish) = $finish
+pub type AssertionPosition = (usize, u32, u32, Option<crate::aig::SimControlType>);
+/// (cell_id, enable_pos, format_string, arg_positions, arg_widths).
+pub type DisplayPosition = (usize, u32, String, Vec<u32>, Vec<u32>);
+
+/// Where each assertion and simulation-control condition is in the state.
+fn assertion_positions(aig: &AIG, output_map: &IndexMap<usize, u32>) -> Vec<AssertionPosition> {
+    let positions: Vec<_> = aig
+        .simcontrols
+        .iter()
+        .filter_map(|(&cell_id, ctrl)| {
+            // Get the position of the condition in the output state
+            output_map
+                .get(&ctrl.condition_iv)
+                .map(|&pos| (cell_id, pos, ctrl.message_id, ctrl.control_type))
+        })
+        .collect();
+
+    if !positions.is_empty() {
+        clilog::info!("Found {} assertion/simcontrol nodes", positions.len());
+        for &(cell_id, pos, msg_id, ctrl_type) in &positions {
+            clilog::debug!(
+                "  Assertion: cell={}, pos={} (word={}, bit={}), msg_id={}, type={:?}",
+                cell_id,
+                pos,
+                pos >> 5,
+                pos & 31,
+                msg_id,
+                ctrl_type
+            );
+        }
+    }
+    positions
+}
+
+/// Where each `$display` enable and its arguments are in the state.
+fn display_positions(aig: &AIG, output_map: &IndexMap<usize, u32>) -> Vec<DisplayPosition> {
+    let positions: Vec<_> = aig
+        .displays
+        .iter()
+        .filter_map(|(&cell_id, disp)| {
+            output_map.get(&disp.enable_iv).map(|&enable_pos| {
+                // Get positions for all argument signals
+                let arg_positions: Vec<u32> = disp
+                    .args_iv
+                    .iter()
+                    .filter_map(|&arg_iv| output_map.get(&arg_iv).copied())
+                    .collect();
+                (
+                    cell_id,
+                    enable_pos,
+                    disp.format.clone(),
+                    arg_positions,
+                    disp.arg_widths.clone(),
+                )
+            })
+        })
+        .collect();
+
+    if !positions.is_empty() {
+        clilog::info!("Found {} display nodes", positions.len());
+        for (cell_id, pos, format, arg_pos, _) in &positions {
+            clilog::debug!(
+                "  Display: cell={}, enable_pos={} (word={}, bit={}), format='{}', args={:?}",
+                cell_id,
+                pos,
+                pos >> 5,
+                pos & 31,
+                format,
+                arg_pos
+            );
+        }
+    }
+    positions
+}
+
 fn build_flattened_script_v1(
     aig: &AIG,
     stageds: &[&StagedAIG],
@@ -1124,73 +1198,8 @@ fn build_flattened_script_v1(
         blocks_data.len()
     );
 
-    // Build assertion_positions from simcontrols
-    let assertion_positions: Vec<_> = aig
-        .simcontrols
-        .iter()
-        .filter_map(|(&cell_id, ctrl)| {
-            // Get the position of the condition in the output state
-            output_map
-                .get(&ctrl.condition_iv)
-                .map(|&pos| (cell_id, pos, ctrl.message_id, ctrl.control_type))
-        })
-        .collect();
-
-    if !assertion_positions.is_empty() {
-        clilog::info!(
-            "Found {} assertion/simcontrol nodes",
-            assertion_positions.len()
-        );
-        for &(cell_id, pos, msg_id, ctrl_type) in &assertion_positions {
-            clilog::debug!(
-                "  Assertion: cell={}, pos={} (word={}, bit={}), msg_id={}, type={:?}",
-                cell_id,
-                pos,
-                pos >> 5,
-                pos & 31,
-                msg_id,
-                ctrl_type
-            );
-        }
-    }
-
-    // Build display_positions from displays
-    let display_positions: Vec<_> = aig
-        .displays
-        .iter()
-        .filter_map(|(&cell_id, disp)| {
-            output_map.get(&disp.enable_iv).map(|&enable_pos| {
-                // Get positions for all argument signals
-                let arg_positions: Vec<u32> = disp
-                    .args_iv
-                    .iter()
-                    .filter_map(|&arg_iv| output_map.get(&arg_iv).copied())
-                    .collect();
-                (
-                    cell_id,
-                    enable_pos,
-                    disp.format.clone(),
-                    arg_positions,
-                    disp.arg_widths.clone(),
-                )
-            })
-        })
-        .collect();
-
-    if !display_positions.is_empty() {
-        clilog::info!("Found {} display nodes", display_positions.len());
-        for (cell_id, pos, format, arg_pos, _) in &display_positions {
-            clilog::debug!(
-                "  Display: cell={}, enable_pos={} (word={}, bit={}), format='{}', args={:?}",
-                cell_id,
-                pos,
-                pos >> 5,
-                pos & 31,
-                format,
-                arg_pos
-            );
-        }
-    }
+    let assertion_positions = assertion_positions(aig, &output_map);
+    let display_positions = display_positions(aig, &output_map);
 
     // === X-Propagation: Partition Classification ===
     let xprop_enabled = x_capable_pins.is_some();
@@ -1352,6 +1361,57 @@ impl FlattenedScriptV1 {
             size += self.reg_io_state_size;
         }
         size
+    }
+
+    /// A layout of the state buffer without a program, for the compiled CPU
+    /// backend: the inputs, then the nets that something outside the design reads.
+    ///
+    /// Flops and RAMs get no position, because that backend keeps its own state.
+    pub fn io_only(aig: &AIG, input_layout: Vec<usize>) -> Self {
+        let input_map = input_layout
+            .iter()
+            .enumerate()
+            .map(|(pos, &pin)| (pin, pos as u32))
+            .collect();
+        let first_output = input_layout.len().div_ceil(32) as u32 * 32;
+        let mut output_map = IndexMap::new();
+        let conditions = aig.simcontrols.values().map(|c| c.condition_iv);
+        let displays = aig
+            .displays
+            .values()
+            .filter(|d| d.enable_iv != 0)
+            .flat_map(|d| std::iter::once(d.enable_iv).chain(d.args_iv.iter().copied()));
+        for iv in aig
+            .primary_outputs
+            .iter()
+            .copied()
+            .filter(|&iv| iv > 1)
+            .chain(conditions.filter(|&iv| iv != 0))
+            .chain(displays)
+        {
+            let pos = first_output + output_map.len() as u32;
+            output_map.entry(iv).or_insert(pos);
+        }
+        let state_bits = first_output + output_map.len() as u32;
+        FlattenedScriptV1 {
+            num_blocks: 0,
+            num_major_stages: 0,
+            blocks_start: Vec::new().into(),
+            blocks_data: Vec::new().into(),
+            reg_io_state_size: state_bits.div_ceil(32),
+            sram_storage_size: 0,
+            sram_cell_storage_offsets: IndexMap::new(),
+            input_layout,
+            input_map,
+            assertion_positions: assertion_positions(aig, &output_map),
+            display_positions: display_positions(aig, &output_map),
+            output_map,
+            stages_blocks_parts: Vec::new(),
+            path_timing: None,
+            xprop_enabled: false,
+            partition_x_capable: Vec::new(),
+            xprop_state_offset: 0,
+        }
     }
 
     /// build a flattened script.

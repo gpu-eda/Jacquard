@@ -198,6 +198,24 @@ changed flops with two bit masks per state word when a run asks for violations.
 `scripts/ci/kernel_variant_check.sh` checks on each GPU that the two versions agree on values, that a
 timing report changes nothing, and that the violations and arrival times are the expected ones.
 
+## The compiled CPU backend
+
+`jacquard sim --backend cpu` doesn't use the script. `src/compiled/` turns the AIG straight into
+machine code ([Decision 0030](decisions/0030-compiled-cpu-backend.md)), so it needs no staging or
+partitioning. Its `FlattenedScriptV1` comes from `io_only` and holds only the places of inputs and
+outputs in the state buffer, which the VCD code shares with the GPU backends.
+
+- **Chunks.** `plan.rs` orders the gates depth first from the flops and cuts them into chunks of 200.
+  A chunk runs only if one of its inputs changed. RAMs and output words are woken the same way.
+- **Clock domains.** An enable shared by 64 or more flops only decides when they update. It wakes no
+  logic, so an idle clock edge is cheap.
+- **Code.** `codegen.rs` compiles each chunk with Cranelift, in parallel. `plan.rs` knows nothing about
+  Cranelift, so another code generator could be added.
+
+It runs on one thread, in two states, without timing checks. Tests compare it with a plain AIG
+interpreter on random designs, and CI compares its VCDs with each GPU backend's. A flop whose data
+input is constant 1 reads 1 after its first enabled edge, where the GPU script holds it at 0.
+
 ## Selective X-propagation
 
 By default the engine is two-state: uninitialised DFF and SRAM outputs resolve to 0,
@@ -276,5 +294,6 @@ Decided but not yet built:
   X-propagation: partition-level four-state simulation behind `--xprop`.
 - [Decision 0029](decisions/0029-specialised-kernels-for-timing-and-x.md) — kernels specialised for
   timing and X-propagation.
+- [Decision 0030](decisions/0030-compiled-cpu-backend.md) — the CPU backend compiled from the AIG.
 - [Decision 0031](decisions/0031-arrival-times-computed-once.md) — arrival times are computed on
   the host, which left X-propagation as the only switch.

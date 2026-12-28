@@ -11,6 +11,11 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Added
 
+- **`jacquard sim --backend cpu`.** Compiles a gate-level design to machine code and runs it
+  on one CPU thread, with no GPU, compiler or partitioning. It skips logic whose inputs
+  haven't changed, so it suits small or mostly idle designs. On an M4 Pro a cycle of the
+  Rocket benchmark takes 1.7 µs. It doesn't support `--xprop`, `--timed` or the timing
+  checks yet, and says so. `NUM_BLOCKS` isn't needed. See Decision 0030.
 - **Video frames from cosim.** `raster_sinks` in `sim_config.json` assembles frames from a
   design's pixel strobe, sync and data nets on the GPU. Each frame goes to a UNIX socket, a
   log of checksums, or both, and `scripts/raster_view.py` shows them live. Unlike a signal
@@ -64,6 +69,9 @@ the public contracts in `docs/release-process.md` follow stricter rules).
   condition one bit away from where the GPU wrote it, so an assertion could fail
   silently, or a message go missing. An output that was also a `$display` argument
   had wrong values in the VCD.
+- **CUDA and HIP `sim` report events as Metal does.** Messages and assertion failures now come
+  in cycle order, `$finish` ends the report, and the total has the same wording. Before, all
+  messages came first, and events after a `$finish` were still reported.
 - **Clocks missing from `clocks[]` are reported.** Cosim now warns that such a clock never
   ticks. Before, it said nothing, or stopped with an index error, depending on the order of
   the clocks in the netlist.

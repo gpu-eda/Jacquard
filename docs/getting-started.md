@@ -58,6 +58,10 @@ That `MATCH` is your "Jacquard runs on this machine" checkpoint. The last
 argument, `1`, is `NUM_BLOCKS` — always `1` for Metal; on CUDA/HIP set it to 2×
 your GPU's SM/CU count.
 
+**No GPU?** Build without a GPU feature (`cargo build -r --bin jacquard`) and replace the `1` with
+`--backend cpu`. This compiles the design to machine code and runs it on one CPU thread. It's often
+the faster choice for a small or mostly idle design. It doesn't support X-propagation or timing yet.
+
 ---
 
 ## Tier 2 — A reactive testbench (`cosim`)

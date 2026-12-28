@@ -50,6 +50,8 @@ echo "::endgroup::"
 
 echo "::group::[$PREFIX] assertions and \$display"
 bash scripts/ci/sim_event_check.sh
+bash scripts/ci/sim_event_check.sh --backend cpu
+bash scripts/ci/sim_backend_check.sh
 echo "::endgroup::"
 
 # #104: exercise the timed path (timed launcher + EventBuffer drain + report

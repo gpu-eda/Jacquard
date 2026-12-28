@@ -383,12 +383,9 @@ fn synth_input(design: &Path, d: &InputDispatch) -> anyhow::Result<PathBuf> {
     }
 }
 
-/// Load a design through the full pipeline: netlist → AIG → staged → script.
-///
-/// Detects cell library (AIGPDK, SKY130, or GF180MCU), loads display info
-/// from JSON, builds the flattened script, and optionally loads SDF timing
-/// data.
-pub fn load_design(args: &DesignArgs) -> LoadedDesign {
+/// Load the netlist and register everything that needs a place in the state:
+/// traced signals, extra observables and `$display` formats.
+fn load_aig(args: &DesignArgs) -> (NetlistDB, AIG, PathBuf) {
     let (netlistdb, mut aig) = build_netlist_and_aig(
         &args.netlist_verilog,
         args.top_module.as_deref(),
@@ -458,6 +455,40 @@ pub fn load_design(args: &DesignArgs) -> LoadedDesign {
             }
         }
     }
+    (netlistdb, aig, json_path)
+}
+
+/// Every primary input and clock flag, in state-buffer order.
+fn input_layout(aig: &AIG) -> Vec<usize> {
+    let mut input_layout = Vec::new();
+    for (i, driv) in aig.drivers.iter().enumerate() {
+        if let DriverType::InputPort(_) | DriverType::InputClockFlag(_, _) = driv {
+            input_layout.push(i);
+        }
+    }
+    input_layout
+}
+
+/// Load a design for the compiled CPU backend, which needs no partitions. The
+/// script holds only the layout of the inputs and outputs.
+pub fn load_design_io_only(args: &DesignArgs) -> LoadedDesign {
+    let (netlistdb, aig, json_path) = load_aig(args);
+    let script = FlattenedScriptV1::io_only(&aig, input_layout(&aig));
+    LoadedDesign {
+        netlistdb,
+        aig,
+        script,
+        json_path,
+    }
+}
+
+/// Load a design through the full pipeline: netlist → AIG → staged → script.
+///
+/// Detects cell library (AIGPDK, SKY130, or GF180MCU), loads display info
+/// from JSON, builds the flattened script, and optionally loads SDF timing
+/// data.
+pub fn load_design(args: &DesignArgs) -> LoadedDesign {
+    let (netlistdb, aig, json_path) = load_aig(args);
 
     let stageds = build_staged_aigs(&aig, &args.level_split);
 
@@ -470,12 +501,7 @@ pub fn load_design(args: &DesignArgs) -> LoadedDesign {
             .collect::<Vec<_>>()
     );
 
-    let mut input_layout = Vec::new();
-    for (i, driv) in aig.drivers.iter().enumerate() {
-        if let DriverType::InputPort(_) | DriverType::InputClockFlag(_, _) = driv {
-            input_layout.push(i);
-        }
-    }
+    let input_layout = input_layout(&aig);
 
     let staged_refs: Vec<_> = stageds.iter().map(|(_, _, staged)| staged).collect();
     let parts_refs: Vec<_> = parts_in_stages.iter().map(|ps| ps.as_slice()).collect();
