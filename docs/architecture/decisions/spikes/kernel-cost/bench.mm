@@ -51,6 +51,9 @@ int main(int argc, char **argv) { @autoreleasepool {
     }
     return sec * 1e6 / cycles; };
   auto med = [](std::vector<double> v) { std::sort(v.begin(), v.end()); return v[v.size() / 2]; };
+  if (argc > 5) {  // "save <file>": the states after today's kernel has run
+    run(ks[0], blocks, stages, cycles, 500); FILE *o = fopen(argv[5], "wb"); fwrite(states.contents, 4, h[7], o); fclose(o); return 0;
+  }
   if (argc > 4) {
     usize *st = (usize *)start.contents, big = 0; for (usize b = 0; b < blocks; ++b) if (st[b + 1] - st[b] > st[big + 1] - st[big]) big = b;
     usize at = st[big]; for (int i = 0; i < 200; ++i) st[i] = at;

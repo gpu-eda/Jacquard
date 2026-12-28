@@ -16,13 +16,22 @@ declaring them in `clocks[]`, and #274 the false mismatches from `--check-with-c
 
 ## Next session should pick up
 
-**Build specialised kernels.** Rob accepted
-[Decision 0029](../architecture/decisions/0029-specialised-kernels-for-timing-and-x.md) on
-2026-12-29, and moved them to the front of Phase 4 on 2026-12-28. The plan's Phase 4 has the steps, and
-[kernel cost](../architecture/decisions/spikes/kernel-cost.md) has the evidence and a generator
-that already makes the edits. After that comes a spike on a smaller script format.
+**Build the compiled CPU backend**, once Rob approves
+[Decision 0030](../architecture/decisions/0030-compiled-cpu-backend.md). Rob set the direction on
+2026-12-28: match Verilator on the CPU, with X and timing, before more GPU work. Start with Phase 1 of
+[its plan](../plans/compiled-cpu-backend.md). The
+[spike](../architecture/decisions/spikes/compiled-backend.md) has a working generator, and runs the
+C64 at 0.67 µs per edge without X and 2.7 with it.
 
-**Still open: whether to plan a compiled CPU backend.** Two measurements went against the GPU; see
+- **Fix the kernel's arrival times first if timing matters to anyone now.** They reset at every
+  boomerang stage, so they are too small and setup violations can be missed. The spike has the
+  evidence. No issue is filed yet.
+- **Find a busy workload.** Every benchmark here is nearly idle, and the CPU's lead depends on that.
+- **[Decision 0029](../architecture/decisions/0029-specialised-kernels-for-timing-and-x.md)**
+  (specialised GPU kernels) is still Proposed, and now comes after the CPU backend.
+- **Fault simulation is answered:** the CPU beat both GPUs.
+
+**Why the CPU.** Two earlier measurements went against the GPU; see
 [the spike](../architecture/decisions/spikes/size-crossover.md).
 
 - **Design size:** 8-thread Verilator beat Jacquard's GPU time on Rocket (14 against 33 µs per
@@ -33,6 +42,7 @@ that already makes the edits. After that comes a spike on a smaller script forma
 | C64 on the M4 Pro | µs/edge |
 |---|---|
 | Jacquard on Metal, post-CTS netlist | 23.0–23.1 |
+| Compiled from the AIG (spike), same netlist, 1 thread | 0.63 |
 | Verilator 5.054, same netlist, 1 thread | 2.4–2.5 |
 | Verilator, same netlist, 2 / 4 threads | 1.1 / 1.0–1.2 |
 | Verilator, RTL, 1 thread | 0.083 |
@@ -43,13 +53,6 @@ and raster models. The RTL's three frames, and the first frame of the 1, 2 and 4
 netlist builds, have the same CRCs as Jacquard's. Jacquard ran without timing or X
 checks, which Verilator doesn't offer. A GPU run was keeping one CPU core busy during
 the Verilator timings.
-
-**Proposal:** use Verilator on the RTL for speed and Jacquard for netlist checks with
-timing and X. A compiled CPU backend would generate code from the AIG, not the flattened
-script, whose 8192-bit shuffles suit a GPU. Verilator already covers plain functional runs, so
-the backend is worth building only if it keeps timing and X checks at a useful speed. Nobody
-has measured what those cost in compiled code, so test that first. The backend needs a plan
-and a Proposed decision before code.
 
 `docs/why-jacquard.md` could cite these numbers.
 

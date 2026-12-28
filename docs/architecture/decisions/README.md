@@ -110,6 +110,7 @@ retired as the records are reframed to the immutable model.*
 | [0027](0027-internal-clocks-from-design-state.md) | Clocks made inside the design come from design state | Accepted |
 | [0028](0028-skip-edges-that-change-no-flop.md) | Cosim skips edges that change no flop | Accepted (partial) |
 | [0029](0029-specialised-kernels-for-timing-and-x.md) | Kernels are specialised for timing and X-propagation | Accepted |
+| [0030](0030-compiled-cpu-backend.md) | A CPU backend compiled from the AIG | Proposed |
 
 ## How the decisions relate
 
