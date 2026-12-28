@@ -79,8 +79,11 @@ the paper's A100 on Rocket and NVDLA. On Gemmini the A100 is 2.3× faster, and i
 times the memory bandwidth.
 
 The comparison is loose. The paper used a Xeon Gold 6136, and Verilator 3.912 for NVDLA.
-`median` isn't one of its Rocket tests. It doesn't say whether Verilator ran RTL or gates. Its
-single-thread Gemmini is faster than the M4 Pro's here, which suggests RTL.
+`median` isn't one of its Rocket tests. Its Verilator almost certainly ran the RTL:
+the paper calls its benchmarks RTL and says NVDLA only simulates correctly with Verilator 3.912.
+Verilator here ran gates, which is much slower. On the C64 the RTL ran about 29 times faster than
+the netlist. The paper's Rocket and NVDLA times are still 3 to 5 times slower on one thread than
+the M4 Pro's on gates, and this spike doesn't explain why.
 
 `jacquard sim` on Metal also waits for the GPU after every dispatch. That added 100–130 µs of
 wall time per cycle on all three designs. Cosim batches 1,024 edges and doesn't have this cost.
