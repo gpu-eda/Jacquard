@@ -17,12 +17,11 @@ declaring them in `clocks[]`, and #274 the false mismatches from `--check-with-c
 ## Next session should pick up
 
 **Decide with Rob whether to plan a compiled CPU backend.** Rob agreed on 2026-12-28 to put
-Phase 4 on hold and measure first. Both measurements are done, and neither helps a design of the C64's size; see
+Phase 4 on hold and measure first. Both measurements are done and went against the GPU; see
 [the spike](../architecture/decisions/spikes/size-crossover.md).
 
-- **Design size:** 8-thread Verilator beat Jacquard's GPU time on Rocket (14 against 33 µs
-  per clock cycle) and NVDLA (27 against 37). The gap narrows with size, so the GPU probably
-  wins from about 1M gates.
+- **Design size:** 8-thread Verilator beat Jacquard's GPU time on Rocket (14 against 33 µs per
+  clock cycle), NVDLA (27 against 37) and Gemmini, at 1.8M gates (78 against 190).
 - **Many C64s per dispatch:** 128 copies cost 2.2 µs/edge each. Ten Verilator processes at
   once cost 0.25.
 
@@ -60,17 +59,20 @@ C64=~/Code/Retro/c64-tapeout build.sh gl 2 <output dir>   # or: rtl 1, boot 1
 
 ## Rob's question: why did the GEM paper do better?
 
-Mostly answered in [the spike](../architecture/decisions/spikes/size-crossover.md).
+Answered in [the spike](../architecture/decisions/spikes/size-crossover.md).
 
-- **Its CPU baseline was much slower:** 105–133 µs per cycle for 8-thread Verilator on Rocket,
-  against 14 here.
-- **Its designs are larger.** GPU time barely grows with size, and Verilator's does.
+- **Its CPU baseline was slower.** 8-thread Verilator took 105–133 µs per cycle on Rocket,
+  against 14 on the M4 Pro.
 - **Jacquard does more work.** Rob pointed out that the core is GEM's, plus the Metal port,
-  timing and X. The timing and X work costs 30% on Rocket and 10% on NVDLA, even switched off.
-- **Its A100 was faster:** 1.2× on Rocket and 2.2× on NVDLA with that work removed. The CUDA
-  backend on `nvidia1` would show how much of that is the Metal port.
+  timing and X. On an RTX 5060 Ti, GEM's original kernel runs the same scripts in 11.6 µs on
+  Rocket and 11.9 on NVDLA. Jacquard's takes 16.7 and 16.8 with timing and X switched off.
+- **Its A100 has more memory bandwidth.** Gemmini's script is about 39 MB, and reading it once
+  per cycle nearly fills the 5060 Ti's peak bandwidth. That's a likely limit, not a proven one.
 
-Gemmini (1.8M gates) would test the estimated crossover. Its files aren't downloaded.
+Two ideas follow, neither started: skip the timing and X work when both are off, and shrink the
+script. The first needs a decision record, and Rob wants both features kept.
+
+The source, data and logs are in `~/jacquard-bench` on `nvidia1` (5.3 GB).
 
 ## Boot to READY
 
@@ -103,8 +105,8 @@ $K/jacquard cosim --config $K/c64_raster.json \
 2. Phase 7: split the `clk_pad` logic, 1,132 of 26,423 gates.
 3. Phase 3 steps 2–3 (UART, bus trace) and the Phase 5 replay half, which must allow a
    different set of traced nets from the run that saved the checkpoint.
-4. `jacquard sim` on Metal waits after every dispatch, so NVDLA takes 146 µs of wall time per
-   cycle for 37 µs of GPU time. Batching, as cosim does, should recover most of it.
+4. `jacquard sim` on Metal waits after every dispatch, so NVDLA takes about 140 µs of wall time
+   per cycle for 37 µs of GPU time. Batching, as cosim does, should recover most of it.
 5. Decision 0022 still says readback is the main cost. Correct that before Rob decides
    on it.
 
