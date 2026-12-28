@@ -1,6 +1,6 @@
 # Decision 0030 — A CPU backend compiled from the AIG
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Current architecture:** [Simulation engine](../simulation-engine.md).
 

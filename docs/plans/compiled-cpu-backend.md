@@ -1,7 +1,7 @@
 # Compiled CPU backend
 
-**Status:** Proposed. No code goes in until
-[Decision 0030](../architecture/decisions/0030-compiled-cpu-backend.md) is accepted.
+**Status:** Active. [Decision 0030](../architecture/decisions/0030-compiled-cpu-backend.md) was
+accepted on 2026-12-28.
 
 **Goal:** run gate-level netlists on a CPU at least as fast as Verilator, with the X and timing checks
 that Verilator doesn't have. The first target is the C64 tapeout in cosim. The evidence is in the
@@ -38,7 +38,8 @@ faster than Verilator on the same netlist.
 
 - X as a compile-time variant. The spike built X only through C++, so measure it with Cranelift first.
 - Arrivals computed once per run, then checked when a flop captures. The GPU kernel's arrivals are too
-  small today, so fix that first and agree on the right values against OpenSTA.
+  small today ([#281](https://github.com/gpu-eda/Jacquard/issues/281)), so fix that first and agree on
+  the right values against OpenSTA.
 
 **Exit:** X-masks identical to `--xprop`; violations identical to the corrected kernel; the cost of
 each on the C64 recorded here.
