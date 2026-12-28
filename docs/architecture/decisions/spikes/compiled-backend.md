@@ -36,7 +36,7 @@ same input windows.
 |---|---|---|---|---|
 | C64, booting its ROM | 0.67–0.69 | 2.48 | 23 | 5.5% |
 | Rocket | 1.6–1.7 | 77 | 31 | 1% |
-| NVDLA | 5.0 | 152 | 35 | 1% |
+| NVDLA | 8.5 | 152 | 35 | 2% |
 | Gemmini | 8.2 | 838–898 | 198 | under 1% |
 
 On the Ryzen 5 7600 the C64 takes 0.84. Verilator on the C64's RTL is still eight times faster, at
@@ -82,8 +82,9 @@ built with Cranelift. Blood, a new language, wasn't tried: it's in early pre-alp
 ## The benchmarks are nearly idle
 
 Those ratios hold for these workloads only. About 6 flop bits change per cycle on Rocket and 13 on
-Gemmini, which has 135,840 flops. On NVDLA nothing changes in the last 40% of the window. Verilator
-and the GPU kernel do most of their work regardless.
+Gemmini, which has 135,840 flops. NVDLA is quiet for its first
+8,000 cycles and busy for the last 2,600, where a cycle takes about 29 µs. Verilator and the GPU
+kernel do most of their work regardless.
 
 Inverting random flops on every cycle forces activity up:
 
@@ -114,10 +115,10 @@ Each signal gets a second bit, with the kernel's own rules for gates, flops and 
 |---|---|---|
 | C64 | 0.67 | 2.7 |
 | Rocket | 1.7 | 4.7 |
-| NVDLA | 5.0 | 16.5 |
+| NVDLA | 8.5 | 29 |
 
 X costs 2.7 to 4 times as much. Compiling each chunk twice and using the plain version when no input
-is X changed little: 14.9 µs on NVDLA, and slower on the other two. 91% of Rocket's flop values are
+is X changed little: 26 µs on NVDLA, and slower on the other two. 91% of Rocket's flop values are
 X in the first 2,000 cycles, because the netlist never resets them. The C64's figure is for a
 design that stays mostly X, and Jacquard's own `--xprop` run gets no video from it either.
 
@@ -178,8 +179,8 @@ than the 1 µs that a single dependent dispatch costs on the M4 Pro.
 
 ## Checks
 
-- **Two-state:** every flop matches the GPU kernel on every cycle, for 20,000 cycles of Rocket and
-  NVDLA and 9,000 of Gemmini.
+- **Two-state:** every flop matches the GPU kernel on every cycle, for 20,000 cycles of Rocket,
+  all 10,624 of NVDLA's recording and 9,000 of Gemmini.
 - **C64:** its first three frames have the CRC of Jacquard's, `e533f45d`. The first frame was
   rechecked after the clock-domain change, on both CPUs. With the bring-up ROM the first frame
   matches too, `5e0dc4a0`, at 0.63 µs per edge.
