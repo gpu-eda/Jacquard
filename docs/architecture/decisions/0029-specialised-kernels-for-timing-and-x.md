@@ -1,6 +1,6 @@
 # Decision 0029 — Kernels are specialised for timing and X-propagation
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Current architecture:** [Simulation engine](../simulation-engine.md).
 

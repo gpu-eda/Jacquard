@@ -109,7 +109,7 @@ retired as the records are reframed to the immutable model.*
 | [0026](0026-metal-cosim-dependent-dispatches.md) | Metal cosim keeps per-stage dispatches | Accepted (partial) |
 | [0027](0027-internal-clocks-from-design-state.md) | Clocks made inside the design come from design state | Accepted |
 | [0028](0028-skip-edges-that-change-no-flop.md) | Cosim skips edges that change no flop | Accepted (partial) |
-| [0029](0029-specialised-kernels-for-timing-and-x.md) | Kernels are specialised for timing and X-propagation | Proposed |
+| [0029](0029-specialised-kernels-for-timing-and-x.md) | Kernels are specialised for timing and X-propagation | Accepted |
 
 ## How the decisions relate
 
