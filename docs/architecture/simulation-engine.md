@@ -200,7 +200,7 @@ timing report changes nothing, and that the violations and arrival times are the
 
 ## The compiled CPU backend
 
-`jacquard sim --backend cpu` doesn't use the script. `src/compiled/` turns the AIG straight into
+`--backend cpu`, for `sim` and `cosim`, doesn't use the script. `src/compiled/` turns the AIG straight into
 machine code ([Decision 0030](decisions/0030-compiled-cpu-backend.md)), so it needs no staging or
 partitioning. Its `FlattenedScriptV1` comes from `io_only` and holds only the places of inputs and
 outputs in the state buffer, which the VCD code shares with the GPU backends.
@@ -213,7 +213,8 @@ outputs in the state buffer, which the VCD code shares with the GPU backends.
   Cranelift, so another code generator could be added.
 
 It runs on one thread, in two states, without timing checks. Tests compare it with a plain AIG
-interpreter on random designs, and CI compares its VCDs with each GPU backend's. A flop whose data
+interpreter on random designs, and CI compares its VCDs with each GPU backend's. [Cosim runtime](cosim-runtime.md#backends) covers its
+part in cosim. A flop whose data
 input is constant 1 reads 1 after its first enabled edge, where the GPU script holds it at 0.
 
 ## Selective X-propagation

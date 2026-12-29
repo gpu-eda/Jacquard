@@ -51,6 +51,9 @@ Drive the model with the existing schedule and host-side peripheral models.
 **Exit:** the C64's frame CRCs match, at 0.8 µs per edge or less on the M4 Pro. That is three times
 faster than Verilator on the same netlist.
 
+**Built** as `jacquard cosim --backend cpu`. The C64 takes 0.7 µs per edge on the M4 Pro and 0.8 on an
+M2, raster sink included. Its VCD matches Metal's over 20,000 edges.
+
 ### Phase 3 — X and timing
 
 - X as a compile-time variant. The spike built X only through C++, so measure it with Cranelift first.

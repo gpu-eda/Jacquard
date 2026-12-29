@@ -71,6 +71,9 @@ need to *react* to the design's outputs. That is what `jacquard cosim` is for: i
 runs peripheral models (UART, SPI flash, JTAG, bus monitors) as GPU kernels
 alongside the design, so inputs can depend on outputs cycle-by-cycle.
 
+`--backend cpu` works here as well, and is much faster when a peripheral model drives a clock, as JTAG
+does.
+
 The `dual_uart` design is two independent UART transmitters that send `"Hi"` and
 `"OK"`. Cosim decodes the serial bits back into bytes — no input VCD required;
 clock and reset come from the config.

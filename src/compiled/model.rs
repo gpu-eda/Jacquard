@@ -61,6 +61,17 @@ impl Model {
         &self.plan
     }
 
+    /// The RAMs' contents, [`AIGPDK_SRAM_SIZE`] words each, in `AIG::srams` order.
+    pub fn memory(&self) -> &[u32] {
+        &self.memory
+    }
+
+    /// Change the RAMs before the first [`step`](Self::step). Later changes go
+    /// unnoticed by a RAM whose ports are still.
+    pub fn memory_mut(&mut self) -> &mut [u32] {
+        &mut self.memory
+    }
+
     /// Take the input words at the start of a state-buffer snapshot, then evaluate.
     pub fn step(&mut self, inputs: &[u32]) {
         self.set_inputs(inputs);
