@@ -19,6 +19,12 @@ present-tense design fully matches the code.
 
 ## Phase 1 — Jitter reaches the timing checker (the core value)
 
+> **Needs a new design (2026-12-29).** [Decision 0031](../architecture/decisions/0031-arrival-times-computed-once.md)
+> moved the setup and hold checks to the host, which computes each flop's slack once before the run.
+> The kernel has no arrival times left to displace, here or in Phase 2. Jitter now has to move a
+> flop's slack, per pair of launch and capture domains. See Q1 and Q3 of the
+> [multi-clock plan](multi-clock-and-stimulus-architecture.md#open-questions-what-gate-level-simulation-with-sdf-finds).
+
 Right now `jitter_displacement` only adjusts the VCD `base_timestamp`
 (`cosim_metal.rs:~3928-3948`) and is computed *inside* the timing-VCD
 emission block, so it has no effect without `--output-vcd` and never
