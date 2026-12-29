@@ -1074,5 +1074,5 @@ __global__ void gpu_model_step(
 {
   if (threadIdx.x != 0) return;
   jq_model_step(states, flash_state, params, flash_data, cone, n_skipped,
-                raster_state, raster_params, raster_pixels);
+                raster_state, raster_params, raster_pixels, true);
 }

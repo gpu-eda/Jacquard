@@ -110,9 +110,7 @@ $K/jacquard cosim --config $K/c64_raster.json \
 
 ## Other open work
 
-1. The rest of Phase 4: merge the small kernels into one dispatch (Decision 0026). The prototype
-   took the C64 from 33.5 to 32.0 µs/edge, before edge skipping. It is on the local branch
-   `spike/kernel-variants` (not pushed).
+1. The rest of Phase 4: the spike on a smaller script format. The small kernels are merged.
 2. Phase 7: split the `clk_pad` logic, 1,132 of 26,423 gates.
 3. Phase 3 steps 2–3 (UART, bus trace) and the Phase 5 replay half, which must allow a
    different set of traced nets from the run that saved the checkpoint.

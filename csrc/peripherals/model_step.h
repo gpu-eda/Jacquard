@@ -13,7 +13,8 @@
 
 // Step the models for one evaluated edge and the `n_skipped` edges after it,
 // which change no flop (Decision 0028). The pins move once, when the logic
-// behind them sees the flop values that the evaluated edge wrote.
+// behind them sees the flop values that the evaluated edge wrote. `has_raster` is
+// false if no raster sink is configured: a compile-time false removes its code.
 JQ_FN void jq_model_step(
     JQ_DEVICE uint32_t* states,
     JQ_DEVICE struct FlashState* flash_state,
@@ -23,12 +24,13 @@ JQ_FN void jq_model_step(
     uint32_t n_skipped,
     JQ_DEVICE struct RasterSinkState* raster_state,
     JQ_CONSTANT const struct RasterSinkParamsAll* raster_params,
-    JQ_DEVICE uint8_t* raster_pixels
+    JQ_DEVICE uint8_t* raster_pixels,
+    bool has_raster
 ) {
     for (uint32_t i = 0; i <= n_skipped; i++) {
         if (i == 1u) jq_output_cone_eval(states, cone);
         jq_qspi_model_step_all(states, flash_state, flash_params, flash_data);
-        jq_raster_step_all(states, raster_state, raster_params, raster_pixels);
+        if (has_raster) jq_raster_step_all(states, raster_state, raster_params, raster_pixels);
     }
 }
 

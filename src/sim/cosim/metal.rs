@@ -12,6 +12,7 @@
 
 use crate::aig::AIG;
 use crate::flatten::FlattenedScriptV1;
+use crate::sim::metal_kernel;
 use crate::sim::setup::LoadedDesign;
 use crate::testbench::TestbenchConfig;
 use metal::{
@@ -139,8 +140,7 @@ impl ScheduleBuffers {
 /// `.gputrace` document for offline analysis (Xcode GPU debugger / the
 /// apple-profiler `profiler_gpu_*` tools). Because the simulation commits one
 /// command buffer per edge-batch, a single captured batch already contains the
-/// full per-edge dispatch stream (state_prep → flash_din → simulate stages →
-/// flash_model → io_step → snapshot_copy). See `docs/gpu-capture.md`.
+/// full dispatch stream. See `docs/gpu-capture.md`.
 struct GpuCaptureConfig {
     /// Output path for the `.gputrace` bundle (`JACQUARD_GPU_CAPTURE`).
     path: String,
@@ -168,6 +168,10 @@ struct MetalSimulator {
     gpu_model_step_pipeline: ComputePipelineState,
     /// Pipeline state for gpu_io_step kernel (UART + bus trace combined).
     gpu_io_step_pipeline: ComputePipelineState,
+    /// Pipeline state for gpu_between_edges (the four small kernels in one).
+    /// Built for the first batch, when the peripherals are known.
+    gpu_between_edges_pipeline: std::cell::OnceCell<ComputePipelineState>,
+    library: metal::Library,
     /// Pipeline state for snapshot_copy (per-edge state → VCD ring slot).
     snapshot_copy_pipeline: ComputePipelineState,
     /// Pre-allocated params buffers for each stage (shared memory, written once at setup).
@@ -209,43 +213,14 @@ impl MetalSimulator {
             .new_library_with_data(METALLIB_BYTES)
             .expect("Failed to load embedded metallib");
 
-        let pipeline_state =
-            crate::sim::metal_kernel::simulate_stage_pipeline(&device, &library, script);
+        let pipeline_state = metal_kernel::simulate_stage_pipeline(&device, &library, script);
 
-        let state_prep_fn = library
-            .get_function("state_prep", None)
-            .expect("Failed to get state_prep function");
-        let state_prep_pipeline = device
-            .new_compute_pipeline_state_with_function(&state_prep_fn)
-            .expect("Failed to create state_prep pipeline");
-
-        let flash_din_fn = library
-            .get_function("gpu_apply_flash_din", None)
-            .expect("Failed to get gpu_apply_flash_din function");
-        let gpu_apply_flash_din_pipeline = device
-            .new_compute_pipeline_state_with_function(&flash_din_fn)
-            .expect("Failed to create gpu_apply_flash_din pipeline");
-
-        let model_step_fn = library
-            .get_function("gpu_model_step", None)
-            .expect("Failed to get gpu_model_step function");
-        let gpu_model_step_pipeline = device
-            .new_compute_pipeline_state_with_function(&model_step_fn)
-            .expect("Failed to create gpu_model_step pipeline");
-
-        let io_step_fn = library
-            .get_function("gpu_io_step", None)
-            .expect("Failed to get gpu_io_step function");
-        let gpu_io_step_pipeline = device
-            .new_compute_pipeline_state_with_function(&io_step_fn)
-            .expect("Failed to create gpu_io_step pipeline");
-
-        let snapshot_copy_fn = library
-            .get_function("snapshot_copy", None)
-            .expect("Failed to get snapshot_copy function");
-        let snapshot_copy_pipeline = device
-            .new_compute_pipeline_state_with_function(&snapshot_copy_fn)
-            .expect("Failed to create snapshot_copy pipeline");
+        let kernel_pipeline = |name| metal_kernel::pipeline(&device, &library, name, &[]);
+        let state_prep_pipeline = kernel_pipeline("state_prep");
+        let gpu_apply_flash_din_pipeline = kernel_pipeline("gpu_apply_flash_din");
+        let gpu_model_step_pipeline = kernel_pipeline("gpu_model_step");
+        let gpu_io_step_pipeline = kernel_pipeline("gpu_io_step");
+        let snapshot_copy_pipeline = kernel_pipeline("snapshot_copy");
 
         let command_queue = device.new_command_queue();
 
@@ -285,6 +260,8 @@ impl MetalSimulator {
             gpu_apply_flash_din_pipeline,
             gpu_model_step_pipeline,
             gpu_io_step_pipeline,
+            gpu_between_edges_pipeline: Default::default(),
+            library,
             snapshot_copy_pipeline,
             params_buffers,
             shared_event,
@@ -531,6 +508,24 @@ impl MetalSimulator {
         encoder.dispatch_thread_groups(MTLSize::new(1, 1, 1), tpg);
     }
 
+    /// Encode a `gpu_between_edges` dispatch into `encoder`. Its other buffers are
+    /// bound once per batch.
+    #[inline]
+    fn encode_between_edges(
+        &self,
+        encoder: &metal::ComputeCommandEncoderRef,
+        next_prep_params: &metal::Buffer,
+        next_ops: &metal::Buffer,
+        n_skipped: u32,
+        pipeline: &ComputePipelineState,
+    ) {
+        encoder.set_compute_pipeline_state(pipeline);
+        encoder.set_buffer(25, Some(next_prep_params), 0);
+        encoder.set_buffer(26, Some(next_ops), 0);
+        encoder.set_bytes(27, 4, &n_skipped as *const u32 as *const _);
+        encoder.dispatch_thread_groups(MTLSize::new(1, 1, 1), MTLSize::new(256, 1, 1));
+    }
+
     /// Encode a `snapshot_copy` dispatch: copy the `[input | output]` state
     /// (`snapshot_words` u32s) into the VCD ring at byte offset `ring_offset`.
     /// A compute copy rather than a blit, so the batch stays in one encoder.
@@ -562,18 +557,20 @@ impl MetalSimulator {
     /// A single signal at the end notifies the CPU that the batch is complete.
     ///
     /// Each edge encodes:
-    ///   1. state_prep (per-edge ops: clk + posedge/negedge flags for any
-    ///      domains active at this scheduler edge)
-    ///   2. gpu_apply_flash_din
-    ///   3. simulate_v1_stage × num_stages
-    ///   4. gpu_model_step (sees the SPI CLK after this edge)
-    ///   5. gpu_io_step (UART + bus trace), skipped when `io_step_active` is
-    ///      false: with no UART, Wishbone trace or bus trace configured the
-    ///      kernel touches no state.
-    ///   6. snapshot_copy into the VCD ring, when the ring is enabled
+    ///   1. simulate_v1_stage × num_stages
+    ///   2. snapshot_copy into the VCD ring, when the ring is enabled
+    ///   3. gpu_between_edges, which steps the memories (they see the SPI CLK
+    ///      after this edge), the raster sinks, the UARTs and the bus trace, then
+    ///      writes the next edge's clocks, flags and flash data (Decision 0026)
+    ///
+    /// The CPU can change the state between batches, so the first edge's inputs
+    /// come from state_prep and gpu_apply_flash_din, and the last edge ends with
+    /// gpu_model_step and gpu_io_step. The I/O step is skipped when
+    /// `io_step_active` is false: with no UART, Wishbone trace or bus trace
+    /// configured it touches no state.
     ///
     /// Edges that change no flop encode nothing when `edge_skip` is set: the
-    /// edge before them steps the models for them too, in step 4
+    /// edge before them steps the models for them too, in step 3
     /// (Decision 0028).
     ///
     /// Every dispatch of the batch goes into ONE compute encoder with the
@@ -645,13 +642,45 @@ impl MetalSimulator {
         let snapshot_words = u32::try_from(snapshot_words).expect("snapshot exceeds u32 words");
 
         let encoder = cb.new_compute_command_encoder();
-        for (edge_offset, n_skipped) in evaluated_edges(edge_skip, schedule_offset, batch_size) {
+        let between_edges = self.gpu_between_edges_pipeline.get_or_init(|| {
+            metal_kernel::between_edges_pipeline(
+                &self.device,
+                &self.library,
+                io_step_active,
+                model.has_raster,
+            )
+        });
+        // gpu_between_edges's buffers, in slots that no other kernel here uses.
+        let between_edges_buffers = [
+            states_buffer,
+            flash_state_buffer,
+            flash_din_params_buffer,
+            flash_model_params_buffer,
+            flash_data_buffer,
+            &model.cone,
+            &model.raster_state,
+            &model.raster_params,
+            &model.raster_pixels,
+            uart_state_buffer,
+            uart_params_buffer,
+            uart_channel_buffer,
+            wb_trace_channel_buffer,
+            wb_trace_params_buffer,
+            bus_trace_channel_buffer,
+            bus_trace_params_buffer,
+        ];
+        for (slot, buffer) in (9..).zip(between_edges_buffers) {
+            encoder.set_buffer(slot, Some(buffer), 0);
+        }
+        // The clock and edge-flag writes for an edge of this batch.
+        let edge_inputs = |edge_offset: usize| {
             let sched_idx = (schedule_offset + edge_offset) % edges_per_period;
-            let (ref edge_params, ref edge_ops) = schedule_buffers.edge_buffers[sched_idx];
+            &schedule_buffers.edge_buffers[sched_idx]
+        };
 
-            // state_prep (clk + edge flags) + flash_din + simulate. The
-            // per-stage params buffers hold constants written once at setup
-            // (`MetalBackend::new`), so every edge can share them.
+        let mut edges = evaluated_edges(edge_skip, schedule_offset, batch_size).peekable();
+        if let Some(&(first, _)) = edges.peek() {
+            let (edge_params, edge_ops) = edge_inputs(first);
             self.encode_state_prep(encoder, states_buffer, edge_params, edge_ops);
             self.encode_apply_flash_din(
                 encoder,
@@ -659,6 +688,10 @@ impl MetalSimulator {
                 flash_state_buffer,
                 flash_din_params_buffer,
             );
+        }
+        while let Some((edge_offset, n_skipped)) = edges.next() {
+            // The per-stage params buffers hold constants written once at setup
+            // (`MetalBackend::new`), so every edge can share them.
             for stage_i in 0..num_major_stages {
                 self.encode_dispatch(
                     encoder,
@@ -672,7 +705,28 @@ impl MetalSimulator {
                 );
             }
 
-            // Flash model + io_step after this edge.
+            // Before gpu_between_edges overwrites this edge's inputs.
+            if let Some(ring) = vcd_ring_buffer {
+                self.encode_snapshot_copy(
+                    encoder,
+                    states_buffer,
+                    ring,
+                    edge_offset as u64 * snapshot_bytes,
+                    snapshot_words,
+                );
+            }
+
+            if let Some(&(next, _)) = edges.peek() {
+                let (next_params, next_ops) = edge_inputs(next);
+                self.encode_between_edges(
+                    encoder,
+                    next_params,
+                    next_ops,
+                    n_skipped as u32,
+                    between_edges,
+                );
+                continue;
+            }
             self.encode_model_step(
                 encoder,
                 states_buffer,
@@ -693,16 +747,6 @@ impl MetalSimulator {
                     wb_trace_params_buffer,
                     bus_trace_channel_buffer,
                     bus_trace_params_buffer,
-                );
-            }
-
-            if let Some(ring) = vcd_ring_buffer {
-                self.encode_snapshot_copy(
-                    encoder,
-                    states_buffer,
-                    ring,
-                    edge_offset as u64 * snapshot_bytes,
-                    snapshot_words,
                 );
             }
         }
@@ -962,7 +1006,7 @@ impl MetalSimulator {
         println!();
         println!(
             "  {:<36} {:>8.2}μs/edge",
-            "Full edge (single CB)",
+            "Full edge (separate kernels)",
             time_full_edge / n * 1e6
         );
         println!(
@@ -1600,13 +1644,14 @@ impl MetalBackend {
     }
 }
 
-/// The buffers that only `gpu_model_step` uses.
+/// What the model step needs besides the memories' buffers.
 struct ModelStepBuffers {
     /// The skip plan's cone, or an empty one.
     cone: metal::Buffer,
     raster_params: metal::Buffer,
     raster_state: metal::Buffer,
     raster_pixels: metal::Buffer,
+    has_raster: bool,
 }
 
 impl ModelStepBuffers {
@@ -1616,6 +1661,7 @@ impl ModelStepBuffers {
             raster_params: shared_buffer(device, std::slice::from_ref(&raster.params)),
             raster_state: shared_buffer(device, &raster.state),
             raster_pixels: shared_buffer(device, &raster.pixels),
+            has_raster: raster.params.n_sinks > 0,
         }
     }
 }
@@ -1832,6 +1878,8 @@ impl CosimBackend for MetalBackend {
     }
 
     fn set_raster_sinks(&mut self, buffers: RasterBuffers) {
+        // The merged kernel is compiled for the sinks that the first batch sees.
+        assert!(self.sim.gpu_between_edges_pipeline.get().is_none());
         let cone = self.model.cone.clone();
         self.model = ModelStepBuffers::new(&self.sim.device, cone, &buffers);
     }
