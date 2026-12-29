@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-6167b56f.js";
+            window.path_to_searchindex_js = "searchindex-c6be3196.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-a6672d7d.js"></script>
+        <script src="toc-09022055.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -7894,6 +7894,7 @@ retired as the records are reframed to the immutable model.</em></p>
 <tr><td><a href="#decision-0028--cosim-skips-edges-that-change-no-flop">0028</a></td><td>Cosim skips edges that change no flop</td><td>Accepted (partial)</td></tr>
 <tr><td><a href="#decision-0029--kernels-are-specialised-for-timing-and-x-propagation">0029</a></td><td>Kernels are specialised for timing and X-propagation</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0030--a-cpu-backend-compiled-from-the-aig">0030</a></td><td>A CPU backend compiled from the AIG</td><td>Accepted</td></tr>
+<tr><td><a href="#decision-0031--arrival-times-are-computed-once-on-the-host">0031</a></td><td>Arrival times are computed once, on the host</td><td>Accepted</td></tr>
 </tbody>
 </table>
 </div>
@@ -12370,9 +12371,58 @@ to ship LLVM or require it. It’s the best option if a run is long enough to re
 dependent dispatch on the M4 Pro.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="decision-0031--arrival-times-are-computed-once-on-the-host"><a class="header" href="#decision-0031--arrival-times-are-computed-once-on-the-host">Decision 0031 — Arrival times are computed once, on the host</a></h1>
+<p><strong>Status:</strong> Accepted</p>
+<p><strong>Current architecture:</strong> <a href="#timing-correctness">Timing correctness</a>.</p>
+<p><strong>Relates to:</strong> <a href="https://github.com/gpu-eda/Jacquard/issues/281">#281</a> (the bug this fixes),
+<a href="#decision-0008--structured-timing-output-as-first-class-deliverable">Decision 0008</a> (the report format, unchanged),
+<a href="#decision-0029--kernels-are-specialised-for-timing-and-x-propagation">Decision 0029</a> (its <code>TIMING</code> switch would no longer be
+needed) and <a href="#decision-0030--a-cpu-backend-compiled-from-the-aig">Decision 0030</a> (the CPU backend needs the same values).</p>
+<h2 id="context-28"><a class="header" href="#context-28">Context</a></h2>
+<p>The GPU kernel tracks one arrival time per 32 signals and resets it at every boomerang stage. A 30.3 ns
+path against a 25 ns clock is reported as clean.</p>
+<p>Carrying an arrival per signal through the kernel’s bit shuffles would cost far more than the logic
+itself. It would also gain nothing, because the model’s arrivals don’t depend on simulated values.
+They come only from gate delays and the shape of the netlist.</p>
+<p>The docs call this “vector-driven timing”. What the stimulus decides today is only whether a word’s
+flops capture on a given cycle.</p>
+<h2 id="decision-27"><a class="header" href="#decision-27">Decision</a></h2>
+<ul>
+<li>The host computes the earliest and latest arrival at every flop’s data input, once, when timing is
+loaded. Launch includes clock-to-Q and SRAM read delay.</li>
+<li>Setup is checked per flop with the latest arrival, and hold with the earliest. The words that can
+violate are therefore known before the run starts.</li>
+<li>The kernel stops tracking arrivals. It gets two bit masks per state word: flops that fail setup and
+flops that fail hold.</li>
+<li>It reports a violation when such a flop captures <strong>and its value changes</strong>. A flop that captures the
+value it already holds can’t show the failure.</li>
+<li><code>--timed</code> output takes its arrival times from the same table.</li>
+<li><code>sim</code> gets a clock-period option that reaches the checks, in place of the fixed 25 ns.</li>
+<li>The docs say plainly that path delays are static and only captures depend on the stimulus.</li>
+</ul>
+<h2 id="consequences-28"><a class="header" href="#consequences-28">Consequences</a></h2>
+<ul>
+<li>Violations that were missed are reported. Designs that looked clean may not be.</li>
+<li>Reports name the flop that fails, not a 32-flop word.</li>
+<li>The change test can hide a late signal that glitches and settles back. Jacquard doesn’t model
+glitches, and the documentation has to say so.</li>
+<li>Every GPU run gets faster, because arrival tracking runs even with timing off.</li>
+<li>Delays that depend on simulated activity, as <code>timing-model-extensions.md</code> explores, would need a
+different engine. The compiled CPU backend can hold a value per signal, so it’s the place to try.</li>
+</ul>
+<h2 id="alternatives-rejected-8"><a class="header" href="#alternatives-rejected-8">Alternatives rejected</a></h2>
+<ul>
+<li><strong>Keep arrivals across stages, one per 32 signals.</strong> The shuffle mixes signals from many words, so the
+maximum would soon spread to nearly everything.</li>
+<li><strong>Report every capture by a failing flop.</strong> It’s simpler, but a failing flop with constant data would
+fill the report.</li>
+<li><strong>Leave timing to OpenSTA.</strong> It finds every failing path, but not which workloads and cycles exercise
+one.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0003--opentimer-as-in-process-reference-sta"><a class="header" href="#decision-0003--opentimer-as-in-process-reference-sta">Decision 0003 — OpenTimer as in-process reference STA</a></h1>
 <p><strong>Status:</strong> Superseded (2026-05-01). Spike (<code>../spikes/opentimer-sky130.md</code>) failed Q2 — OpenTimer’s input pipeline cannot handle real OpenROAD-flow <code>.v</code>/<code>.spef</code> for SKY130 designs with bus ports. Fallback is OpenSTA subprocess validation only (Decision 0001); a future ADR may revisit libreda-sta or an in-house walker if an in-process reference is wanted later.</p>
-<h2 id="context-28"><a class="header" href="#context-28">Context</a></h2>
+<h2 id="context-29"><a class="header" href="#context-29">Context</a></h2>
 <p>Jacquard needs an in-process reference STA path to:</p>
 <ul>
 <li>Validate SDF-derived timing against an independent computation at load time and on demand (requirement R2 in <code>timing-correctness.md</code>).</li>
@@ -12386,7 +12436,7 @@ dependent dispatch on the M4 Pro.</li>
 <li><strong>Tatum</strong> (MIT, C++). Analysis engine only; does not parse Liberty/SDF/Verilog. Using Tatum would require supplying our own parsers, so it does not solve the problem directly.</li>
 <li><strong>In-house Rust walker.</strong> Author-shared blind spots with Jacquard’s main pipeline reduce the independence benefit.</li>
 </ul>
-<h2 id="decision-27"><a class="header" href="#decision-27">Decision</a></h2>
+<h2 id="decision-28"><a class="header" href="#decision-28">Decision</a></h2>
 <p><strong>Subject to the spike’s success</strong>, OpenTimer becomes Jacquard’s in-process reference STA, integrated via C++ FFI (<code>bindgen</code> or equivalent).</p>
 <ul>
 <li>Linked directly; MIT licence satisfies <code>project-scope.md</code>.</li>
@@ -12394,7 +12444,7 @@ dependent dispatch on the M4 Pro.</li>
 <li>Emits timing IR (per Decision 0002) so its output is directly diffable against Jacquard’s SDF-derived IR.</li>
 </ul>
 <p>Spike criteria in <code>../spikes/opentimer-sky130.md</code>. On spike failure, fallback is to drop the in-process reference entirely and rely on OpenSTA subprocess validation (Decision 0001). This weakens per-PR feedback on timing correctness but is not fatal.</p>
-<h2 id="consequences-28"><a class="header" href="#consequences-28">Consequences</a></h2>
+<h2 id="consequences-29"><a class="header" href="#consequences-29">Consequences</a></h2>
 <ul>
 <li>C++ FFI dependency; <code>bindgen</code>-generated bindings; build complexity rises modestly.</li>
 <li>Direct linking preserves permissive licensing (MIT).</li>
@@ -12568,7 +12618,7 @@ it’s the surrounding ecosystem that doesn’t.</p>
 <p>Q3 (cross-check vs OpenSTA) and Q4 (correlation with Jacquard’s
 <code>timing-analysis</code>) both depend on OpenTimer producing arrivals. With Q2
 unable to produce a single path, they’re moot for this spike.</p>
-<h3 id="decision-28"><a class="header" href="#decision-28">Decision</a></h3>
+<h3 id="decision-29"><a class="header" href="#decision-29">Decision</a></h3>
 <p><strong>Decision 0003 → Superseded.</strong> Per the spike’s decision matrix
 (“Fail on any → Decision 0003 → Superseded. Fall back to OpenSTA-subprocess-only
 validation”), the right move is to retire the in-process-OpenTimer plan
