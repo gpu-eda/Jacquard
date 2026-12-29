@@ -82,6 +82,7 @@
     - [Where the simulation kernel's time goes](architecture/decisions/spikes/kernel-cost.md)
     - [Compiled code from the AIG, on the CPU](architecture/decisions/spikes/compiled-backend.md)
     - [Which edge does a divided clock land on?](architecture/decisions/spikes/divided-clock-edges.md)
+    - [How much logic can pass a glitch to a clock or a reset?](architecture/decisions/spikes/glitch-cones.md)
     - [Architecture documentation redesign](architecture/decisions/spikes/architecture-doc-redesign.md)
 - [Implementation Plans](plans/README.md)
   - [WS3 follow-up: cosim --sdf](plans/ws3-cosim-sdf-followup.md)
