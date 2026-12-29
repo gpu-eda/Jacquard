@@ -1,140 +1,119 @@
-# Handoff — small-design cosim throughput
+# Handoff — small-design throughput, CPU cosim and SDF questions
 
-**Plan:** [small-design cosim throughput](../plans/small-design-cosim-throughput.md) (PR #262).
-**Goal:** run the C64 tapeout (`~/Code/Retro/c64-tapeout`) through `jacquard cosim`
-as close to real time as possible on the M4 Pro. Rob approved executing the
-whole plan; check with Rob only at real decision points.
+**Updated:** 2026-12-29
+**Branch:** `feat/compiled-cpu-cosim`, in `.claude/worktrees/cpu`. Stacked on #285, no PR yet.
+**Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
+[small-design cosim throughput](../plans/small-design-cosim-throughput.md),
+[multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md).
 
-## Open PRs
+## Goal & next-up
 
-| PR | What | Merge rule |
-|---|---|---|
-| none | | |
+**Goal:** run the C64 tapeout (`~/Code/Retro/c64-tapeout`) in `jacquard cosim` as close to real time
+as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
-#262 to #272 and #275 to #277 have merged, so Phase 6 (the GPU raster sink) is done. #273 tracks finding divided clocks without
-declaring them in `clocks[]`, and #274 the false mismatches from `--check-with-cpu`.
-
-## Next session should pick up
-
-**Build the compiled CPU backend.** Rob accepted
-[Decision 0030](../architecture/decisions/0030-compiled-cpu-backend.md) on 2026-12-28. Rob set the direction on
-2026-12-28: match Verilator on the CPU, with X and timing, before more GPU work. Start with Phase 1 of
-[its plan](../plans/compiled-cpu-backend.md). The
-[spike](../architecture/decisions/spikes/compiled-backend.md) has a working generator, and runs the
-C64 at 0.67 µs per edge without X and 2.7 with it.
-
-- **Fix the kernel's arrival times first if timing matters to anyone now.** They reset at every
-  boomerang stage, so they are too small and setup violations can be missed. The spike has the
-  evidence, and [#281](https://github.com/gpu-eda/Jacquard/issues/281) a reproduction.
-- **Find a busy workload.** Every benchmark here is nearly idle, and the CPU's lead depends on that.
-- **[Decision 0029](../architecture/decisions/0029-specialised-kernels-for-timing-and-x.md)**
-  (specialised GPU kernels) was accepted on 2026-12-29. Rob asked for it ahead of the rest of the CPU
-  work, so that what it teaches can be reused there.
-- **Fault simulation is answered:** the CPU beat both GPUs.
-
-**Why the CPU.** Two earlier measurements went against the GPU; see
-[the spike](../architecture/decisions/spikes/size-crossover.md).
-
-- **Design size:** 8-thread Verilator beat Jacquard's GPU time on Rocket (14 against 33 µs per
-  clock cycle), NVDLA (27 against 37) and Gemmini, at 1.8M gates (78 against 190).
-- **Many C64s per dispatch:** 128 copies cost 2.2 µs/edge each. Ten Verilator processes at
-  once cost 0.25.
-
-| C64 on the M4 Pro | µs/edge |
+| C64, post-CTS netlist, M4 Pro | µs per edge |
 |---|---|
-| Jacquard on Metal, post-CTS netlist | 23.0–23.1 |
-| Compiled from the AIG (spike), same netlist, 1 thread | 0.63 |
-| Verilator 5.054, same netlist, 1 thread | 2.4–2.5 |
-| Verilator, same netlist, 2 / 4 threads | 1.1 / 1.0–1.2 |
-| Verilator, RTL, 1 thread | 0.083 |
-| Verilator, RTL, 2 / 4 threads | 0.13 / 0.17 |
+| Metal, `main` | 19.7 |
+| Metal with #289 | 18.7–18.8 |
+| Verilator 5.054, 1 / 2 threads | 2.4–2.5 / 1.1 |
+| **`cosim --backend cpu`** | **0.7** |
 
-Real time is 0.0078 µs/edge. All runs used the bring-up ROM and Jacquard's own memory
-and raster models. The RTL's three frames, and the first frame of the 1, 2 and 4-thread
-netlist builds, have the same CRCs as Jacquard's. Jacquard ran without timing or X
-checks, which Verilator doesn't offer. A GPU run was keeping one CPU core busy during
-the Verilator timings.
+**Next session should pick up:** finish Phase 2 of the CPU backend. It's built, committed and meets
+its exit test. What's left:
 
-`docs/why-jacquard.md` could cite these numbers.
+1. Read the cleanup review and the `/code-review` of the tip commit. Both were still running when this
+   was written. Fix what they find, or run them again if the results are lost.
+2. Re-run `scripts/check.sh` and `scripts/ci/cosim_backend_check.sh`, push, and open a PR against
+   `feat/compiled-cpu-sim` (#285).
 
-**To reproduce:** the local branch `spike/verilator-c64` (not pushed) has the sources in
-`docs/architecture/decisions/spikes/verilator-c64/`.
+**Verification command:**
 
 ```sh
-C64=~/Code/Retro/c64-tapeout build.sh gl 2 <output dir>   # or: rtl 1, boot 1
-<output dir>/obj_gl2/sim 5000000 $C64/cocotb/fixtures/c64_bringup_rom.bin 2
-# Expect: frame 0 ... 504x313 crc32 5e0dc4a0
+cd .claude/worktrees/cpu
+cargo build -r --features metal --bin jacquard && bash scripts/ci/cosim_backend_check.sh
+# Expect: nine lines of "same on both backends"
 ```
 
-## Rob's question: why did the GEM paper do better?
-
-Answered in [the spike](../architecture/decisions/spikes/size-crossover.md).
-
-- **Its CPU baseline was slower.** 8-thread Verilator took 105–133 µs per cycle on Rocket,
-  against 14 on the M4 Pro.
-- **Its NVDLA baseline used an old Verilator.** It ran the RTL in 3.912. On one CPU, 5.054 is five
-  times faster on the same RTL, with every recorded output matching. On the M4 Pro 5.054 takes
-  27–28 µs per cycle on one thread, less than Jacquard's 37 on the GPU.
-- **Jacquard does more work.** Rob pointed out that the core is GEM's, plus the Metal port,
-  timing and X. On an RTX 5060 Ti, GEM's original kernel runs the same scripts in 11.6 µs on
-  Rocket and 11.9 on NVDLA. Jacquard's takes 16.7 and 16.8 with timing and X switched off, and
-  matches GEM's once they are compiled out.
-- **Its A100 has more memory bandwidth.** Gemmini's script is about 39 MB, and reading it once
-  per cycle takes 95% of the run on the 5060 Ti.
-
-The Metal port isn't a cause: the M4 Pro is slower than the 5060 Ti by less than its arithmetic is.
-
-The source, data and logs are in `~/jacquard-bench` on `nvidia1` (5.3 GB).
-
-## Boot to READY
-
-Done. The post-CTS netlist booted the real ROMs on the M4 Pro's GPU to
-`38911 BASIC BYTES FREE` and `READY.`, read from screen memory in the PSRAM model. The
-prompt was there in the checkpoint at edge 280M and not in the one at 270M. That took
-2 hours 2 minutes. Verilator on the RTL reached the same screen in 24 seconds, by edge
-277M.
-
-`~/jacquard-c64-ready/` on Rob's laptop holds what's needed to continue from the prompt:
-the checkpoint at edge 280M, the `jacquard` binary that wrote it, its config, the frame
-log, and `screen.py`, which prints the text screen from a checkpoint. A restore from it
-gave the same next frame as the original run (CRC `db826653`, ending at edge 281,690,418).
+The C64, from power-up to READY:
 
 ```sh
-cd ~/Code/Retro/c64-tapeout; K=~/jacquard-c64-ready
-$K/jacquard cosim --config $K/c64_raster.json \
+J=<path to jacquard>; K=~/jacquard-c64-ready; cd ~/Code/Retro/c64-tapeout
+$J cosim --backend cpu --config $K/c64_raster.json \
   librelane/runs/RUN_2026-07-16_05-38-58/35-openroad-resizertimingpostcts/chip_top.pnl.v \
-  --top-module chip_top --cell-library tools/jacquard_cell_lib/sram_shim.v --level-split 30 \
-  --restore $K/checkpoint --max-clock-edges 281800000
-# Expect: /tmp/claude/c64_frames.jsonl has one frame, crc32 db826653. About a minute.
+  --top-module chip_top --cell-library tools/jacquard_cell_lib/sram_shim.v \
+  --max-clock-edges 281800000
+# Expect: the last line of /tmp/claude/c64_frames.jsonl has crc32 db826653, end_edge 281690418
 ```
 
-## Other open work
+## Pull requests
 
-1. The rest of Phase 4: the spike on a smaller script format. The small kernels are merged.
-2. Phase 7: split the `clk_pad` logic, 1,132 of 26,423 gates.
-3. Phase 3 steps 2–3 (UART, bus trace) and the Phase 5 replay half, which must allow a
-   different set of traced nets from the run that saved the checkpoint.
-4. `jacquard sim` on Metal waits after every dispatch, so NVDLA takes about 140 µs of wall time
-   per cycle for 37 µs of GPU time. Batching, as cosim does, should recover most of it.
-5. Decision 0022 still says readback is the main cost. Correct that before Rob decides
-   on it.
+| PR | What | State |
+|---|---|---|
+| [#288](https://github.com/gpu-eda/Jacquard/pull/288) | Arrival times on the host (Decision 0031) | Rob approved the merge. In the merge queue |
+| [#289](https://github.com/gpu-eda/Jacquard/pull/289) | Metal's small kernels in one dispatch (Decision 0026) | CI green, waits for Rob. Based on #288's branch |
+| [#285](https://github.com/gpu-eda/Jacquard/pull/285) | CPU backend Phase 1, `sim --backend cpu` | CI green, waits for Rob |
+| none yet | Open questions on SDF simulation: `docs/sdf-simulation-open-questions` (`683aac6d`) in `.claude/worktrees/handoff` | Committed, not pushed |
+| none yet | `feat/compiled-cpu-cosim` | See above |
 
-## Gotchas
+Once #288 merges, rebase #289 and `docs/sdf-simulation-open-questions` onto `main`. Point #289 at
+`main`, and open a PR for the other.
 
-- Measuring the C64: the July 16 post-CTS netlist
-  (`librelane/runs/RUN_2026-07-16_05-38-58/35-openroad-resizertimingpostcts/chip_top.pnl.v`)
-  needs `--level-split 30`. The July 31 run uses `sram512x8` macros the cell
-  shim doesn't cover.
-- Concurrent GPU jobs on the machine skew timings by up to 30×.
-- Timings from before #268 came from partitionings that varied run to run, so
-  don't compare them directly with new ones.
-- For before-and-after timings use `macos-runner-1` (M2, `~/jacquard-bench/bench.sh`).
-  It is also a live CI runner, so check for `Runner.Worker`.
-- c64-tapeout design gap, which Rob knows about: VIC screen and character fetches don't
-  reach memory (its `rom-flash-integration.md` task 2). READY appears in screen memory,
-  but its text won't be readable on the simulated video.
-- The bring-up ROM is on the c64-tapeout branch `feat/bringup-rom` (`0c67373`, not pushed).
-- #277's single model-step kernel costs the M2 about 0.5 µs/edge over two kernels. That
-  was accepted for the simpler code.
-- Agent worktrees under `.claude/worktrees/` can be removed once their PRs merge. Keep
-  `profile`, `skipneg`, `verilator` and `crossover`: they hold local-only spikes.
+## Spikes in progress
+
+Two agents were running when this was written, each in its own worktree. Rob approved them, in parallel
+with the CPU work. Each writes a spike doc and commits it to its own branch, without pushing.
+
+| Branch | Question |
+|---|---|
+| `spike/false-timing-reports` | How many of the MCU SoC's 1,278 setup reports are false (OpenSTA has 76), and does tracking rise and fall, or checking that a source just changed, remove them? |
+| `spike/glitch-cones` | How many clock and reset pins are driven by logic, how big are the cones, and how often could they glitch? |
+
+If `glitch-cones` finds few and small cones, the third spike is worth doing: load a checkpoint into CVC
+with SDF and run a short window. Report the results to Rob before planning any code.
+
+## Open follow-ups
+
+1. **Smaller script format for the GPU**, a spike (throughput plan, Phase 4). Rob was asked whether to
+   put it after the timing spikes, and approved running those alongside the CPU work instead. Ask before
+   starting it: the CPU is now about 25 times faster on the C64.
+2. **CPU backend Phase 3**, X and timing. Checkpoints and `reg_init` are also refused today. Several
+   threads come later, in Phase 4; Rob agreed.
+3. **A busy workload.** Every benchmark here is nearly idle, and the CPU's lead depends on that.
+4. **One period for each pair of clocks** in the timing checks. #288 checks every path against one full
+   period. See Q1 of the open questions.
+5. **CDC jitter Phase 1 needs a new design.** It moved the kernel's arrival times, which #288 removes.
+   The unpushed docs branch says so in the plan.
+6. Bugs filed and not fixed: [#284](https://github.com/gpu-eda/Jacquard/issues/284) (stale output that
+   also feeds a gated flop), [#287](https://github.com/gpu-eda/Jacquard/issues/287) (HIP sometimes reads
+   old peripheral state; rerun the HIP job if only `skip_qspi_psram-xprop` fails).
+7. Throughput plan: Phase 7 (`clk_pad` logic), the rest of Phases 3 and 5, and batching in Metal's
+   `sim`, which takes 140 µs of wall time per NVDLA cycle for 37 µs of GPU time.
+8. Decision 0022 still says readback is the main cost. Correct that before Rob decides on it.
+
+## Critical context
+
+- **This Mac was overloaded** when the CPU backend was built, with a load average near 190. Use
+  `macos-runner-1` (M2, `~/jacquard-bench/`) for timings, and check for `Runner.Worker` first.
+  `boot.json` there has the real ROM; the other configs use the bring-up ROM, whose frames have
+  different CRCs.
+- **JTAG replay gains most on the CPU:** about 8 to 17 µs per edge against 1,355 on Metal, both on the
+  overloaded Mac.
+- **34 of the 52 fixtures in `cosim_cpu_check.sh` fail with `--backend cpu`, as expected.** They use
+  options it refuses, or check that edge skipping happened. That's why `cosim_backend_check.sh` exists.
+- **The GPU clears every undriven input on each edge.** The CPU backend copies that. A planted fault that
+  keeps old values fails `multi_mem`.
+- `~/jacquard-c64-ready/checkpoint` restores only on Metal.
+- The C64 needs `--level-split 30` on a GPU. Its July 31 run uses `sram512x8` macros that the cell shim
+  doesn't cover.
+- c64-tapeout design gap, which Rob knows about: VIC screen and character fetches don't reach memory.
+  READY is in screen memory, but its text isn't readable on the simulated video.
+- Keep the worktrees `profile`, `skipneg`, `verilator` and `crossover`: they hold local-only spikes.
+  `Jacquard-wt/baseline` was there before this work.
+
+---
+
+**Resume in a new session with:**
+
+```
+/resume_handoff docs/handoffs/small-design-throughput-handoff.md
+```
