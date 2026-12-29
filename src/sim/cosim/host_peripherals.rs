@@ -30,10 +30,11 @@ struct UartConfig {
 struct UartDecoderState {
     state: u32,
     last_tx: u32,
-    start_cycle: u32,
+    start_cycle: u64,
     bits_received: u32,
     value: u32,
-    current_cycle: u32,
+    /// Counts edges. 32 bits would wrap within an hour on the compiled backend.
+    current_cycle: u64,
 }
 
 impl UartDecoderState {
@@ -158,7 +159,7 @@ pub(super) struct HostPeripherals {
     /// Bit `b` is bus `b`'s gate on the previous edge.
     bus_prev_gate: u32,
     /// Edges so far, stamped into each beat.
-    bus_current_tick: u32,
+    bus_current_tick: u64,
     /// Captured beats, until the orchestration drains them.
     pub(super) bus_beats: Vec<RawBeat>,
 }
@@ -303,7 +304,7 @@ impl HostPeripherals {
         // per edge, matching the GPU. READ_OUT_BIT reads the OUTPUT slot:
         // states[state_size + (pos>>5)] >> (pos&31) & 1; pos==u32::MAX → 0.
         for (ui, cfg) in self.uart_configs.iter().enumerate() {
-            let cycles_per_bit = cfg.cycles_per_bit;
+            let cycles_per_bit = u64::from(cfg.cycles_per_bit);
             let tx = read_output(state, state_size, cfg.tx_out_pos);
 
             let us = &mut self.uart_states[ui];
@@ -331,7 +332,8 @@ impl HostPeripherals {
                     }
                 }
             } else if st == 2 {
-                let bit_center = start_cycle + bits_received * cycles_per_bit + cycles_per_bit / 2;
+                let bit_center =
+                    start_cycle + u64::from(bits_received) * cycles_per_bit + cycles_per_bit / 2;
                 if cycle >= bit_center {
                     value |= tx << bits_received;
                     if bits_received >= 7 {
@@ -403,7 +405,7 @@ impl HostPeripherals {
                     // RawBeat identically to MetalBackend::drain_bus_beats.
                     let flags = (write & 1) | ((err & 1) << 1) | ((b as u32) << 8);
                     self.bus_beats.push(crate::sim::models::bus_trace::RawBeat {
-                        tick: btick as u64,
+                        tick: btick,
                         bus_id: (flags >> 8) & 0xFF,
                         write: (flags & 1) != 0,
                         err: (flags >> 1) & 1 != 0,
@@ -463,15 +465,18 @@ impl HostPeripherals {
                 [
                     u.state,
                     u.last_tx,
-                    u.start_cycle,
+                    u.start_cycle as u32,
+                    (u.start_cycle >> 32) as u32,
                     u.bits_received,
                     u.value,
-                    u.current_cycle,
+                    u.current_cycle as u32,
+                    (u.current_cycle >> 32) as u32,
                 ]
             })
             .collect();
         blobs.insert_u32s("uart_state", &uart_words);
-        let bus = [self.bus_prev_gate, self.bus_current_tick];
+        let tick = self.bus_current_tick;
+        let bus = [self.bus_prev_gate, tick as u32, (tick >> 32) as u32];
         blobs.insert_u32s("bus_trace", &bus);
         for (i, inst) in self.flashes.iter().enumerate() {
             let model = &inst.model;
@@ -487,19 +492,20 @@ impl HostPeripherals {
         &mut self,
         blobs: &checkpoint::BlobMap,
     ) -> Result<(), checkpoint::CheckpointError> {
+        let join = |low: u32, high: u32| u64::from(low) | u64::from(high) << 32;
         let n_uarts = self.uart_states.len();
-        let words = blobs.get_u32s("uart_state", 6 * n_uarts)?;
-        for (u, w) in self.uart_states.iter_mut().zip(words.chunks_exact(6)) {
+        let words = blobs.get_u32s("uart_state", 8 * n_uarts)?;
+        for (u, w) in self.uart_states.iter_mut().zip(words.chunks_exact(8)) {
             u.state = w[0];
             u.last_tx = w[1];
-            u.start_cycle = w[2];
-            u.bits_received = w[3];
-            u.value = w[4];
-            u.current_cycle = w[5];
+            u.start_cycle = join(w[2], w[3]);
+            u.bits_received = w[4];
+            u.value = w[5];
+            u.current_cycle = join(w[6], w[7]);
         }
-        let bus = blobs.get_u32s("bus_trace", 2)?;
+        let bus = blobs.get_u32s("bus_trace", 3)?;
         self.bus_prev_gate = bus[0];
-        self.bus_current_tick = bus[1];
+        self.bus_current_tick = join(bus[1], bus[2]);
         for (i, inst) in self.flashes.iter_mut().enumerate() {
             let model = &mut inst.model;
             let mut state = model.state();
@@ -514,8 +520,8 @@ impl HostPeripherals {
 }
 
 #[cfg(test)]
-mod flash_din_tests {
-    use super::apply_flash_din_gated;
+mod tests {
+    use super::*;
     use crate::sim::models::read_bit;
 
     #[test]
@@ -575,5 +581,41 @@ mod flash_din_tests {
         state2[4 + 1] |= 1 << (34 & 31);
         apply_flash_din_gated(&mut state2, 4, 0b0010, 1, &[33, 34, 35, 36]);
         assert_eq!((state2[4 + 1] >> (34 & 31)) & 1, 1); // deselected → untouched
+    }
+
+    /// A byte that straddles edge 2^32 decodes, before and after a checkpoint.
+    #[test]
+    fn uart_decodes_across_32_bits_of_edges() {
+        const CYCLES_PER_BIT: u32 = 8;
+        let peripherals = || HostPeripherals {
+            flashes: Vec::new(),
+            in_reset: false,
+            raster: Default::default(),
+            uart_configs: vec![UartConfig {
+                tx_out_pos: 0,
+                cycles_per_bit: CYCLES_PER_BIT,
+            }],
+            uart_states: vec![UartDecoderState::new()],
+            uart_decoded: Vec::new(),
+            bus_positions: Vec::new(),
+            bus_prev_gate: 0,
+            bus_current_tick: 0,
+            bus_beats: Vec::new(),
+        };
+        let mut p = peripherals();
+        p.uart_states[0].current_cycle = (1 << 32) - 30;
+        // Start bit, 0xA5 with its low bit first, stop bit.
+        let frame = (1u32 << 9) | (0xA5 << 1);
+        for edge in 0..10 * CYCLES_PER_BIT {
+            if edge == 50 {
+                let mut blobs = checkpoint::BlobMap::default();
+                p.save_checkpoint(&mut blobs);
+                p = peripherals();
+                p.restore_checkpoint(&blobs).unwrap();
+            }
+            p.step_io(&[0, (frame >> (edge / CYCLES_PER_BIT)) & 1], 1);
+        }
+        assert_eq!(p.uart_decoded, [(0, 0xA5)]);
+        assert_eq!(p.uart_states[0].current_cycle, (1 << 32) + 50);
     }
 }
