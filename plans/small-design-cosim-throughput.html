@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-24f59bd6.js";
+            window.path_to_searchindex_js = "../searchindex-09651b23.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-8d6f91d8.js"></script>
+        <script src="../toc-6b53a5ac.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -223,8 +223,8 @@ real time (<em>estimate</em>). At that rate a PAL frame takes about 2 s and a co
 <p>Approaching 1× needs a different abstraction level, and this plan doesn’t
 schedule it:</p>
 <ul>
-<li><strong>Word-level RTL simulation on the CPU cores</strong>, such as Verilator on a
-<code>ghdl --synth</code> Verilog export of the original RTL. Unmeasured.</li>
+<li><strong>Word-level RTL simulation on the CPU cores.</strong> Verilator runs the C64’s RTL at
+0.083 µs/edge on one thread of the M4 Pro, about 1/11 of real time.</li>
 <li><strong>Fast-forward hybrid.</strong> Run at RTL speed to the point of interest, then load
 that state into the post-PnR netlist by flop-name mapping and continue
 gate-level in Jacquard. Phase 5’s checkpoint format is the natural landing
@@ -299,6 +299,31 @@ because one source can no longer catch a bug shared by all copies.</p>
 <p><strong>Exit:</strong> one source for each GPU peripheral; all backends byte-identical; the
 differential test in CI.</p>
 <h3 id="phase-4--the-simulation-kernels-own-cost"><a class="header" href="#phase-4--the-simulation-kernels-own-cost">Phase 4 — the simulation kernel’s own cost</a></h3>
+<p><strong>Order changed 2026-12-28.</strong> Specialised kernels come first, because they gain the most for the
+least risk. The <a href="../architecture/decisions/spikes/kernel-cost.html">kernel cost spike</a> shows where
+the time goes on four designs:</p>
+<ol>
+<li><strong>Compile timing and X out of runs that don’t use them.</strong>
+<a href="../architecture/decisions/0029-specialised-kernels-for-timing-and-x.html">Decision 0029</a>
+(Accepted). It takes 36% off the C64’s stage kernels, 31% off Rocket, 14% off NVDLA and 12%
+off Gemmini on the M4 Pro. Both features stay.
+<ul>
+<li>Add <code>TIMING</code> and <code>XPROP</code> to <code>csrc/kernel_v1_impl.cuh</code> as template parameters, and to
+<code>csrc/kernel_v1.metal</code> as function constants.</li>
+<li>Choose the variant in one place per backend, for <code>sim</code> and <code>cosim</code>.</li>
+<li>Test each of the four combinations against today’s kernel with the feature really on: X-masks,
+arrivals and violation events must be identical.</li>
+<li>Record CUDA and HIP build time and binary size before and after.</li>
+</ul>
+</li>
+<li><strong>Read less script per stage.</strong> Each boomerang stage reads 20 KB whatever it holds. Leaving
+those reads out halves Rocket and NVDLA on the M4 Pro and takes three quarters off Gemmini.
+35–60% of the shuffle entries are zero. Start with a spike on a smaller format, and on reading
+two stages ahead. A format change needs its own decision.</li>
+<li><strong>The steps below</strong>, which mostly help the C64.</li>
+</ol>
+<p>These steps don’t catch Verilator on the M4 Pro by themselves. See
+<a href="#against-verilator-2026-12-28">Against Verilator</a>.</p>
 <p>The Phase 2 spike (<a href="../architecture/decisions/spikes/metal-grid-barrier.html">Metal grid barrier</a>)
 measured a dependent dispatch at about 1 µs on the M4 Pro, whether or not it opens
 a new encoder. After Phase 1 the C64 has 5 dispatches per edge, which at that rate
@@ -334,13 +359,9 @@ give the partitioner a depth objective so partitions are shallower rather than
 only fewer.</li>
 <li><strong>Single-threadgroup persistent kernel</strong> as an opt-in for
 one-partition designs. Untested.</li>
-<li><strong>Later: a kernel variant without timing and X work.</strong> Cosim needs arrival tracking
-and X-propagation, so the steps above keep both. A variant for runs with both off is
-worth revisiting after them. A prototype took the C64 from 33.2 to 23.6 µs/edge with
-identical output (<a href="#hardware-profile-and-kernel-variants-2026-12-27">Results</a>).</li>
 </ul>
-<p><strong>Exit:</strong> C64 edges/s against Phase 1, measured on a quiet machine;
-equivalence unchanged.</p>
+<p><strong>Exit:</strong> C64 edges/s against Phase 1, and Rocket, NVDLA and Gemmini cycles/s, measured on a
+quiet machine; equivalence unchanged.</p>
 <h3 id="phase-5--traces-from-checkpoints-not-per-edge-snapshots"><a class="header" href="#phase-5--traces-from-checkpoints-not-per-edge-snapshots">Phase 5 — traces from checkpoints, not per-edge snapshots</a></h3>
 <p>Two things cross the GPU→CPU boundary per edge today: the full-state snapshot
 that every VCD, stimulus VCD and signal-stream tap rides on, and the CPU walk over
@@ -493,7 +514,8 @@ netlists for depth and major-stage count against post-PnR.</li>
 <tbody>
 <tr><td>Peripherals single-sourced in a portable C++ header; restricted Rust generates it later</td><td>3</td><td>Amends <a href="../architecture/decisions/0017-cosim-execution-model.html">Decision 0017</a> Tier 3</td></tr>
 <tr><td>Keep dependent dispatches on Metal; merge the small kernels; no multi-threadgroup persistent kernel</td><td>4</td><td><a href="../architecture/decisions/0026-metal-cosim-dependent-dispatches.html">Decision 0026</a>, Accepted (partial)</td></tr>
-<tr><td>Selecting a kernel variant without timing and X work, if revisited</td><td>4</td><td>New record</td></tr>
+<tr><td>Kernels specialised for timing and X-propagation</td><td>4</td><td><a href="../architecture/decisions/0029-specialised-kernels-for-timing-and-x.html">Decision 0029</a>, Accepted</td></tr>
+<tr><td>A smaller script format, if the spike supports one</td><td>4</td><td>New record; amends <a href="../architecture/decisions/0015-boomerang-execution-model.html">Decision 0015</a></td></tr>
 <tr><td>Single-threadgroup persistent kernel, if built</td><td>4</td><td>New record</td></tr>
 <tr><td>Traces from checkpoints and replay; live consumers become GPU device models</td><td>5</td><td>New record; narrows <a href="../architecture/decisions/0022-flow-controlled-io.html">Decision 0022</a>’s per-tap projection to a fallback</td></tr>
 <tr><td>Clocks made inside the design come from design state, not the scheduler</td><td>7</td><td><a href="../architecture/decisions/0027-internal-clocks-from-design-state.html">Decision 0027</a>, Accepted</td></tr>
@@ -503,6 +525,30 @@ netlists for depth and major-stage count against post-PnR.</li>
 </div>
 <p>Phase 1 and the raster sink’s config need no decision record.</p>
 <h2 id="results"><a class="header" href="#results">Results</a></h2>
+<h3 id="against-verilator-2026-12-28"><a class="header" href="#against-verilator-2026-12-28">Against Verilator (2026-12-28)</a></h3>
+<p>The C64 on the M4 Pro, with the bring-up ROM. Verilator has no timing or X checks, and
+Jacquard ran without them.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Simulator</th><th>µs/edge</th></tr>
+</thead>
+<tbody>
+<tr><td>Jacquard on Metal, post-CTS netlist</td><td>23.0–23.1</td></tr>
+<tr><td>Verilator, same netlist, 1 thread</td><td>2.4–2.5</td></tr>
+<tr><td>Verilator, same netlist, 2 threads</td><td>1.1</td></tr>
+<tr><td>Verilator, RTL, 1 thread</td><td>0.083</td></tr>
+</tbody>
+</table>
+</div>
+<p><a href="../architecture/decisions/spikes/size-crossover.html">A spike</a> then tested two ways the GPU
+might win:</p>
+<ul>
+<li><strong>Larger designs.</strong> 8-thread Verilator took 14, 27 and 78 µs per clock cycle on Rocket, NVDLA
+and Gemmini. Jacquard’s GPU time was 33, 37 and 190.</li>
+<li><strong>Many copies per dispatch.</strong> 128 copies of the C64 cost 2.2 µs per edge each, about the
+same as one Verilator thread. Ten Verilator processes at once cost 0.25.</li>
+</ul>
 <h3 id="phase-0-baseline-2026-12-27"><a class="header" href="#phase-0-baseline-2026-12-27">Phase 0 baseline (2026-12-27)</a></h3>
 <p><code>main</code> at <code>23b63aae</code>, Metal, M4 Pro. Netlist: the C64’s post-fix post-CTS run
 (<code>RUN_2026-07-16_05-38-58/35-openroad-resizertimingpostcts</code>), which boots KERNAL.

@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-24f59bd6.js";
+            window.path_to_searchindex_js = "searchindex-09651b23.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-8d6f91d8.js"></script>
+        <script src="toc-6b53a5ac.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -7892,6 +7892,7 @@ retired as the records are reframed to the immutable model.</em></p>
 <tr><td><a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">0026</a></td><td>Metal cosim keeps per-stage dispatches</td><td>Accepted (partial)</td></tr>
 <tr><td><a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">0027</a></td><td>Clocks made inside the design come from design state</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0028--cosim-skips-edges-that-change-no-flop">0028</a></td><td>Cosim skips edges that change no flop</td><td>Accepted (partial)</td></tr>
+<tr><td><a href="#decision-0029--kernels-are-specialised-for-timing-and-x-propagation">0029</a></td><td>Kernels are specialised for timing and X-propagation</td><td>Accepted</td></tr>
 </tbody>
 </table>
 </div>
@@ -12257,9 +12258,69 @@ changes what every VCD shows.</li>
 choice gives wrong results without an error.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="decision-0029--kernels-are-specialised-for-timing-and-x-propagation"><a class="header" href="#decision-0029--kernels-are-specialised-for-timing-and-x-propagation">Decision 0029 — Kernels are specialised for timing and X-propagation</a></h1>
+<p><strong>Status:</strong> Accepted</p>
+<p><strong>Current architecture:</strong> <a href="#simulation-engine">Simulation engine</a>.</p>
+<p><strong>Relates to:</strong> <a href="#decision-0016--selective-x-propagation">Decision 0016</a> (its per-partition X flag stays
+for runs with X on), <a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026</a> (measured a
+prototype without this work), and Phase 4 of the
+<a href="#small-design-cosim-throughput">small-design cosim throughput plan</a>.</p>
+<h2 id="context-26"><a class="header" href="#context-26">Context</a></h2>
+<p>The simulation kernel tracked arrival times and handled X-masks on every run. With timing off it
+still computed every arrival. With X off it still tested a flag at each step and wrote the X
+arrays.</p>
+<p>The <a href="#spike-where-the-simulation-kernels-time-goes">kernel cost spike</a> compiled both out:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Saved with timing and X off</th><th>C64</th><th>Rocket</th><th>NVDLA</th><th>Gemmini</th></tr>
+</thead>
+<tbody>
+<tr><td>M4 Pro</td><td>36%</td><td>31%</td><td>14%</td><td>12%</td></tr>
+<tr><td>RTX 5060 Ti</td><td>26%</td><td>30%</td><td>30%</td><td>1%</td></tr>
+</tbody>
+</table>
+</div>
+<p>On the 5060 Ti the result was as fast as GEM’s original kernel, which never had either feature.
+Turning off only one also helped. The states were identical in every case.</p>
+<h2 id="decision-25"><a class="header" href="#decision-25">Decision</a></h2>
+<ul>
+<li>The simulation kernel takes two compile-time switches, <code>TIMING</code> and <code>XPROP</code>. There is still
+one kernel source for CUDA and HIP and one for Metal.</li>
+<li>CUDA and HIP make them template parameters and build all four combinations. Metal makes them
+function constants and builds the pipeline it needs at startup.</li>
+<li>The host picks the variant from what the run asked for:
+<ul>
+<li><code>TIMING</code> is on when arrivals are recorded or setup and hold constraints are loaded.</li>
+<li><code>XPROP</code> is on when the script was built with X-propagation.</li>
+</ul>
+</li>
+<li>With <code>XPROP</code> on, the per-partition flag still decides which partitions carry X.</li>
+<li>There is no flag for users. A run that needs a feature always gets a kernel that has it.</li>
+</ul>
+<h2 id="consequences-26"><a class="header" href="#consequences-26">Consequences</a></h2>
+<ul>
+<li>Runs with both on cost what they do today. Runs with either off get faster.</li>
+<li>The script format, the state layout and the FFI don’t change, apart from the variant choice.</li>
+<li>Four combinations need testing in place of one. Each must match today’s kernel on every
+backend. The spike checked this only with both features off.</li>
+<li>CUDA and HIP builds compile the kernel four times. The cost in build time and binary size
+hasn’t been measured.</li>
+<li>HIP shares CUDA’s source, but its gain hasn’t been measured.</li>
+</ul>
+<h2 id="alternatives-rejected-6"><a class="header" href="#alternatives-rejected-6">Alternatives rejected</a></h2>
+<ul>
+<li><strong>Leave it until the other Phase 4 work is done.</strong> That was the plan. This is the largest gain measured so far that needs no new
+algorithm.</li>
+<li><strong>Keep one kernel and make the checks cheaper.</strong> The X flag is already read only once per
+partition. With X off, testing it and writing the X arrays still costs 3.9 of Rocket’s 16.7 µs
+on the 5060 Ti.</li>
+<li><strong>Separate source files for the fast kernel.</strong> The copies would drift apart.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0003--opentimer-as-in-process-reference-sta"><a class="header" href="#decision-0003--opentimer-as-in-process-reference-sta">Decision 0003 — OpenTimer as in-process reference STA</a></h1>
 <p><strong>Status:</strong> Superseded (2026-05-01). Spike (<code>../spikes/opentimer-sky130.md</code>) failed Q2 — OpenTimer’s input pipeline cannot handle real OpenROAD-flow <code>.v</code>/<code>.spef</code> for SKY130 designs with bus ports. Fallback is OpenSTA subprocess validation only (Decision 0001); a future ADR may revisit libreda-sta or an in-house walker if an in-process reference is wanted later.</p>
-<h2 id="context-26"><a class="header" href="#context-26">Context</a></h2>
+<h2 id="context-27"><a class="header" href="#context-27">Context</a></h2>
 <p>Jacquard needs an in-process reference STA path to:</p>
 <ul>
 <li>Validate SDF-derived timing against an independent computation at load time and on demand (requirement R2 in <code>timing-correctness.md</code>).</li>
@@ -12273,7 +12334,7 @@ choice gives wrong results without an error.</li>
 <li><strong>Tatum</strong> (MIT, C++). Analysis engine only; does not parse Liberty/SDF/Verilog. Using Tatum would require supplying our own parsers, so it does not solve the problem directly.</li>
 <li><strong>In-house Rust walker.</strong> Author-shared blind spots with Jacquard’s main pipeline reduce the independence benefit.</li>
 </ul>
-<h2 id="decision-25"><a class="header" href="#decision-25">Decision</a></h2>
+<h2 id="decision-26"><a class="header" href="#decision-26">Decision</a></h2>
 <p><strong>Subject to the spike’s success</strong>, OpenTimer becomes Jacquard’s in-process reference STA, integrated via C++ FFI (<code>bindgen</code> or equivalent).</p>
 <ul>
 <li>Linked directly; MIT licence satisfies <code>project-scope.md</code>.</li>
@@ -12281,7 +12342,7 @@ choice gives wrong results without an error.</li>
 <li>Emits timing IR (per Decision 0002) so its output is directly diffable against Jacquard’s SDF-derived IR.</li>
 </ul>
 <p>Spike criteria in <code>../spikes/opentimer-sky130.md</code>. On spike failure, fallback is to drop the in-process reference entirely and rely on OpenSTA subprocess validation (Decision 0001). This weakens per-PR feedback on timing correctness but is not fatal.</p>
-<h2 id="consequences-26"><a class="header" href="#consequences-26">Consequences</a></h2>
+<h2 id="consequences-27"><a class="header" href="#consequences-27">Consequences</a></h2>
 <ul>
 <li>C++ FFI dependency; <code>bindgen</code>-generated bindings; build complexity rises modestly.</li>
 <li>Direct linking preserves permissive licensing (MIT).</li>
@@ -12455,7 +12516,7 @@ it’s the surrounding ecosystem that doesn’t.</p>
 <p>Q3 (cross-check vs OpenSTA) and Q4 (correlation with Jacquard’s
 <code>timing-analysis</code>) both depend on OpenTimer producing arrivals. With Q2
 unable to produce a single path, they’re moot for this spike.</p>
-<h3 id="decision-26"><a class="header" href="#decision-26">Decision</a></h3>
+<h3 id="decision-27"><a class="header" href="#decision-27">Decision</a></h3>
 <p><strong>Decision 0003 → Superseded.</strong> Per the spike’s decision matrix
 (“Fail on any → Decision 0003 → Superseded. Fall back to OpenSTA-subprocess-only
 validation”), the right move is to retire the in-process-OpenTimer plan
@@ -13191,6 +13252,376 @@ launch cost.</li>
 also lets iterations overlap, so the per-barrier figure is approximate.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="spike--gpu-against-verilator-by-design-size-and-by-copies-per-dispatch"><a class="header" href="#spike--gpu-against-verilator-by-design-size-and-by-copies-per-dispatch">Spike — GPU against Verilator, by design size and by copies per dispatch</a></h1>
+<p><strong>Status:</strong> Executed 2026-12-28 on an Apple M4 Pro (10 performance cores, 20 GPU cores,
+macOS 27.3) and an NVIDIA RTX 5060 Ti (CUDA 12.8).
+<strong>Answer:</strong> on the M4 Pro, 8-thread Verilator beats Jacquard’s GPU time on every design tried,
+from 347k gates to 1.8M. The gap is 2.4× on Rocket, 1.3× on NVDLA and 2.4× on Gemmini, so
+larger designs don’t rescue the GPU. Running many copies of a small design doesn’t either: 128
+copies of the C64 on the GPU match about one Verilator thread.</p>
+<p>Two causes stand out. Jacquard’s kernel does timing and X work even when both are off, which
+costs about 40% against GEM’s original kernel on Rocket and NVDLA. On Gemmini the script
+outgrows the GPU’s caches, and memory bandwidth sets the speed. <a href="#spike-where-the-simulation-kernels-time-goes">Kernel cost</a>
+confirms both.</p>
+<p>Except where noted, Verilator was given the same gate-level netlists as Jacquard. It checks neither timing nor
+X-propagation, and Jacquard ran with both switched off.</p>
+<h2 id="questions"><a class="header" href="#questions">Questions</a></h2>
+<ol>
+<li>The <a href="https://d1qx31qr3h6wln.cloudfront.net/publications/GEM.pdf">GEM paper</a> reports an
+average of 5.98× over 8-thread Verilator, yet Verilator beats Jacquard on the C64. Is
+design size the reason?</li>
+<li>Can the GPU earn its place on a small design by simulating many copies per dispatch?</li>
+</ol>
+<h2 id="design-size"><a class="header" href="#design-size">Design size</a></h2>
+<p>The designs come from <code>benchmarks/dataset</code>. Gate counts are the paper’s. All times are µs per
+clock cycle. <code>jacquard sim</code> evaluates these designs once per cycle, on the rising edge.
+Verilator evaluates both edges, and its figures cover both.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>Rocket (<code>median</code>)</th><th>NVDLA (<code>pdp_16x6x16</code>)</th><th>Gemmini (<code>tiled_matmul_ws_perf</code>)</th></tr>
+</thead>
+<tbody>
+<tr><td>Gates</td><td>347k</td><td>669k</td><td>1.83M</td></tr>
+<tr><td><strong>M4 Pro</strong></td><td></td><td></td><td></td></tr>
+<tr><td>Jacquard, GPU time</td><td>33.1</td><td>36.6</td><td>190</td></tr>
+<tr><td>the same, without timing and X work</td><td>23.3</td><td>33.0</td><td>177</td></tr>
+<tr><td>Verilator, 1 thread</td><td>74–75</td><td>133–151</td><td>707–712</td></tr>
+<tr><td>Verilator, 8 threads</td><td>14</td><td>27–28</td><td>76–80</td></tr>
+<tr><td><strong>RTX 5060 Ti</strong></td><td></td><td></td><td></td></tr>
+<tr><td>Jacquard</td><td>16.7</td><td>16.8</td><td>88.6</td></tr>
+<tr><td>GEM’s original kernel</td><td>11.6</td><td>11.9</td><td>89.4</td></tr>
+</tbody>
+</table>
+</div>
+<p>GPU figures are medians over 10,000 cycles or more on the M4 Pro, and three launches of at
+least 10,000 cycles on the 5060 Ti, which agreed within 0.1 µs. Verilator’s are the range of
+three or more runs. Block counts were 64 for Rocket and NVDLA. Gemmini used 144 on the M4 Pro
+and 72 on the 5060 Ti, which refused 144.</p>
+<p><strong>Timing and X work.</strong> Jacquard’s boomerang core is GEM’s, plus the Metal port, timing and
+X-propagation. The kernel tracks arrivals and writes the X arrays even when both are off. On the
+5060 Ti, GEM’s original CUDA kernel from commit <code>46f97235</code> ran the same scripts and gave
+identical state on every word of every cycle. Jacquard’s kernel took 44% longer on Rocket, 42%
+on NVDLA and no longer on Gemmini. On the M4 Pro, removing the same work saved 30%, 10% and 7%.</p>
+<p><strong>Memory bandwidth.</strong> Every cycle streams the script from memory. Dividing its size by the
+vendor’s peak bandwidth gives a floor for a GPU that caches none of it:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>Script</th><th>Floor, M4 Pro (273 GB/s)</th><th>Floor, 5060 Ti (448 GB/s)</th></tr>
+</thead>
+<tbody>
+<tr><td>Rocket</td><td>7.4–7.7 MB</td><td>28 µs</td><td>17 µs</td></tr>
+<tr><td>NVDLA</td><td>10.4–10.7 MB</td><td>38 µs</td><td>24 µs</td></tr>
+<tr><td>Gemmini</td><td>37.9–39.5 MB</td><td>145 µs</td><td>85 µs</td></tr>
+</tbody>
+</table>
+</div>
+<p>Gemmini runs within 6% of the floor on the 5060 Ti with either kernel, and within 31% on the
+M4 Pro. Rocket and NVDLA beat it, so part of their scripts must come from cache. <a href="#spike-where-the-simulation-kernels-time-goes">Kernel
+cost</a> tests this directly: reading Gemmini’s script takes 95% of its time on both
+GPUs.</p>
+<p><strong>Against the paper.</strong> Its Table II speeds as time per clock cycle:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>Rocket</th><th>NVDLA <code>pdp</code></th><th>Gemmini <code>ws</code></th></tr>
+</thead>
+<tbody>
+<tr><td>GEM, A100</td><td>19.1</td><td>15.3</td><td>39.1</td></tr>
+<tr><td>Verilator, 1 thread</td><td>209–221</td><td>643</td><td>394–407</td></tr>
+<tr><td>Verilator, 8 threads</td><td>105–133</td><td>not run</td><td>95–104</td></tr>
+</tbody>
+</table>
+</div>
+<p>The paper’s Verilator was 7–9× slower than the M4 Pro’s on Rocket with 8 threads, and that
+accounts for most of the difference on that design. GEM’s original kernel on the 5060 Ti beats
+the paper’s A100 on Rocket and NVDLA. On Gemmini the A100 is 2.3× faster, and it has about 3.5
+times the memory bandwidth.</p>
+<p>The comparison is loose. The paper used a Xeon Gold 6136, and Verilator 3.912 for NVDLA.
+<code>median</code> isn’t one of its Rocket tests. Its Verilator almost certainly ran the RTL:
+the paper calls its benchmarks RTL and says NVDLA only simulates correctly with Verilator 3.912.
+Verilator above ran gates, which is slower.</p>
+<p><strong>NVDLA’s RTL.</strong> The same recorded inputs, replayed into NVIDIA’s <code>nv_small</code> RTL. Every recorded
+output sample matched in every 5.054 build:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>µs per clock cycle, 1 thread unless stated</th><th>M4 Pro</th><th>Ryzen 5 7600</th></tr>
+</thead>
+<tbody>
+<tr><td>Verilator 5.054, gates</td><td>133–151</td><td>not run</td></tr>
+<tr><td>Verilator 5.054, RTL</td><td>27–28</td><td>36–37</td></tr>
+<tr><td>Verilator 5.054, RTL, 8 threads</td><td>21</td><td>not run</td></tr>
+<tr><td>Verilator 5.054, RTL, C++ built without optimisation</td><td>137–140</td><td>362–365</td></tr>
+<tr><td>Verilator 3.912, RTL, NVIDIA’s testbench, optimised</td><td>not run</td><td>182</td></tr>
+<tr><td>Verilator 3.912, RTL, NVIDIA’s testbench as shipped</td><td>not run</td><td>207</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li><strong>The paper’s 643 µs is plausible.</strong> It ran Verilator 3.912 on a Xeon Gold 6136. The
+same version takes 182–207 µs on a much newer desktop CPU. That leaves a factor of about 3 for
+the older Xeon and an unknown setup.</li>
+<li><strong>Most of the gap to today is the Verilator version.</strong> On one CPU, 5.054 is five times faster
+than 3.912. The paper used 3.912 because later versions didn’t simulate NVDLA correctly. Here
+5.054 did, with <code>--no-timing</code> and inputs applied before the clock edge.</li>
+<li><strong>One thread on the RTL beats Jacquard’s GPU time on the M4 Pro</strong>, 27–28 µs against 36.6.</li>
+</ul>
+<p>If the Xeon gained as much from 5.054, the paper’s 42× on this test would be about 7–8×
+(<em>estimate</em>). Its Rocket and Gemmini runs used Verilator 5.028, so none of this explains Rocket.</p>
+<p><code>jacquard sim</code> on Metal also waits for the GPU after every dispatch. That added 100–130 µs of
+wall time per cycle on all three designs. Cosim batches 1,024 edges and doesn’t have this cost.</p>
+<h2 id="copies-per-dispatch"><a class="header" href="#copies-per-dispatch">Copies per dispatch</a></h2>
+<p>One dispatch simulates N copies of the C64, each with its own state, SRAM and memory
+models. The C64 ran from its READY checkpoint, with idle edges skipped as usual. GPU time,
+median of nine 1,024-edge batches per row:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Copies</th><th>µs per edge</th><th>µs per edge per copy</th></tr>
+</thead>
+<tbody>
+<tr><td>1</td><td>23.95</td><td>23.95</td></tr>
+<tr><td>2</td><td>24.50</td><td>12.25</td></tr>
+<tr><td>4</td><td>27.59</td><td>6.90</td></tr>
+<tr><td>8</td><td>43.12</td><td>5.39</td></tr>
+<tr><td>16</td><td>60.32</td><td>3.77</td></tr>
+<tr><td>32</td><td>95.54</td><td>2.99</td></tr>
+<tr><td>64</td><td>157.00</td><td>2.45</td></tr>
+<tr><td>128</td><td>280.91</td><td>2.20</td></tr>
+</tbody>
+</table>
+</div>
+<p>Four copies cost 15% more than one. Past 64, each added copy costs about 1.9 µs per edge,
+so more copies won’t go far below that.</p>
+<p>Ten single-thread Verilator processes ran the C64 netlist at once, at 2.53–2.55 µs per edge
+each. That is 0.25 µs per edge per copy, about 9× better than the GPU at 128 copies.</p>
+<h2 id="checks"><a class="header" href="#checks">Checks</a></h2>
+<ul>
+<li><strong>Verilator models.</strong> Outputs were compared with those recorded in the benchmark stimulus.
+Rocket matches after the first clock. NVDLA matches except <code>w_wlast</code> before the first write,
+where it carries no meaning. Gemmini, checked over 10,000 cycles, matches from edge 2,395 on.
+Before that, the serial output and some AXI write fields differ during start-up.</li>
+<li><strong>Jacquard.</strong> Every output bit goes through the same sequence of values as the recording, on
+both GPUs: 236 bits for Rocket and 237 for Gemmini over 10,000 cycles, and 202 for the whole
+NVDLA run. The M4 Pro’s NVDLA and Gemmini checks were on runs that rotated the three kernels.</li>
+<li><strong>Workload.</strong> Verilator’s time per cycle on NVDLA is the same in the idle and busy
+stretches, to within 2%.</li>
+<li><strong>Copies.</strong> With the same stimulus, eight copies ended with identical state, SRAM and
+memory contents, from READY and from a cold boot. Scrambling one copy’s state changed that
+copy and no other.</li>
+</ul>
+<h2 id="to-reproduce"><a class="header" href="#to-reproduce">To reproduce</a></h2>
+<p>The harness is in <code>size-crossover/</code>. The changes to Jacquard are on the local branch
+<code>spike/size-crossover</code> (not pushed): <code>JACQUARD_COPIES</code>, <code>JACQUARD_COPIES_SWEEP</code>, and GPU
+timing, <code>JQ_METALLIBS</code> and <code>JQ_TIME_KERNELS</code> in <code>jacquard sim</code>. The kernels without timing and X work come from
+<code>scripts/spike_kernel_variants.py</code> on the local branch <code>spike/kernel-variants</code>. The harness
+prints time per evaluation, and two evaluations make a cycle.</p>
+<pre><code class="language-sh">cd docs/architecture/decisions/spikes/size-crossover
+python3 prep_aigpdk.py &lt;repo&gt;/benchmarks/dataset/nvdlaAIG.gv &lt;dir&gt;   # &lt;dir&gt; must exist
+bash build.sh &lt;dir&gt; 8                                               # Gemmini needs about 9 GB
+INPUTS_FIRST=1 &lt;dir&gt;/obj_8/sim &lt;nvdla vcd&gt; TOP dla_core_clk,dla_csb_clk 99999 8 check
+python3 cmp_vcd.py &lt;jacquard output vcd&gt; &lt;nvdla vcd&gt; TOP           # checks Jacquard
+# Rocket: no INPUTS_FIRST, scope TOP.TestDriver.testHarness.chiptop0,
+# clocks clock_uncore,serial_tl_0_clock_in,jtag_TCK, 40000 timestamps
+# Gemmini: scope tbench_ChipTop.chiptop, clocks clock_clock,jtag_TCK, 20000 timestamps
+</code></pre>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="spike-where-the-simulation-kernels-time-goes"><a class="header" href="#spike-where-the-simulation-kernels-time-goes">Spike: where the simulation kernel’s time goes</a></h1>
+<p><strong>Status:</strong> Executed 2026-12-28 on an Apple M4 Pro (20 GPU cores, macOS 27.3) and an NVIDIA
+RTX 5060 Ti (CUDA 12.8).
+<strong>Answer:</strong> three things cost time, and which one matters depends on the design.</p>
+<ul>
+<li><strong>Timing and X work that is switched off.</strong> Compiling it out saves 12–36% on the M4 Pro and
+up to 30% on the 5060 Ti. The result matches GEM’s original kernel in speed and output.</li>
+<li><strong>Reading the script.</strong> Each boomerang stage reads 20 KB, however little logic it holds.
+Without those reads the M4 Pro’s time halves on Rocket and NVDLA, and falls by three
+quarters on Gemmini. For Gemmini the limit is memory bandwidth.</li>
+<li><strong>Fixed work per partition</strong>, which is most of what remains on the C64.</li>
+</ul>
+<p>The Metal port is not a cause. The M4 Pro is slower than the 5060 Ti by less than its
+arithmetic is.</p>
+<h2 id="questions-1"><a class="header" href="#questions-1">Questions</a></h2>
+<p><a href="#spike--gpu-against-verilator-by-design-size-and-by-copies-per-dispatch">Size crossover</a> found Jacquard’s kernel slower than GEM’s with timing and X
+off, and Gemmini apparently limited by memory bandwidth. This spike asks:</p>
+<ol>
+<li>Which part of the timing and X work costs time, and does compiling it out recover all of it?</li>
+<li>Is Gemmini limited by bandwidth?</li>
+<li>Is the M4 Pro slower because of the Metal port or because of the chip?</li>
+<li>What limits the designs that bandwidth doesn’t?</li>
+</ol>
+<h2 id="method-1"><a class="header" href="#method-1">Method</a></h2>
+<p>Each design was mapped once, and the script and 2,000 cycles of input states were saved to a
+file. A small harness on each GPU runs that file, so both do identical work. Timings are GPU
+time in µs per evaluation of the whole design, with 500 per command buffer on Metal and one
+launch on CUDA. They are medians of five to seven runs, or two for Gemmini on the M4 Pro. The
+kernels took turns, and the spread was mostly under 5%.</p>
+<p><code>make_variants.py</code> edits the two kernels so that timing and X are compile-time switches: template
+parameters for CUDA, function constants for Metal. It also adds probes that leave work out.
+Every variant without a probe produced the same states as today’s kernel. All runs had timing
+and X off, so the variants’ output with them on is untested.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>C64</th><th>Rocket</th><th>NVDLA</th><th>Gemmini</th></tr>
+</thead>
+<tbody>
+<tr><td>Script</td><td>1.7 MB</td><td>7.7 MB</td><td>10.4 MB</td><td>39.4 MB</td></tr>
+<tr><td>Partitions</td><td>13</td><td>32</td><td>47</td><td>114</td></tr>
+<tr><td>Boomerang stages</td><td>51</td><td>306</td><td>405</td><td>1,675</td></tr>
+</tbody>
+</table>
+</div>
+<p>The C64 figures cover its two major stages and none of cosim’s small kernels, so they don’t
+compare with cosim’s µs per edge.</p>
+<h2 id="timing-and-x-work"><a class="header" href="#timing-and-x-work">Timing and X work</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>C64</th><th>Rocket</th><th>NVDLA</th><th>Gemmini</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>M4 Pro</strong></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>Today</td><td>26.2</td><td>31.0</td><td>35.3</td><td>198</td></tr>
+<tr><td>Without X</td><td>18.7</td><td>24.3</td><td>32.5</td><td>177</td></tr>
+<tr><td>Without timing</td><td>23.5</td><td>26.0</td><td>32.3</td><td>187</td></tr>
+<tr><td>Without either</td><td>16.8</td><td>21.5</td><td>30.5</td><td>173</td></tr>
+<tr><td>Saved</td><td>36%</td><td>31%</td><td>14%</td><td>12%</td></tr>
+<tr><td><strong>RTX 5060 Ti</strong></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>Today</td><td>14.0</td><td>16.7</td><td>17.3</td><td>95.2</td></tr>
+<tr><td>Without X</td><td>10.6</td><td>12.0</td><td>13.5</td><td>94.3</td></tr>
+<tr><td>Without timing</td><td>13.4</td><td>15.6</td><td>16.5</td><td>94.8</td></tr>
+<tr><td>Without either</td><td>10.4</td><td>11.7</td><td>12.1</td><td>94.7</td></tr>
+<tr><td>GEM’s original kernel</td><td>10.4</td><td>11.7</td><td>12.1</td><td>94.7</td></tr>
+</tbody>
+</table>
+</div>
+<p>X costs more than timing on every design but NVDLA on the M4 Pro, where they are equal. With X
+off, the kernel still tests a flag at each step and writes the X arrays.</p>
+<p>On Metal, function constants did as well as deleting the code by hand.
+<a href="#spike--gpu-against-verilator-by-design-size-and-by-copies-per-dispatch">Size crossover</a> shows smaller savings on NVDLA and Gemmini, because it timed
+one dispatch per command buffer.</p>
+<h2 id="what-the-rest-is-spent-on"><a class="header" href="#what-the-rest-is-spent-on">What the rest is spent on</a></h2>
+<p>Each row leaves out one more thing. The last is an empty kernel.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>C64</th><th>Rocket</th><th>NVDLA</th><th>Gemmini</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>M4 Pro</strong></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>Without timing and X</td><td>16.8</td><td>21.5</td><td>30.5</td><td>168</td></tr>
+<tr><td>and no bit shuffle or gates</td><td>11.2</td><td>20.0</td><td>26.7</td><td>166</td></tr>
+<tr><td>and no per-stage script reads</td><td>11.5</td><td>10.1</td><td>12.8</td><td>39.9</td></tr>
+<tr><td>and no global reads</td><td>9.5</td><td>8.5</td><td>10.1</td><td>35.2</td></tr>
+<tr><td>Empty kernel</td><td>2.2</td><td>1.1</td><td>1.1</td><td>1.1</td></tr>
+<tr><td><strong>RTX 5060 Ti</strong></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>Without timing and X</td><td>10.4</td><td>11.7</td><td>12.1</td><td>94.7</td></tr>
+<tr><td>and no bit shuffle or gates</td><td>8.5</td><td>8.9</td><td>10.9</td><td>93.3</td></tr>
+<tr><td>and no per-stage script reads</td><td>7.1</td><td>5.6</td><td>6.9</td><td>13.1</td></tr>
+<tr><td>and no global reads</td><td>5.9</td><td>4.6</td><td>5.4</td><td>10.3</td></tr>
+<tr><td>Empty kernel</td><td>1.1</td><td>0.6</td><td>0.6</td><td>0.6</td></tr>
+</tbody>
+</table>
+</div>
+<p>These steps overlap in time, so leaving one out can hide its cost behind another. The Gemmini
+column for the M4 Pro is from a separate run.</p>
+<h3 id="gemmini-bandwidth"><a class="header" href="#gemmini-bandwidth">Gemmini: bandwidth</a></h3>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>M4 Pro</th><th>RTX 5060 Ti</th></tr>
+</thead>
+<tbody>
+<tr><td>Without timing and X</td><td>173</td><td>94.7</td></tr>
+<tr><td>Only reading the script</td><td>164</td><td>89.9</td></tr>
+<tr><td>Same work, stages reread a small part of the script</td><td>89.6</td><td>30.0</td></tr>
+</tbody>
+</table>
+</div>
+<p>Reading the script takes 95% of the time on both GPUs, at 240 and 438 GB/s. The vendors’ peaks
+are 273 and 448. When the script fits in cache, the same work takes half the time or less.</p>
+<h3 id="smaller-designs-latency"><a class="header" href="#smaller-designs-latency">Smaller designs: latency</a></h3>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Identical blocks of Rocket’s largest</th><th>1</th><th>9–10</th><th>18–20</th><th>36–40</th><th>72–80</th></tr>
+</thead>
+<tbody>
+<tr><td>M4 Pro</td><td>19.5</td><td>19.4</td><td>23.9</td><td>31.3</td><td>44.6</td></tr>
+<tr><td>RTX 5060 Ti</td><td>11.3</td><td>11.4</td><td>11.5</td><td>12.1</td><td>13.7</td></tr>
+</tbody>
+</table>
+</div>
+<p>One block alone takes almost as long as the design does. Time is set by the longest chain of
+dependent steps in one block, and most of the GPU waits. On Rocket a cached script saves 6% on
+the M4 Pro and nothing on the 5060 Ti, though leaving the reads out saves a lot. That
+suggests Rocket waits for each read to return and isn’t short of bandwidth.</p>
+<h2 id="the-metal-port"><a class="header" href="#the-metal-port">The Metal port</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>M4 Pro</th><th>RTX 5060 Ti</th><th>Ratio</th></tr>
+</thead>
+<tbody>
+<tr><td>Logic operations only</td><td>32.0</td><td>9.7</td><td>3.3×</td></tr>
+<tr><td>Scattered shared-memory reads only</td><td>135</td><td>31.0</td><td>4.4×</td></tr>
+<tr><td>C64, without timing and X</td><td>16.8</td><td>10.4</td><td>1.6×</td></tr>
+<tr><td>Rocket</td><td>21.5</td><td>11.7</td><td>1.8×</td></tr>
+<tr><td>NVDLA</td><td>30.5</td><td>12.1</td><td>2.5×</td></tr>
+<tr><td>Gemmini</td><td>173</td><td>94.7</td><td>1.8×</td></tr>
+</tbody>
+</table>
+</div>
+<p>The kernel’s gap is smaller than the chips’ gap on every design. <code>jacquard sim</code> on Metal adds a
+cost of its own: it waits for the GPU after each dispatch.</p>
+<h2 id="how-full-the-script-is"><a class="header" href="#how-full-the-script-is">How full the script is</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>C64</th><th>Rocket</th><th>NVDLA</th><th>Gemmini</th></tr>
+</thead>
+<tbody>
+<tr><td>Share of the script in boomerang stages</td><td>60%</td><td>81%</td><td>80%</td><td>87%</td></tr>
+<tr><td>Shuffle entries that aren’t zero</td><td>41%</td><td>60%</td><td>65%</td><td>59%</td></tr>
+<tr><td>Shuffles after zlib, first 4 MB</td><td>27%</td><td>46%</td><td>46%</td><td>45%</td></tr>
+</tbody>
+</table>
+</div>
+<p>There is room for a smaller format. zlib shows the redundancy but isn’t something a kernel could
+decode at speed.</p>
+<h2 id="what-it-suggests"><a class="header" href="#what-it-suggests">What it suggests</a></h2>
+<ol>
+<li><strong>Compile timing and X out when they’re off.</strong> It’s measured, keeps both features and helps
+on both GPUs. <a href="#decision-0029--kernels-are-specialised-for-timing-and-x-propagation">Decision 0029</a> proposes it.</li>
+<li><strong>Shrink the script.</strong> It should help Gemmini roughly in proportion. How much Rocket and
+NVDLA gain is unknown, because they wait on latency.</li>
+<li><strong>Read the script further ahead.</strong> The kernel fetches one stage ahead. Two might hide more
+of the latency. Untested.</li>
+</ol>
+<p>None of these closes the gap to Verilator on the M4 Pro alone. Without timing and X work,
+Rocket is at 21.5 µs against 14 for 8 threads. NVDLA is at 30.5 against 27–28, and Gemmini at
+173 against 76–80.</p>
+<p>HIP wasn’t measured.</p>
+<h2 id="reproducing"><a class="header" href="#reproducing">Reproducing</a></h2>
+<p>The harness is in <code>kernel-cost/</code>. The script dump (<code>JQ_DUMP=&lt;file&gt;</code>) and GEM’s original kernel
+(<code>csrc/gem_original.cuh</code>, from commit <code>46f97235</code>) are on the local branch <code>spike/size-crossover</code>
+(not pushed).</p>
+<pre><code class="language-sh">cd docs/architecture/decisions/spikes/kernel-cost
+python3 make_variants.py &lt;repo&gt; &lt;out&gt;          # var.cuh and var.metal
+xcrun metal -c -std=metal3.0 -I &lt;repo&gt;/csrc -o var.air &lt;out&gt;/var.metal
+xcrun metallib var.air -o &lt;lib dir&gt;/var.metallib   # base.metallib: today's kernel, same way
+clang++ -std=c++17 -O2 -fobjc-arc -framework Metal -framework Foundation bench.mm -o bench
+./bench &lt;lib dir&gt; design.map 5                 # add "identical" for the block sweep
+
+nvcc -O3 -std=c++17 -arch=native -maxrregcount=128 -I &lt;ulib includes&gt; -I &lt;repo&gt;/csrc -I &lt;out&gt; bench.cu -o bench
+./bench design.map 5                           # the block sweep needs a build with -DNDEBUG
+uv run --script script_stats.py design.map
+</code></pre>
+<p><code>bench.mm</code> also expects <code>noarrx.metallib</code>, the kernel with the timing and X code deleted by hand.
+<code>scripts/spike_kernel_variants.py</code> on the local branch <code>spike/kernel-variants</code> makes it.</p>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="spike--which-edge-does-a-divided-clock-land-on"><a class="header" href="#spike--which-edge-does-a-divided-clock-land-on">Spike — which edge does a divided clock land on?</a></h1>
 <p><strong>Status:</strong> Executed 2026-12-27 on the CPU backend and Icarus Verilog.
 <strong>Answer:</strong> cosim puts a divided clock’s edges half a parent cycle late, and on the
@@ -13204,7 +13635,7 @@ separate domain (<a href="https://github.com/gpu-eda/Jacquard/issues/185">#185</
 crossing between the two clocks get sampled as it would be on the chip?</p>
 <p><code>tests/derived_clock</code> can’t tell. It checks that a counter on the divided clock runs at
 half rate, and nothing in it crosses between the clocks.</p>
-<h2 id="method-1"><a class="header" href="#method-1">Method</a></h2>
+<h2 id="method-2"><a class="header" href="#method-2">Method</a></h2>
 <p>A 2-bit counter <code>fast</code> runs on <code>clk</code>. <code>slow</code> samples it on the rising edge of <code>clkdiv</code>,
 which is <code>clk</code> divided by 2, and <code>back</code> samples <code>slow</code> on <code>clk</code>. Each case was run after 4 and after 5 reset
 cycles, because the divider’s phase follows its reset.</p>
@@ -14267,8 +14698,8 @@ real time (<em>estimate</em>). At that rate a PAL frame takes about 2 s and a co
 <p>Approaching 1× needs a different abstraction level, and this plan doesn’t
 schedule it:</p>
 <ul>
-<li><strong>Word-level RTL simulation on the CPU cores</strong>, such as Verilator on a
-<code>ghdl --synth</code> Verilog export of the original RTL. Unmeasured.</li>
+<li><strong>Word-level RTL simulation on the CPU cores.</strong> Verilator runs the C64’s RTL at
+0.083 µs/edge on one thread of the M4 Pro, about 1/11 of real time.</li>
 <li><strong>Fast-forward hybrid.</strong> Run at RTL speed to the point of interest, then load
 that state into the post-PnR netlist by flop-name mapping and continue
 gate-level in Jacquard. Phase 5’s checkpoint format is the natural landing
@@ -14343,6 +14774,31 @@ because one source can no longer catch a bug shared by all copies.</p>
 <p><strong>Exit:</strong> one source for each GPU peripheral; all backends byte-identical; the
 differential test in CI.</p>
 <h3 id="phase-4--the-simulation-kernels-own-cost"><a class="header" href="#phase-4--the-simulation-kernels-own-cost">Phase 4 — the simulation kernel’s own cost</a></h3>
+<p><strong>Order changed 2026-12-28.</strong> Specialised kernels come first, because they gain the most for the
+least risk. The <a href="#spike-where-the-simulation-kernels-time-goes">kernel cost spike</a> shows where
+the time goes on four designs:</p>
+<ol>
+<li><strong>Compile timing and X out of runs that don’t use them.</strong>
+<a href="#decision-0029--kernels-are-specialised-for-timing-and-x-propagation">Decision 0029</a>
+(Accepted). It takes 36% off the C64’s stage kernels, 31% off Rocket, 14% off NVDLA and 12%
+off Gemmini on the M4 Pro. Both features stay.
+<ul>
+<li>Add <code>TIMING</code> and <code>XPROP</code> to <code>csrc/kernel_v1_impl.cuh</code> as template parameters, and to
+<code>csrc/kernel_v1.metal</code> as function constants.</li>
+<li>Choose the variant in one place per backend, for <code>sim</code> and <code>cosim</code>.</li>
+<li>Test each of the four combinations against today’s kernel with the feature really on: X-masks,
+arrivals and violation events must be identical.</li>
+<li>Record CUDA and HIP build time and binary size before and after.</li>
+</ul>
+</li>
+<li><strong>Read less script per stage.</strong> Each boomerang stage reads 20 KB whatever it holds. Leaving
+those reads out halves Rocket and NVDLA on the M4 Pro and takes three quarters off Gemmini.
+35–60% of the shuffle entries are zero. Start with a spike on a smaller format, and on reading
+two stages ahead. A format change needs its own decision.</li>
+<li><strong>The steps below</strong>, which mostly help the C64.</li>
+</ol>
+<p>These steps don’t catch Verilator on the M4 Pro by themselves. See
+<a href="#against-verilator-2026-12-28">Against Verilator</a>.</p>
 <p>The Phase 2 spike (<a href="#spike--dispatch-boundaries-vs-a-persistent-kernel-on-metal">Metal grid barrier</a>)
 measured a dependent dispatch at about 1 µs on the M4 Pro, whether or not it opens
 a new encoder. After Phase 1 the C64 has 5 dispatches per edge, which at that rate
@@ -14378,13 +14834,9 @@ give the partitioner a depth objective so partitions are shallower rather than
 only fewer.</li>
 <li><strong>Single-threadgroup persistent kernel</strong> as an opt-in for
 one-partition designs. Untested.</li>
-<li><strong>Later: a kernel variant without timing and X work.</strong> Cosim needs arrival tracking
-and X-propagation, so the steps above keep both. A variant for runs with both off is
-worth revisiting after them. A prototype took the C64 from 33.2 to 23.6 µs/edge with
-identical output (<a href="#hardware-profile-and-kernel-variants-2026-12-27">Results</a>).</li>
 </ul>
-<p><strong>Exit:</strong> C64 edges/s against Phase 1, measured on a quiet machine;
-equivalence unchanged.</p>
+<p><strong>Exit:</strong> C64 edges/s against Phase 1, and Rocket, NVDLA and Gemmini cycles/s, measured on a
+quiet machine; equivalence unchanged.</p>
 <h3 id="phase-5--traces-from-checkpoints-not-per-edge-snapshots"><a class="header" href="#phase-5--traces-from-checkpoints-not-per-edge-snapshots">Phase 5 — traces from checkpoints, not per-edge snapshots</a></h3>
 <p>Two things cross the GPU→CPU boundary per edge today: the full-state snapshot
 that every VCD, stimulus VCD and signal-stream tap rides on, and the CPU walk over
@@ -14537,7 +14989,8 @@ netlists for depth and major-stage count against post-PnR.</li>
 <tbody>
 <tr><td>Peripherals single-sourced in a portable C++ header; restricted Rust generates it later</td><td>3</td><td>Amends <a href="#decision-0017--cosim-execution-model">Decision 0017</a> Tier 3</td></tr>
 <tr><td>Keep dependent dispatches on Metal; merge the small kernels; no multi-threadgroup persistent kernel</td><td>4</td><td><a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026</a>, Accepted (partial)</td></tr>
-<tr><td>Selecting a kernel variant without timing and X work, if revisited</td><td>4</td><td>New record</td></tr>
+<tr><td>Kernels specialised for timing and X-propagation</td><td>4</td><td><a href="#decision-0029--kernels-are-specialised-for-timing-and-x-propagation">Decision 0029</a>, Accepted</td></tr>
+<tr><td>A smaller script format, if the spike supports one</td><td>4</td><td>New record; amends <a href="#decision-0015--boomerang-execution-model-and-gpu-resource-mapping">Decision 0015</a></td></tr>
 <tr><td>Single-threadgroup persistent kernel, if built</td><td>4</td><td>New record</td></tr>
 <tr><td>Traces from checkpoints and replay; live consumers become GPU device models</td><td>5</td><td>New record; narrows <a href="#decision-0022--flow-controlled-external-io-across-the-batch-boundary">Decision 0022</a>’s per-tap projection to a fallback</td></tr>
 <tr><td>Clocks made inside the design come from design state, not the scheduler</td><td>7</td><td><a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027</a>, Accepted</td></tr>
@@ -14547,6 +15000,30 @@ netlists for depth and major-stage count against post-PnR.</li>
 </div>
 <p>Phase 1 and the raster sink’s config need no decision record.</p>
 <h2 id="results-2"><a class="header" href="#results-2">Results</a></h2>
+<h3 id="against-verilator-2026-12-28"><a class="header" href="#against-verilator-2026-12-28">Against Verilator (2026-12-28)</a></h3>
+<p>The C64 on the M4 Pro, with the bring-up ROM. Verilator has no timing or X checks, and
+Jacquard ran without them.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Simulator</th><th>µs/edge</th></tr>
+</thead>
+<tbody>
+<tr><td>Jacquard on Metal, post-CTS netlist</td><td>23.0–23.1</td></tr>
+<tr><td>Verilator, same netlist, 1 thread</td><td>2.4–2.5</td></tr>
+<tr><td>Verilator, same netlist, 2 threads</td><td>1.1</td></tr>
+<tr><td>Verilator, RTL, 1 thread</td><td>0.083</td></tr>
+</tbody>
+</table>
+</div>
+<p><a href="#spike--gpu-against-verilator-by-design-size-and-by-copies-per-dispatch">A spike</a> then tested two ways the GPU
+might win:</p>
+<ul>
+<li><strong>Larger designs.</strong> 8-thread Verilator took 14, 27 and 78 µs per clock cycle on Rocket, NVDLA
+and Gemmini. Jacquard’s GPU time was 33, 37 and 190.</li>
+<li><strong>Many copies per dispatch.</strong> 128 copies of the C64 cost 2.2 µs per edge each, about the
+same as one Verilator thread. Ten Verilator processes at once cost 0.25.</li>
+</ul>
 <h3 id="phase-0-baseline-2026-12-27"><a class="header" href="#phase-0-baseline-2026-12-27">Phase 0 baseline (2026-12-27)</a></h3>
 <p><code>main</code> at <code>23b63aae</code>, Metal, M4 Pro. Netlist: the C64’s post-fix post-CTS run
 (<code>RUN_2026-07-16_05-38-58/35-openroad-resizertimingpostcts</code>), which boots KERNAL.
