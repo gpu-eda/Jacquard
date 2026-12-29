@@ -193,7 +193,7 @@ struct MetalSimulator {
 }
 
 impl MetalSimulator {
-    fn new(num_stages: usize) -> Self {
+    fn new(num_stages: usize, script: &FlattenedScriptV1, has_timing_constraints: bool) -> Self {
         let device = MTLDevice::system_default().expect("No Metal device found");
         clilog::info!("Using Metal device: {}", device.name());
 
@@ -210,13 +210,12 @@ impl MetalSimulator {
             .new_library_with_data(METALLIB_BYTES)
             .expect("Failed to load embedded metallib");
 
-        let kernel_function = library
-            .get_function("simulate_v1_stage", None)
-            .expect("Failed to get kernel function");
-
-        let pipeline_state = device
-            .new_compute_pipeline_state_with_function(&kernel_function)
-            .expect("Failed to create pipeline state");
+        let pipeline_state = crate::sim::metal_kernel::simulate_stage_pipeline(
+            &device,
+            &library,
+            script,
+            has_timing_constraints,
+        );
 
         let state_prep_fn = library
             .get_function("state_prep", None)
@@ -1718,7 +1717,7 @@ impl CosimBackend for MetalBackend {
         arrival_state_offset: u32,
         timing_constraints: &Option<Vec<u32>>,
     ) -> (Self, Vec<BusTraceLane>) {
-        let simulator = MetalSimulator::new(num_major_stages);
+        let simulator = MetalSimulator::new(num_major_stages, script, timing_constraints.is_some());
 
         // Design-state, SRAM, blocks-program, and event buffers. The builder
         // owns the buffer-intrinsic init and returns the leaked `*mut

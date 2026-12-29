@@ -70,7 +70,8 @@ static void launch_noninteractive_scan(
   u32 *states_noninteractive,
   const u32 *timing_constraints,
   EventBuffer *event_buffer,
-  i32 arrival_state_offset
+  i32 arrival_state_offset,
+  u32 xprop  // was the script built with X-propagation?
   )
 {
   validate_warp_size();
@@ -86,8 +87,10 @@ static void launch_noninteractive_scan(
       (void *)&timing_constraints, (void *)&event_buffer,
       (void *)&arrival_state_offset
     };
+    const auto kernel = SELECT_KERNEL(simulate_v1_noninteractive_simple_scan,
+      needs_timing(timing_constraints, arrival_state_offset), xprop != 0);
     checkHipErrors(hipLaunchCooperativeKernel(
-      (void *)simulate_v1_noninteractive_simple_scan,
+      (void *)kernel,
       dim3(num_blocks), dim3(256),
       arg_ptrs, 0, (hipStream_t)0
       ));
@@ -109,9 +112,11 @@ static void launch_noninteractive_scan(
            "one kernel launch per (cycle, stage) rather than one per run.\n"
            "Results are unaffected; long runs will be slower.\n");
   }
+  const auto kernel = SELECT_KERNEL(simulate_v1_stage,
+    needs_timing(timing_constraints, arrival_state_offset), xprop != 0);
   for (usize cycle_i = 0; cycle_i < num_cycles; ++cycle_i) {
     for (usize stage_i = 0; stage_i < num_major_stages; ++stage_i) {
-      hipLaunchKernelGGL(simulate_v1_stage,
+      hipLaunchKernelGGL(kernel,
                          dim3(num_blocks), dim3(256), 0, (hipStream_t)0,
                          num_blocks, blocks_start, blocks_data,
                          sram_data, sram_xmask,
@@ -135,14 +140,15 @@ void simulate_v1_noninteractive_simple_scan_hip(
   usize num_cycles,
   usize state_size,
   u32 *states_noninteractive,
-  i32 arrival_state_offset
+  i32 arrival_state_offset,
+  u32 xprop  // was the script built with X-propagation?
   )
 {
   launch_noninteractive_scan(
     num_blocks, num_major_stages, blocks_start, blocks_data,
     sram_data, sram_xmask, num_cycles, state_size, states_noninteractive,
     /*timing_constraints=*/nullptr, /*event_buffer=*/nullptr,
-    arrival_state_offset);
+    arrival_state_offset, xprop);
 }
 
 // ── cosim launchers (non-cooperative; #105 Phase 2) ──────────────────────────
@@ -175,14 +181,17 @@ void cosim_simulate_stage_hip(
   usize current_stage,
   const u32 *timing_constraints,
   u8 *event_buffer,
-  i32 arrival_state_offset
+  i32 arrival_state_offset,
+  u32 xprop  // was the script built with X-propagation?
   )
 {
   validate_warp_size();
   // 2-slot [input | output] buffer, hence current_cycle = 0; see
   // simulate_v1_stage. This extern is cosim's FFI symbol (src/sim/cosim/hip.rs),
   // so it keeps its name; `sim`'s fallback calls the kernel directly.
-  hipLaunchKernelGGL(simulate_v1_stage, dim3(num_blocks), dim3(256), 0, (hipStream_t)0,
+  const auto kernel = SELECT_KERNEL(simulate_v1_stage,
+    needs_timing(timing_constraints, arrival_state_offset), xprop != 0);
+  hipLaunchKernelGGL(kernel, dim3(num_blocks), dim3(256), 0, (hipStream_t)0,
                      num_blocks, blocks_start, blocks_data, sram_data, sram_xmask,
                      state_size, states, /*current_cycle=*/(usize)0, current_stage,
                      timing_constraints, (EventBuffer *)event_buffer, arrival_state_offset);
@@ -203,14 +212,15 @@ void simulate_v1_noninteractive_timed_hip(
   u32 *states_noninteractive,
   const u32 *timing_constraints,
   u8 *event_buffer,
-  i32 arrival_state_offset
+  i32 arrival_state_offset,
+  u32 xprop  // was the script built with X-propagation?
   )
 {
   launch_noninteractive_scan(
     num_blocks, num_major_stages, blocks_start, blocks_data,
     sram_data, sram_xmask, num_cycles, state_size, states_noninteractive,
     timing_constraints, (EventBuffer *)event_buffer,
-    arrival_state_offset);
+    arrival_state_offset, xprop);
 }
 
 // gpu_io_step launcher (Stage B): UART + bus-trace capture for one edge.

@@ -157,6 +157,9 @@ HIP wasn't measured.
 
 ## Reproducing
 
+Use commit `1860898d` or an earlier one as the repo. Later kernels have the switches built in, so
+these scripts no longer apply to them.
+
 The harness is in `kernel-cost/`. The script dump (`JQ_DUMP=<file>`) and GEM's original kernel
 (`csrc/gem_original.cuh`, from commit `46f97235`) are on the local branch `spike/size-crossover`
 (not pushed).

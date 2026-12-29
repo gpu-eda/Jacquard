@@ -24,6 +24,10 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Performance
 
+- **Runs without timing or X-propagation no longer pay for them.** The simulation kernel is now
+  compiled without that work when a run doesn't use it. Per cycle, Rocket goes from 17.4 to 11.7 µs
+  and NVDLA from 17.8 to 13.1 on an RTX 5060 Ti. The C64 tapeout's cosim goes from 24.6 to 19.7 µs
+  per edge on an M4 Pro. Results are the same. See Decision 0029.
 - **Cosim skips edges that change no flop.** In a design whose flops all use one clock
   edge, cosim now evaluates only the logic behind the memory pins on the other one. It
   works this out from the netlist, logs what it skips or why it can't, and gives the same

@@ -167,6 +167,19 @@ the time goes on four designs:
    - Test each of the four combinations against today's kernel with the feature really on: X-masks,
      arrivals and violation events must be identical.
    - Record CUDA and HIP build time and binary size before and after.
+
+   **Built 2026-12-29.** All four variants match the old kernel on Metal and CUDA, violations and
+   arrival times included. CI repeats the check on each GPU with `scripts/ci/kernel_variant_check.sh`.
+
+   | Timing and X off | Before | After |
+   |---|---|---|
+   | C64 cosim, M4 Pro, µs per edge | 24.6 | 19.7 |
+   | Rocket, RTX 5060 Ti, µs per cycle | 17.4 | 11.7 |
+   | NVDLA, RTX 5060 Ti, µs per cycle | 17.8 | 13.1 |
+
+   On CUDA the binary grows from 53.3 to 55.2 MB, and a rebuild after a kernel change from 17 to
+   19 seconds. HIP's cost and speed weren't measured. The launchers take one new argument, whether X
+   is on, because the X-mask pointer is never null.
 2. **Read less script per stage.** Each boomerang stage reads 20 KB whatever it holds. Leaving
    those reads out halves Rocket and NVDLA on the M4 Pro and takes three quarters off Gemmini.
    35–60% of the shuffle entries are zero. Start with a spike on a smaller format, and on reading

@@ -45,6 +45,13 @@ inline VectorRead4 read_vec4(device const u32* base, uint idx) {
     return *ptr;
 }
 
+// Compile-time switches for simulate_v1_stage (Decision 0029). TIMING tracks
+// arrival times and checks setup and hold. XPROP carries X-masks through the
+// partitions that need them. With a switch off, that work is compiled out. The
+// host sets both, in src/sim/metal_kernel.rs.
+constant bool TIMING [[function_constant(0)]];
+constant bool XPROP [[function_constant(1)]];
+
 // Core simulation block function
 // This is called by each threadgroup to simulate one block
 inline void simulate_block_v1(
@@ -95,7 +102,7 @@ inline void simulate_block_v1(
         int sram_offset = shared_metadata[5];
         int num_global_read_rounds = shared_metadata[6];
         int num_output_duplicates = shared_metadata[7];
-        bool is_x_capable = (shared_metadata[8] != 0);
+        const bool is_x_capable = XPROP && shared_metadata[8] != 0;
         int xmask_state_offset = (int)shared_metadata[9];
 
         u32 writeout_hook_i = shared_metadata[128 + tid / 2];
@@ -181,9 +188,9 @@ inline void simulate_block_v1(
             }
         }
         shared_state[tid] = t_global_rd_state;
-        shared_state_x[tid] = t_global_rd_state_x;
+        if (XPROP) shared_state_x[tid] = t_global_rd_state_x;
         // Initialize arrival times to 0 (inputs have zero arrival)
-        shared_arrival[tid] = 0;
+        if (TIMING) shared_arrival[tid] = 0;
         threadgroup_barrier(mem_flags::mem_threadgroup);
 
         for (int bs_i = 0; bs_i < num_stages; ++bs_i) {
@@ -231,8 +238,8 @@ inline void simulate_block_v1(
 
             threadgroup_barrier(mem_flags::mem_threadgroup);
             shared_state[tid] = hier_input;
-            shared_state_x[tid] = hier_input_x;
-            shared_arrival[tid] = 0;  // Reset arrival for shuffle inputs
+            if (XPROP) shared_state_x[tid] = hier_input_x;
+            if (TIMING) shared_arrival[tid] = 0;  // Reset arrival for shuffle inputs
             threadgroup_barrier(mem_flags::mem_threadgroup);
 
             // hier[0]: threads 128-255 compute AND gates + track arrivals
@@ -261,7 +268,7 @@ inline void simulate_block_v1(
                 bool is_pass = (hier_flag_orb == 0xFFFFFFFF);
                 ushort base_arr = is_pass ? arr_a : (ushort)max(arr_a, arr_b);
                 ushort new_arr = (ushort)(base_arr + (ushort)gate_delay);
-                shared_arrival[tid] = new_arr;
+                if (TIMING) shared_arrival[tid] = new_arr;
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
 
@@ -296,7 +303,7 @@ inline void simulate_block_v1(
                     ushort base_arr = is_pass ? arr_a : (ushort)max(arr_a, arr_b);
                     ushort new_arr = (ushort)(base_arr + (ushort)gate_delay);
                     tmp_cur_arr = new_arr;
-                    shared_arrival[tid] = tmp_cur_arr;
+                    if (TIMING) shared_arrival[tid] = tmp_cur_arr;
                 }
                 threadgroup_barrier(mem_flags::mem_threadgroup);
             }
@@ -311,8 +318,8 @@ inline void simulate_block_v1(
                     u32 hier_input_b = simd_shuffle_down(tmp_cur_hi, hier_width * 2);
                     u32 hier_a_x = is_x_capable ? simd_shuffle_down(tmp_cur_hi_x, hier_width) : 0;
                     u32 hier_b_x = is_x_capable ? simd_shuffle_down(tmp_cur_hi_x, hier_width * 2) : 0;
-                    u32 arr_a_u32 = simd_shuffle_down(tmp_cur_arr_u32, hier_width);
-                    u32 arr_b_u32 = simd_shuffle_down(tmp_cur_arr_u32, hier_width * 2);
+                    u32 arr_a_u32 = TIMING ? simd_shuffle_down(tmp_cur_arr_u32, hier_width) : 0;
+                    u32 arr_b_u32 = TIMING ? simd_shuffle_down(tmp_cur_arr_u32, hier_width * 2) : 0;
                     if (tid >= (uint)hier_width && tid < (uint)(hier_width * 2)) {
                         u32 a_eff = hier_input_a ^ hier_flag_xora;
                         u32 b_eff = (hier_input_b ^ hier_flag_xorb) | hier_flag_orb;
@@ -390,8 +397,8 @@ inline void simulate_block_v1(
                     }
                 }
                 shared_state[tid] = tmp_cur_hi;
-                shared_state_x[tid] = tmp_cur_hi_x;
-                shared_arrival[tid] = (ushort)tmp_cur_arr_u32;
+                if (XPROP) shared_state_x[tid] = tmp_cur_hi_x;
+                if (TIMING) shared_arrival[tid] = (ushort)tmp_cur_arr_u32;
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
 
@@ -401,7 +408,7 @@ inline void simulate_block_v1(
                 if (is_x_capable) {
                     shared_writeouts_x[tid] = shared_state_x[writeout_hook_i & 255];
                 }
-                shared_writeout_arrival[tid] = shared_arrival[writeout_hook_i & 255];
+                if (TIMING) shared_writeout_arrival[tid] = shared_arrival[writeout_hook_i & 255];
             }
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -554,14 +561,14 @@ inline void simulate_block_v1(
             }
 
             // Write arrival time to global memory for timed VCD output
-            if (tid < (uint)num_ios && arrival_state_offset != 0) {
+            if (TIMING && arrival_state_offset != 0) {
                 output_state[arrival_state_offset + io_offset + tid] =
                     (u32)shared_writeout_arrival[tid];
             }
         }
 
         // DFF timing violation check (per writeout word)
-        if (tid < (uint)num_ios && clken_perm != 0 && timing_constraints != nullptr) {
+        if (TIMING && tid < (uint)num_ios && clken_perm != 0 && timing_constraints != nullptr) {
             u32 constraint = timing_constraints[io_offset + tid];
             if (constraint != 0) {
                 ushort setup_ps = (ushort)(constraint >> 16);
@@ -612,9 +619,9 @@ kernel void simulate_v1_stage(
     threadgroup u32 shared_state_x[256];      // X-mask sideband for state
     threadgroup ushort shared_arrival[256];  // Per-thread-position arrival times (raw picoseconds)
     threadgroup ushort shared_writeout_arrival[256];  // Arrival times captured at writeout
-    shared_writeout_arrival[tid] = 0;  // Must initialize — only writeout threads update this
-    shared_state_x[tid] = 0;
-    shared_writeouts_x[tid] = 0;
+    if (TIMING) shared_writeout_arrival[tid] = 0;  // Must initialize — only writeout threads update this
+    if (XPROP) shared_state_x[tid] = 0;
+    if (XPROP) shared_writeouts_x[tid] = 0;
 
     usize stage_i = params.current_stage;
     usize cycle_i = params.current_cycle;

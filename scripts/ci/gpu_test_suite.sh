@@ -117,6 +117,10 @@ python3 "$XD/check.py" "target/test-out/ci_${PREFIX}_sim_xprop.vcd" xprop
 python3 "$XD/check.py" "target/test-out/ci_${PREFIX}_sim_2state.vcd" two-state
 echo "::endgroup::"
 
+echo "::group::[$PREFIX] kernel variants: timing and X on or off (Decision 0029)"
+bash scripts/ci/kernel_variant_check.sh
+echo "::endgroup::"
+
 # Register value-injection under --xprop (#108): with and without reg-init, each
 # validated by the property checker. Historically Metal-only.
 echo "::group::[$PREFIX] register value-injection cosim (#108)"

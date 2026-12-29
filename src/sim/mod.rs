@@ -12,6 +12,8 @@
 pub mod cosim;
 pub mod cpu_reference;
 pub mod input_stim;
+#[cfg(feature = "metal")]
+pub mod metal_kernel;
 pub mod models;
 pub mod run_params;
 pub mod setup;

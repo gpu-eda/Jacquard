@@ -33,7 +33,8 @@ static void launch_noninteractive_scan(
   u32 *states_noninteractive,
   const u32 *timing_constraints,
   EventBuffer *event_buffer,
-  i32 arrival_state_offset
+  i32 arrival_state_offset,
+  u32 xprop  // was the script built with X-propagation?
   )
 {
   void *arg_ptrs[12] = {
@@ -45,8 +46,10 @@ static void launch_noninteractive_scan(
     (void *)&timing_constraints, (void *)&event_buffer,
     (void *)&arrival_state_offset
   };
+  const auto kernel = SELECT_KERNEL(simulate_v1_noninteractive_simple_scan,
+    needs_timing(timing_constraints, arrival_state_offset), xprop != 0);
   checkCudaErrors(cudaLaunchCooperativeKernel(
-    (void *)simulate_v1_noninteractive_simple_scan, num_blocks, 256,
+    (void *)kernel, num_blocks, 256,
     arg_ptrs, 0, (cudaStream_t)0
     ));
 }
@@ -63,14 +66,15 @@ void simulate_v1_noninteractive_simple_scan_cuda(
   usize num_cycles,
   usize state_size,
   u32 *states_noninteractive,
-  i32 arrival_state_offset
+  i32 arrival_state_offset,
+  u32 xprop  // was the script built with X-propagation?
   )
 {
   launch_noninteractive_scan(
     num_blocks, num_major_stages, blocks_start, blocks_data,
     sram_data, sram_xmask, num_cycles, state_size, states_noninteractive,
     /*timing_constraints=*/nullptr, /*event_buffer=*/nullptr,
-    arrival_state_offset);
+    arrival_state_offset, xprop);
 }
 
 // Extended function with timing constraints and event buffer support.
@@ -87,14 +91,15 @@ void simulate_v1_noninteractive_timed_cuda(
   u32 *states_noninteractive,
   const u32 *timing_constraints,
   u8 *event_buffer,
-  i32 arrival_state_offset
+  i32 arrival_state_offset,
+  u32 xprop  // was the script built with X-propagation?
   )
 {
   launch_noninteractive_scan(
     num_blocks, num_major_stages, blocks_start, blocks_data,
     sram_data, sram_xmask, num_cycles, state_size, states_noninteractive,
     timing_constraints, (EventBuffer *)event_buffer,
-    arrival_state_offset);
+    arrival_state_offset, xprop);
 }
 
 // ── cosim launchers (non-cooperative; #105 Phase 2) ──────────────────────────
@@ -125,13 +130,16 @@ void cosim_simulate_stage_cuda(
   usize current_stage,
   const u32 *timing_constraints,
   u8 *event_buffer,
-  i32 arrival_state_offset
+  i32 arrival_state_offset,
+  u32 xprop  // was the script built with X-propagation?
   )
 {
   // 2-slot [input | output] buffer, hence current_cycle = 0; see
   // simulate_v1_stage in kernel_v1_impl.cuh. This extern is cosim's FFI symbol
   // (src/sim/cosim/cuda.rs), so it keeps its name.
-  simulate_v1_stage<<<(unsigned int)num_blocks, 256>>>(
+  const auto kernel = SELECT_KERNEL(simulate_v1_stage,
+    needs_timing(timing_constraints, arrival_state_offset), xprop != 0);
+  kernel<<<(unsigned int)num_blocks, 256>>>(
     num_blocks, blocks_start, blocks_data, sram_data, sram_xmask,
     state_size, states, /*current_cycle=*/0, current_stage,
     timing_constraints, (EventBuffer *)event_buffer, arrival_state_offset);
