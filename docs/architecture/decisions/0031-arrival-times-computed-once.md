@@ -1,6 +1,6 @@
 # Decision 0031 — Arrival times are computed once, on the host
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Current architecture:** [Timing correctness](../timing-correctness.md).
 
