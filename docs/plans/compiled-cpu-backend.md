@@ -52,7 +52,10 @@ Drive the model with the existing schedule and host-side peripheral models.
 faster than Verilator on the same netlist.
 
 **Built** as `jacquard cosim --backend cpu`. The C64 takes 0.7 µs per edge on the M4 Pro and 0.8 on an
-M2, raster sink included. Its VCD matches Metal's over 20,000 edges.
+M2, raster sink included. Its VCD matches Metal's over 20,000 edges. From power-up to the READY
+prompt, 281.8 million edges, all 111 frames have the CRCs that Metal gave. That run took 4 minutes 16
+seconds on the M2, at 0.9 µs per edge with a CI job alongside, against about two hours on the M4 Pro's
+GPU.
 
 ### Phase 3 — X and timing
 
