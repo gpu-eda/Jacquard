@@ -181,14 +181,29 @@ it. A CPU reference kernel (`--check-with-cpu`) evaluates the same script bit-fo
 and is the cross-backend equivalence oracle. Every backend is expected to produce
 identical results on the same design, and that equivalence is checked in CI.
 
+## Kernel variants
+
+The simulation kernel has two compile-time switches
+([Decision 0029](decisions/0029-specialised-kernels-for-timing-and-x.md)). `TIMING` tracks arrival
+times and checks setup and hold. `XPROP` carries X-masks. A run gets a kernel with only the work it
+needs:
+
+- **CUDA and HIP** build all four combinations from template parameters. The launchers choose one
+  with `SELECT_KERNEL`. `TIMING` follows from the launch arguments, so no caller can leave it out.
+- **Metal** uses function constants. `src/sim/metal_kernel.rs` builds the one pipeline a run needs,
+  for both `sim` and `cosim`.
+
+`scripts/ci/kernel_variant_check.sh` checks on each GPU that the four agree on values, X and
+violations, and compares arrival times with reference files.
+
 ## Selective X-propagation
 
 By default the engine is two-state: uninitialised DFF and SRAM outputs resolve to 0,
 which hides init bugs and causes false mismatches against four-state RTL simulators.
 `--xprop` turns on **selective** four-state simulation. Static analysis identifies
 X-source signals (uninitialised DFFs, SRAM reads), and forward-cone analysis marks
-each partition X-capable or X-free. Only X-capable partitions run the X-aware kernel
-variant and pay its ~2× storage and ALU cost, held in X-mask words appended to the
+each partition X-capable or X-free. Only X-capable partitions run the X-aware code
+and pay its ~2× storage and ALU cost, held in X-mask words appended to the
 state buffer; the rest keep the fast two-state path. In a typical SoC after reset,
 under ~5% of partitions are X-capable. Output VCD then carries `x` values, and
 `--check-with-cpu` has an X-aware reference. Design choices and the seven-phase
@@ -257,3 +272,5 @@ Decided but not yet built:
   hypergraph partitioning, and the `FlattenedScriptV1` format.
 - [Decision 0016](decisions/0016-selective-x-propagation.md) — selective
   X-propagation: partition-level four-state simulation behind `--xprop`.
+- [Decision 0029](decisions/0029-specialised-kernels-for-timing-and-x.md) — kernels specialised for
+  timing and X-propagation.

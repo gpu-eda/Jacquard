@@ -1109,12 +1109,12 @@ fn sim_metal(
     let library = mtl_device
         .new_library_with_data(METALLIB_BYTES)
         .expect("Failed to load embedded metallib");
-    let kernel_function = library
-        .get_function("simulate_v1_stage", None)
-        .expect("Failed to get kernel function");
-    let pipeline_state = mtl_device
-        .new_compute_pipeline_state_with_function(&kernel_function)
-        .expect("Failed to create pipeline state");
+    let pipeline_state = jacquard::sim::metal_kernel::simulate_stage_pipeline(
+        &mtl_device,
+        &library,
+        script,
+        timing_constraints.is_some(),
+    );
     let command_queue = mtl_device.new_command_queue();
 
     let device = Device::Metal(0);
@@ -1537,6 +1537,7 @@ fn sim_cuda(
             &mut tc_uvec,
             &mut event_uvec,
             script.arrival_state_offset as i32,
+            script.xprop_enabled as u32,
             device,
         );
         device.synchronize();
@@ -1598,6 +1599,7 @@ fn sim_cuda(
             script.effective_state_size() as usize,
             &mut input_states_uvec,
             script.arrival_state_offset as i32,
+            script.xprop_enabled as u32,
             device,
         );
         device.synchronize();
@@ -1807,6 +1809,7 @@ fn sim_hip(
             &mut tc_uvec,
             &mut event_uvec,
             script.arrival_state_offset as i32,
+            script.xprop_enabled as u32,
             device,
         );
         device.synchronize();
@@ -1892,6 +1895,7 @@ fn sim_hip(
             script.effective_state_size() as usize,
             &mut input_states_uvec,
             script.arrival_state_offset as i32,
+            script.xprop_enabled as u32,
             device,
         );
         device.synchronize();

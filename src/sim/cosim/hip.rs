@@ -76,6 +76,7 @@ struct HipBackend {
     sram: UnsafeCell<UVec<u32>>,
     /// SRAM X-mask shadow (xprop); sized like `sram` when xprop is on, else 1.
     sram_xmask: UnsafeCell<UVec<u32>>,
+    xprop_enabled: bool,
     /// Per-edge schedule (host source of truth): one `Vec<BitOp>` per edge.
     schedule: Vec<Vec<BitOp>>,
     /// Cached device ops buffers, one per scheduler edge — pre-uploaded so the
@@ -360,6 +361,7 @@ impl CosimBackend for HipBackend {
             state: UnsafeCell::new(state_uvec),
             sram: UnsafeCell::new(sram_uvec),
             sram_xmask: UnsafeCell::new(sram_xmask_uvec),
+            xprop_enabled: script.xprop_enabled,
             schedule: Vec::new(),
             ops_uvecs: UnsafeCell::new(Vec::new()),
             ops_dirty: UnsafeCell::new(Vec::new()),
@@ -662,6 +664,7 @@ impl CosimBackend for HipBackend {
                     tc_null,
                     ev_null,
                     0,
+                    self.xprop_enabled as u32,
                     DEVICE,
                 );
             }

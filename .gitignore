@@ -62,6 +62,10 @@ tb_verify_sim
 !tests/timing_ir/corpus/**/*.jtir
 # Pre-generated timing IR for CI (Metal runner lacks OpenSTA + Liberty)
 !tests/timing_test/inv_chain_pnr/inv_chain.jtir
+# Timing data for scripts/ci/kernel_variant_check.sh.
+!tests/kernel_variants/*.jtir
+!tests/kernel_variants/expected/*.vcd
+!tests/multi_mem_cosim/sim_stimulus.vcd
 
 # Build output directories
 **/build/results/
