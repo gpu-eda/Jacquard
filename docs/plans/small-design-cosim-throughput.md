@@ -152,7 +152,7 @@ the time goes on four designs:
 
 1. **Compile timing and X out of runs that don't use them.**
    [Decision 0029](../architecture/decisions/0029-specialised-kernels-for-timing-and-x.md)
-   (Proposed). It takes 36% off the C64's stage kernels, 31% off Rocket, 14% off NVDLA and 12%
+   (Accepted). It takes 36% off the C64's stage kernels, 31% off Rocket, 14% off NVDLA and 12%
    off Gemmini on the M4 Pro. Both features stay.
    - Add `TIMING` and `XPROP` to `csrc/kernel_v1_impl.cuh` as template parameters, and to
      `csrc/kernel_v1.metal` as function constants.
@@ -370,7 +370,7 @@ Each lands as a Proposed record before the code that implements it.
 |---|---|---|
 | Peripherals single-sourced in a portable C++ header; restricted Rust generates it later | 3 | Amends [Decision 0017](../architecture/decisions/0017-cosim-execution-model.md) Tier 3 |
 | Keep dependent dispatches on Metal; merge the small kernels; no multi-threadgroup persistent kernel | 4 | [Decision 0026](../architecture/decisions/0026-metal-cosim-dependent-dispatches.md), Accepted (partial) |
-| Kernels specialised for timing and X-propagation | 4 | [Decision 0029](../architecture/decisions/0029-specialised-kernels-for-timing-and-x.md), Proposed |
+| Kernels specialised for timing and X-propagation | 4 | [Decision 0029](../architecture/decisions/0029-specialised-kernels-for-timing-and-x.md), Accepted |
 | A smaller script format, if the spike supports one | 4 | New record; amends [Decision 0015](../architecture/decisions/0015-boomerang-execution-model.md) |
 | Single-threadgroup persistent kernel, if built | 4 | New record |
 | Traces from checkpoints and replay; live consumers become GPU device models | 5 | New record; narrows [Decision 0022](../architecture/decisions/0022-flow-controlled-io.md)'s per-tap projection to a fallback |

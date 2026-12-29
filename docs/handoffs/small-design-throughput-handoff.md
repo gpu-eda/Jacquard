@@ -16,9 +16,9 @@ declaring them in `clocks[]`, and #274 the false mismatches from `--check-with-c
 
 ## Next session should pick up
 
-**Build specialised kernels**, once Rob approves
-[Decision 0029](../architecture/decisions/0029-specialised-kernels-for-timing-and-x.md). Rob moved
-them to the front of Phase 4 on 2026-12-28. The plan's Phase 4 has the steps, and
+**Build specialised kernels.** Rob accepted
+[Decision 0029](../architecture/decisions/0029-specialised-kernels-for-timing-and-x.md) on
+2026-12-29, and moved them to the front of Phase 4 on 2026-12-28. The plan's Phase 4 has the steps, and
 [kernel cost](../architecture/decisions/spikes/kernel-cost.md) has the evidence and a generator
 that already makes the edits. After that comes a spike on a smaller script format.
 
