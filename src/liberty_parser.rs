@@ -203,10 +203,10 @@ impl TimingLibrary {
         Self::parse(&content)
     }
 
-    /// Load the default AIGPDK library from the standard location.
+    /// Load the default AIGPDK library.
     pub fn load_aigpdk() -> Result<Self, String> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("aigpdk/aigpdk.lib");
-        Self::from_file(path)
+        // Embedded, because the source tree isn't there when a released binary runs.
+        Self::parse(include_str!("../aigpdk/aigpdk.lib"))
     }
 
     /// Project a cell-model-IR descriptor's L4 timing (ADR 0019 D5) onto a
