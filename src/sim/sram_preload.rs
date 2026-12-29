@@ -32,6 +32,8 @@ use elf::ElfBytes;
 use indexmap::IndexMap;
 
 use crate::aigpdk::AIGPDK_SRAM_SIZE;
+use crate::flatten::FlattenedScriptV1;
+use crate::testbench::TestbenchConfig;
 
 /// One byte chunk pulled from an ELF PT_LOAD segment, addressed
 /// relative to the SRAM's base.
@@ -224,6 +226,31 @@ pub fn apply_chunks(
         }
     }
     Ok(())
+}
+
+/// Load `config.sram_init` into `sram`, and mark those words known (issue #80).
+pub fn preload(
+    config: &TestbenchConfig,
+    script: &FlattenedScriptV1,
+    sram: &mut [u32],
+    sram_xmask: Option<&mut [u32]>,
+) {
+    let Some(sram_init) = config.sram_init.as_ref() else {
+        return;
+    };
+    let elf_path = Path::new(&sram_init.elf_path);
+    let chunks = parse_elf_chunks(elf_path).unwrap_or_else(|e| panic!("sram_init: {e}"));
+    let (cellid, storage_offset) = resolve_single_sram(&script.sram_cell_storage_offsets)
+        .unwrap_or_else(|e| panic!("sram_init: {e}"));
+    apply_chunks(sram, storage_offset, &chunks, sram_xmask)
+        .unwrap_or_else(|e| panic!("sram_init: {e}"));
+    clilog::info!(
+        "SRAM preload: {} bytes from {} → cell {} at storage offset {}",
+        chunks.iter().map(|c| c.bytes.len()).sum::<usize>(),
+        elf_path.display(),
+        cellid,
+        storage_offset
+    );
 }
 
 #[cfg(test)]

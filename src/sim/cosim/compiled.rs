@@ -7,7 +7,7 @@
 
 use super::host_peripherals::HostPeripherals;
 use super::{
-    checkpoint, preload_sram, run_cosim_generic, BitOp, BusTraceLane, CosimBackend, CosimOpts,
+    checkpoint, run_cosim_generic, set_bit, BitOp, BusTraceLane, CosimBackend, CosimOpts,
     CosimResult, EdgeSkipPlan, EdgeSkipping, FlashDebug, GpioMapping, RasterBuffers,
     RasterSinkState, MAX_RASTER_SINKS,
 };
@@ -16,6 +16,7 @@ use crate::compiled::Model;
 use crate::flatten::FlattenedScriptV1;
 use crate::sim::models::bus_trace::RawBeat;
 use crate::sim::setup::LoadedDesign;
+use crate::sim::sram_preload;
 use crate::testbench::TestbenchConfig;
 use netlistdb::NetlistDB;
 use std::cell::UnsafeCell;
@@ -27,6 +28,10 @@ pub fn run_cosim_compiled(
     config: &TestbenchConfig,
     mut opts: CosimOpts,
 ) -> CosimResult {
+    assert!(
+        opts.checkpoint_out.is_none() && opts.restore.is_none(),
+        "the compiled CPU backend has no checkpoints"
+    );
     opts.edge_skipping = EdgeSkipping::Off;
     run_cosim_generic::<CompiledBackend>(design, config, &opts)
 }
@@ -77,7 +82,7 @@ impl CosimBackend for CompiledBackend {
         );
         let mut model = Model::new(aig, script);
         assert_eq!(model.memory().len(), script.sram_storage_size as usize);
-        preload_sram(config, script, model.memory_mut(), None);
+        sram_preload::preload(config, script, model.memory_mut(), None);
         let (peripherals, bus_lanes) = HostPeripherals::new(
             aig,
             netlistdb,
@@ -132,13 +137,7 @@ impl CosimBackend for CompiledBackend {
             // Every input that isn't driven on this edge is low, as on the GPU.
             state[..self.input_words].fill(0);
             for op in &self.schedule[edge % self.schedule.len()] {
-                let word = &mut state[(op.position >> 5) as usize];
-                let bit = 1 << (op.position & 31);
-                *word = if op.value != 0 {
-                    *word | bit
-                } else {
-                    *word & !bit
-                };
+                set_bit(state, op.position, op.value as u8);
             }
             peripherals.apply_flash_din(state, 0);
             let (inputs, outputs) = state.split_at_mut(self.state_size);
@@ -229,14 +228,12 @@ impl CosimBackend for CompiledBackend {
     }
 
     fn save_checkpoint(&self, _blobs: &mut checkpoint::BlobMap) {
-        unreachable!("the CLI refuses checkpoints on this backend")
+        unreachable!("run_cosim_compiled refuses checkpoints")
     }
     fn restore_checkpoint(
         &mut self,
         _blobs: &checkpoint::BlobMap,
     ) -> Result<(), checkpoint::CheckpointError> {
-        Err(checkpoint::CheckpointError::Unsupported(
-            "the compiled CPU backend can't restore a checkpoint".to_string(),
-        ))
+        unreachable!("run_cosim_compiled refuses checkpoints")
     }
 }
