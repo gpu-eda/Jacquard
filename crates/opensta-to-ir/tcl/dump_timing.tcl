@@ -127,8 +127,8 @@ if { [string length $sdc_file] > 0 } { lappend input_files $sdc_file }
 #
 # Each Edge holds a TimingArcSet of multiple TimingArc objects, one per
 # (input_transition, output_transition) pair. We bucket by the output
-# transition (rise/fall) and take the max delay across input transitions
-# — matches Jacquard's existing pessimism convention. Per-input-transition
+# transition (rise/fall) and, across input transitions, take the smallest
+# `min` (for hold) and the largest `max` (for setup). Per-input-transition
 # detail is a richer feature for a future phase.
 # ---------------------------------------------------------------------------
 
@@ -152,6 +152,13 @@ set num_corners [llength $corner_names]
 proc max_or_set { current candidate } {
     if { $current eq "" } { return $candidate }
     if { $candidate > $current } { return $candidate }
+    return $current
+}
+
+# Take the smaller of two values when one may be empty.
+proc min_or_set { current candidate } {
+    if { $current eq "" } { return $candidate }
+    if { $candidate < $current } { return $candidate }
     return $current
 }
 
@@ -183,8 +190,7 @@ while { [$vit has_next] } {
 
         # Wire delay edge — connects a driver pin on one instance to a
         # load pin on another. Emit an INTERCONNECT record per
-        # (net, from_pin, to_pin); take the max delay across the edge's
-        # timing arcs to match the existing rise/fall pessimism.
+        # (net, from_pin, to_pin), covering all the edge's timing arcs.
         if { $role eq "wire" } {
             set ef_pin [$edge from_pin]
             set et_pin [$edge to_pin]
@@ -200,7 +206,7 @@ while { [$vit has_next] } {
                     set delays [$edge arc_delays $arc]
                     set arc_min [expr {[lindex $delays [expr {$ci * 2}]] * $SECONDS_TO_PS}]
                     set arc_max [expr {[lindex $delays [expr {$ci * 2 + 1}]] * $SECONDS_TO_PS}]
-                    set d_min [max_or_set $d_min $arc_min]
+                    set d_min [min_or_set $d_min $arc_min]
                     set d_max [max_or_set $d_max $arc_max]
                 }
                 if { $d_min eq "" } continue
@@ -213,7 +219,7 @@ while { [$vit has_next] } {
                     dict set wires $wkey min $d_min
                     dict set wires $wkey max $d_max
                 } else {
-                    dict set wires $wkey min [max_or_set [dict get $wires $wkey min] $d_min]
+                    dict set wires $wkey min [min_or_set [dict get $wires $wkey min] $d_min]
                     dict set wires $wkey max [max_or_set [dict get $wires $wkey max] $d_max]
                 }
             }
@@ -285,10 +291,10 @@ while { [$vit has_next] } {
                 set d_max [expr {[lindex $delays [expr {$ci * 2 + 1}]] * $SECONDS_TO_PS}]
                 set to_edge [$arc to_edge_name]
                 if { $to_edge eq "rise" } {
-                    dict set arcs $key rise_min [max_or_set [dict get $arcs $key rise_min] $d_min]
+                    dict set arcs $key rise_min [min_or_set [dict get $arcs $key rise_min] $d_min]
                     dict set arcs $key rise_max [max_or_set [dict get $arcs $key rise_max] $d_max]
                 } elseif { $to_edge eq "fall" } {
-                    dict set arcs $key fall_min [max_or_set [dict get $arcs $key fall_min] $d_min]
+                    dict set arcs $key fall_min [min_or_set [dict get $arcs $key fall_min] $d_min]
                     dict set arcs $key fall_max [max_or_set [dict get $arcs $key fall_max] $d_max]
                 }
             }
@@ -336,7 +342,10 @@ foreach clk_pin [all_registers -clock_pins] {
                 && $path_min ne "" && $path_min ne "NULL" } {
             set arr_min [expr {[$path_min arrival] * $SECONDS_TO_PS}]
         }
-        if { ![catch { set path_max [::sta::vertex_worst_arrival_path $vertex "max"] } ] \
+        # The latest arrival has to be on the same clock edge as the earliest,
+        # or it would be out by the clock's high time.
+        if { $arr_min ne "" \
+                && ![catch { set path_max [::sta::vertex_worst_arrival_path_rf $vertex [$path_min edge] "max"] } ] \
                 && $path_max ne "" && $path_max ne "NULL" } {
             set arr_max [expr {[$path_max arrival] * $SECONDS_TO_PS}]
         }
@@ -385,10 +394,11 @@ dict for {key data} $arcs {
     set fall_min [dict get $data fall_min]
     set fall_max [dict get $data fall_max]
 
-    # Default missing rise or fall to 0 — represents an arc that only
-    # produces one output transition.
-    if { $rise_min eq "" } { set rise_min 0.0; set rise_max 0.0 }
-    if { $fall_min eq "" } { set fall_min 0.0; set fall_max 0.0 }
+    # An arc that only produces one output transition gets that delay for
+    # both. A 0 would look like a very fast path to a hold check.
+    if { $rise_min eq "" } { set rise_min $fall_min; set rise_max $fall_max }
+    if { $fall_min eq "" } { set fall_min $rise_min; set fall_max $rise_max }
+    if { $rise_min eq "" } continue
     set rise_typ [expr {($rise_min + $rise_max) / 2.0}]
     set fall_typ [expr {($fall_min + $fall_max) / 2.0}]
 
