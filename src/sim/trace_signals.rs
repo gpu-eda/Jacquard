@@ -37,9 +37,9 @@
 use std::path::Path;
 
 use compact_str::CompactString;
-use netlistdb::{HierName, NetlistDB};
+use netlistdb::{Direction, HierName, NetlistDB};
 
-use crate::aig::AIG;
+use crate::aig::{Observable, AIG};
 use crate::flatten::FlattenedScriptV1;
 
 /// Parsed shape of a single signal name from the trace file.
@@ -246,8 +246,11 @@ pub fn register_trace_signals(
         };
 
         // Any pin on the net carries the same aigpin iv (all pins
-        // share the net's driver). Take the first.
-        let Some(pinid) = netlistdb.net2pin.iter_set(netid).next() else {
+        // share the net's driver). Prefer the driver: loads settle a wire
+        // delay later.
+        let is_driver = |&pin: &usize| netlistdb.pindirect[pin] == Direction::O;
+        let pins = || netlistdb.net2pin.iter_set(netid);
+        let Some(pinid) = pins().find(is_driver).or_else(|| pins().next()) else {
             clilog::warn!("--trace-signals: `{raw}` — net has no pins");
             dropped += 1;
             continue;
@@ -278,7 +281,10 @@ pub fn register_trace_signals(
         aig.extra_observable_names
             .entry(iv)
             .or_default()
-            .push(raw.clone());
+            .push(Observable {
+                name: raw.clone(),
+                pin: pinid,
+            });
         // Surface RTL source provenance (WS-B B3) when the netlist carried it:
         // the traced net's aigpin resolves back to `(* src *)` file:line(s).
         let src = aig.aigpin_src_locations(iv >> 1, netlistdb);
@@ -508,7 +514,9 @@ endmodule
         // give it a state-buffer slot.
         assert_eq!(aig.extra_observable_names.len(), 1);
         let (iv, names) = aig.extra_observable_names.iter().next().unwrap();
-        assert_eq!(names, &vec!["q_internal".to_string()]);
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[0].name, "q_internal");
+        assert_eq!(nl.pindirect[names[0].pin], Direction::O);
         assert!(
             aig.primary_outputs.contains(iv),
             "registered trace signal must be in primary_outputs"

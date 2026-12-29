@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Checks the four variants of the simulation kernel (Decision 0029) against each
-# other: timing on or off, X-propagation on or off. Turning timing on mustn't
-# change any value or X, and turning X on mustn't change the violations. Arrival
-# times are compared with tests/kernel_variants/expected/.
+# Checks the simulation kernel's two variants, with X-propagation on and off
+# (Decision 0029), each with and without a timing report. Asking for one mustn't
+# change any value or X. Violation counts are compared with the numbers below, and
+# `--timed` output with tests/kernel_variants/expected/.
 #
 # The delays in tests/kernel_variants/*.jtir are made up, so that setup and hold
 # are violated often.
@@ -22,16 +22,18 @@ fail() {
   exit 1
 }
 
-# check <design> <netlist> <stimulus> <setup and hold violations> [sim options]
+# check <design> <netlist> <stimulus> <violations> [sim options]
+# <violations>: setup and hold, then setup and hold with --xprop. A flop is reported
+# when its value changes, and X isn't a change if it was X before.
 check() {
   local design="$1" netlist="$2" stimulus="$3" expected="$4"
   shift 4
   local design_options=("$@")
 
-  # run <name> <timing on> <xprop on> [sim options]
+  # run <name> <xprop on> [sim options]
   run() {
-    local name="$1" variant="timing=$2, xprop=$3"
-    shift 3
+    local name="$1" variant="xprop=$2"
+    shift 2
     RUST_LOG=debug "$BIN" sim "$netlist" "$stimulus" "$OUT/$name.vcd" 1 \
       ${design_options[@]+"${design_options[@]}"} "$@" > "$OUT/$name.log" 2>&1 || {
       cat "$OUT/$name.log"
@@ -45,25 +47,27 @@ check() {
   }
 
   local timing=(--timing-ir "$KV/$design.jtir" --timing-report)
-  run plain false false
-  run x false true --xprop
-  run timing true false "${timing[@]}" "$OUT/timing.json"
-  run timing_x true true "${timing[@]}" "$OUT/timing_x.json" --xprop
-  run arrivals true false "${timing[@]}" "$OUT/arrivals.json" --timed
-  run arrivals_x true true "${timing[@]}" "$OUT/arrivals_x.json" --timed --xprop
+  run plain false
+  run x true --xprop
+  run timing false "${timing[@]}" "$OUT/timing.json"
+  run timing_x true "${timing[@]}" "$OUT/timing_x.json" --xprop
+  run arrivals false "${timing[@]}" "$OUT/arrivals.json" --timed
+  run arrivals_x true "${timing[@]}" "$OUT/arrivals_x.json" --timed --xprop
 
   grep -q '^x' "$OUT/x.vcd" || fail "$design: no X in the --xprop run, so it tests nothing"
   cmp "$OUT/plain.vcd" "$OUT/timing.vcd" || fail "$design: timing checks changed a value"
   cmp "$OUT/x.vcd" "$OUT/timing_x.vcd" || fail "$design: timing checks changed a value or an X"
 
   local name counts
-  for name in timing timing_x arrivals arrivals_x; do
-    # The GPU doesn't order the events within a cycle.
-    jq -S '{stats, violations: (.violations | sort)}' "$OUT/$name.json" > "$OUT/$name.violations"
-    cmp "$OUT/timing.violations" "$OUT/$name.violations" || fail "$design: violations differ: $name"
-  done
-  counts="$(jq -r '"\(.stats.setup_violations) \(.stats.hold_violations)"' "$OUT/timing.json")"
+  counts="$(jq -r '.stats | "\(.setup_violations) \(.hold_violations)"' \
+    "$OUT/timing.json" "$OUT/timing_x.json" | paste -sd' ' -)"
   [ "$counts" = "$expected" ] || fail "$design: expected $expected violations, got $counts"
+  for name in timing timing_x; do
+    # The GPU doesn't order the events within a cycle.
+    jq -S '{stats, violations: (.violations | sort)}' "$OUT/$name.json" > "$OUT/a"
+    jq -S '{stats, violations: (.violations | sort)}' "$OUT/${name/timing/arrivals}.json" > "$OUT/b"
+    cmp "$OUT/a" "$OUT/b" || fail "$design: --timed changed the violations: $name"
+  done
 
   for name in arrivals arrivals_x; do
     if [ -n "$UPDATE" ]; then
@@ -72,7 +76,7 @@ check() {
       cmp "$OUT/$name.vcd" "$KV/expected/$design.$name.vcd" || fail "$design: $name differ"
     fi
   done
-  echo "all four kernel variants agree on $design"
+  echo "kernel variants agree on $design"
 }
 
 UPDATE=""
@@ -81,8 +85,8 @@ if [ "${1:-}" = --update ]; then
   mkdir -p "$KV/expected"
 fi
 
-check xprop_demo tests/xprop_cosim/xprop_demo_synth.gv tests/xprop_cosim/xprop_demo_stim.vcd "43 43"
+check xprop_demo tests/xprop_cosim/xprop_demo_synth.gv tests/xprop_cosim/xprop_demo_stim.vcd "26 26 9 9"
 # Two RAMs, 90 flops and two major stages. The run is short because CUDA and HIP
-# keep at most 1,024 violations per run.
+# keep at most 1,024 violation events per run.
 check multi_mem tests/multi_mem_cosim/multi_mem_dut_synth.gv \
-  tests/multi_mem_cosim/sim_stimulus.vcd "600 298" --level-split 6 --max-clock-edges 50
+  tests/multi_mem_cosim/sim_stimulus.vcd "411 415 496 501" --level-split 6 --max-clock-edges 50

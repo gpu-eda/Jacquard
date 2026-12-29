@@ -35,7 +35,7 @@
 
 use std::cell::UnsafeCell;
 
-use ulib::{AsUPtrMut, Device, NullUPtr, UVec};
+use ulib::{AsUPtrMut, Device, UVec};
 
 use crate::aig::AIG;
 use crate::flatten::FlattenedScriptV1;
@@ -170,18 +170,10 @@ impl CosimBackend for HipBackend {
         state_size: usize,
         num_blocks: usize,
         num_major_stages: usize,
-        _arrival_state_offset: u32,
-        _timing_constraints: &Option<Vec<u32>>,
     ) -> (Self, Vec<BusTraceLane>) {
-        // Stage B scope guards (mirror CpuBackend): timed cosim rides the GPU
-        // arrival ring (not wired here), and the shared `simulate_block_v1`
+        // Stage B scope guards (mirror CpuBackend): the shared `simulate_block_v1`
         // path the cosim stage kernel calls would read SRAM as always-known
         // under xprop without a real SRAM X-mask exercise.
-        assert!(
-            !script.timing_arrivals_enabled,
-            "HipBackend: timed cosim not supported — arrival readback rides the \
-             GPU ring; use the Metal backend for --timing-vcd cosim."
-        );
         assert!(
             !(script.xprop_enabled && script.sram_storage_size > 0),
             "HipBackend: --xprop with SRAM not supported — the cosim stage \
@@ -648,10 +640,6 @@ impl CosimBackend for HipBackend {
 
             // ── Simulate every major stage (timing OFF in cosim) ────────────
             for stage in 0..self.num_major_stages {
-                // SAFETY: NullUPtr yields a null device pointer; the kernel
-                // treats a null `timing_constraints` as "timing off".
-                let tc_null = unsafe { NullUPtr::new_ref() };
-                let ev_null = unsafe { NullUPtr::new_mut() };
                 ucci_hip::cosim_simulate_stage(
                     self.num_blocks,
                     &self.blocks_start,
@@ -661,9 +649,6 @@ impl CosimBackend for HipBackend {
                     state_size,
                     &mut *state,
                     stage,
-                    tc_null,
-                    ev_null,
-                    0,
                     self.xprop_enabled as u32,
                     DEVICE,
                 );
@@ -792,7 +777,6 @@ pub fn run_cosim_hip(
     design: &mut LoadedDesign,
     config: &TestbenchConfig,
     opts: &CosimOpts,
-    timing_constraints: &Option<Vec<u32>>,
 ) -> CosimResult {
-    run_cosim_generic::<HipBackend>(design, config, opts, timing_constraints)
+    run_cosim_generic::<HipBackend>(design, config, opts)
 }

@@ -572,58 +572,100 @@ pub fn split_xprop_states(gpu_states: &[u32], reg_io_state_size: usize) -> (Vec<
     (values, xmasks)
 }
 
-/// Expand state buffer to include an arrival section for timing VCD output.
-///
-/// Appends `reg_io_state_size` words of zeros after each cycle's existing
-/// state data (values + optional xmask). This reserves space for the GPU
-/// kernel to write per-output arrival times.
-pub fn expand_states_for_arrivals(states: &[u32], script: &FlattenedScriptV1) -> Vec<u32> {
-    let old_eff = if script.xprop_enabled {
-        script.reg_io_state_size as usize * 2
-    } else {
-        script.reg_io_state_size as usize
-    };
-    let rio = script.reg_io_state_size as usize;
-    let new_eff = old_eff + rio;
-    let num_snapshots = states.len() / old_eff;
-    assert_eq!(states.len(), num_snapshots * old_eff);
-
-    let mut expanded = Vec::with_capacity(num_snapshots * new_eff);
-    for snap_i in 0..num_snapshots {
-        // Copy existing data (values + optional xmask)
-        expanded.extend_from_slice(&states[snap_i * old_eff..(snap_i + 1) * old_eff]);
-        // Append zeroed arrival section
-        expanded.extend(std::iter::repeat_n(0u32, rio));
-    }
-    expanded
-}
-
-/// Extract arrival times from GPU output buffer with timing arrivals enabled.
-///
-/// Returns a vector of u32 arrival times with the same snapshot/offset
-/// structure as the value states. Each u32 contains a u16 arrival time
-/// in picoseconds (stored in the low 16 bits).
-pub fn split_arrival_states(gpu_states: &[u32], script: &FlattenedScriptV1) -> Vec<u32> {
-    let eff = script.effective_state_size() as usize;
-    let rio = script.reg_io_state_size as usize;
-    let arrival_offset = script.arrival_state_offset as usize;
-    let num_snapshots = gpu_states.len() / eff;
-    assert_eq!(gpu_states.len(), num_snapshots * eff);
-
-    let mut arrivals = Vec::with_capacity(num_snapshots * rio);
-    for snap_i in 0..num_snapshots {
-        let base = snap_i * eff + arrival_offset;
-        arrivals.extend_from_slice(&gpu_states[base..base + rio]);
-    }
-    arrivals
-}
-
 // ── VCD output writing ──────────────────────────────────────────────────────
+
+/// A wire in the output VCD.
+pub struct OutputWire {
+    pub aigpin: usize,
+    /// Bit in the simulation state, or `u32::MAX` if `aigpin` is a constant.
+    pub pos: u32,
+    pub id: vcd_ng::IdCode,
+    /// How long after its clock edge the wire settles, in picoseconds. 0 if the
+    /// run has no timing.
+    pub arrival_ps: u64,
+}
 
 /// Information needed to write output VCD.
 pub struct OutputVCDMapping {
-    /// (aigpin, output_pos_in_state, vcd_variable_id)
-    pub out2vcd: Vec<(usize, u32, vcd_ng::IdCode)>,
+    pub wires: Vec<OutputWire>,
+}
+
+/// Output changes that haven't been written yet. A wire can settle after the next
+/// clock edge, and a VCD's timestamps have to go up.
+#[derive(Default)]
+pub struct PendingChanges {
+    /// (time, index in [`OutputVCDMapping::wires`], value)
+    changes: Vec<(u64, usize, vcd_ng::Value)>,
+    written_to: Option<u64>,
+}
+
+impl PendingChanges {
+    pub fn push(&mut self, time: u64, wire: usize, value: vcd_ng::Value) {
+        self.changes.push((time, wire, value));
+    }
+
+    /// Write the changes from before `time`, in order. Call it with each edge's
+    /// time before adding that edge's changes, and with `u64::MAX` at the end.
+    pub fn write_before<W: std::io::Write>(
+        &mut self,
+        time: u64,
+        writer: &mut vcd_ng::Writer<W>,
+        mapping: &OutputVCDMapping,
+    ) {
+        // Stable, so changes at one time stay in the order they were added.
+        self.changes.sort_by_key(|&(t, _, _)| t);
+        let ready = self.changes.partition_point(|&(t, _, _)| t < time);
+        for (t, wire, value) in self.changes.drain(..ready) {
+            // Clock jitter can move an edge to before the one it follows.
+            let t = self.written_to.map_or(t, |last| last.max(t));
+            if self.written_to != Some(t) {
+                writer.timestamp(t).unwrap();
+                self.written_to = Some(t);
+            }
+            writer.change_scalar(mapping.wires[wire].id, value).unwrap();
+        }
+    }
+}
+
+/// Define a wire for each output port and each extra observable, inside the
+/// writer's current scope.
+fn add_output_wires<W: std::io::Write>(
+    writer: &mut vcd_ng::Writer<W>,
+    netlistdb: &NetlistDB,
+    aig: &AIG,
+    script: &FlattenedScriptV1,
+) -> OutputVCDMapping {
+    let mut wires = Vec::new();
+    for pin in netlistdb.cell2pin.iter_set(0) {
+        if netlistdb.pindirect[pin] != Direction::I {
+            continue;
+        }
+        let aigpin = aig.pin2aigpin_iv[pin];
+        let name = netlistdb.pinnames[pin].dbg_fmt_pin().to_string();
+        if matches!(aig.drivers[aigpin >> 1], DriverType::InputPort(_)) {
+            clilog::info!("skipped output for port {name} as it is a pass-through of input port.");
+            continue;
+        }
+        let output_pos = if aigpin <= 1 {
+            u32::MAX
+        } else {
+            *script.output_map.get(&aigpin).unwrap()
+        };
+        wires.push(OutputWire {
+            aigpin,
+            pos: output_pos,
+            id: writer.add_wire(1, &name).unwrap(),
+            arrival_ps: arrival_at(script, pin),
+        });
+    }
+
+    emit_extra_observables(writer, aig, script, &mut wires);
+    OutputVCDMapping { wires }
+}
+
+/// When a netlist pin settles, or 0 if the run has no timing.
+fn arrival_at(script: &FlattenedScriptV1, pin: usize) -> u64 {
+    script.path_timing.as_ref().map_or(0, |t| t.latest_at(pin))
 }
 
 /// Set up output VCD writer: add wire definitions and build output mapping.
@@ -646,42 +688,7 @@ pub fn setup_output_vcd(
         writer.add_module(scope).unwrap();
     }
 
-    let mut out2vcd = netlistdb
-        .cell2pin
-        .iter_set(0)
-        .filter_map(|i| {
-            if netlistdb.pindirect[i] == Direction::I {
-                let aigpin = aig.pin2aigpin_iv[i];
-                if matches!(aig.drivers[aigpin >> 1], DriverType::InputPort(_)) {
-                    clilog::info!(
-                        "skipped output for port {} as it is a pass-through of input port.",
-                        netlistdb.pinnames[i].dbg_fmt_pin()
-                    );
-                    return None;
-                }
-                if aigpin <= 1 {
-                    return Some((
-                        aigpin,
-                        u32::MAX,
-                        writer
-                            .add_wire(1, &netlistdb.pinnames[i].dbg_fmt_pin().to_string())
-                            .unwrap(),
-                    ));
-                }
-                Some((
-                    aigpin,
-                    *script.output_map.get(&aigpin).unwrap(),
-                    writer
-                        .add_wire(1, &netlistdb.pinnames[i].dbg_fmt_pin().to_string())
-                        .unwrap(),
-                ))
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-
-    emit_extra_observables(writer, aig, script, &mut out2vcd);
+    let mapping = add_output_wires(writer, netlistdb, aig, script);
 
     for _ in 0..scope_parts.len() {
         writer.upscope().unwrap();
@@ -689,7 +696,7 @@ pub fn setup_output_vcd(
     writer.enddefinitions().unwrap();
     writer.begin(SimulationCommand::Dumpvars).unwrap();
 
-    OutputVCDMapping { out2vcd }
+    mapping
 }
 
 /// Append wire definitions for `aig.extra_observable_names` onto an
@@ -705,7 +712,7 @@ fn emit_extra_observables<W: std::io::Write>(
     writer: &mut vcd_ng::Writer<W>,
     aig: &AIG,
     script: &FlattenedScriptV1,
-    out2vcd: &mut Vec<(usize, u32, vcd_ng::IdCode)>,
+    wires: &mut Vec<OutputWire>,
 ) {
     for (&aigpin, names) in aig.extra_observable_names.iter() {
         // Resolve the GPU state position. Constant aigpins (0/1) are
@@ -727,9 +734,13 @@ fn emit_extra_observables<W: std::io::Write>(
             );
             continue;
         };
-        for name in names {
-            let vid = writer.add_wire(1, name).unwrap();
-            out2vcd.push((aigpin, output_pos, vid));
+        for observable in names {
+            wires.push(OutputWire {
+                aigpin,
+                pos: output_pos,
+                id: writer.add_wire(1, &observable.name).unwrap(),
+                arrival_ps: arrival_at(script, observable.pin),
+            });
         }
     }
 }
@@ -749,38 +760,7 @@ pub fn setup_cosim_output_vcd<W: std::io::Write>(
     writer.timescale(1, vcd_ng::TimescaleUnit::PS).unwrap();
     writer.add_module("top").unwrap();
 
-    let mut out2vcd = netlistdb
-        .cell2pin
-        .iter_set(0)
-        .filter_map(|i| {
-            if netlistdb.pindirect[i] == Direction::I {
-                let aigpin = aig.pin2aigpin_iv[i];
-                if matches!(aig.drivers[aigpin >> 1], DriverType::InputPort(_)) {
-                    return None;
-                }
-                if aigpin <= 1 {
-                    return Some((
-                        aigpin,
-                        u32::MAX,
-                        writer
-                            .add_wire(1, &netlistdb.pinnames[i].dbg_fmt_pin().to_string())
-                            .unwrap(),
-                    ));
-                }
-                Some((
-                    aigpin,
-                    *script.output_map.get(&aigpin).unwrap(),
-                    writer
-                        .add_wire(1, &netlistdb.pinnames[i].dbg_fmt_pin().to_string())
-                        .unwrap(),
-                ))
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-
-    emit_extra_observables(writer, aig, script, &mut out2vcd);
+    let mapping = add_output_wires(writer, netlistdb, aig, script);
 
     writer.upscope().unwrap();
     writer.enddefinitions().unwrap();
@@ -788,10 +768,10 @@ pub fn setup_cosim_output_vcd<W: std::io::Write>(
 
     clilog::info!(
         "Cosim output VCD: {} output signals registered (timescale=1ps)",
-        out2vcd.len()
+        mapping.wires.len()
     );
 
-    OutputVCDMapping { out2vcd }
+    mapping
 }
 
 /// Write simulation results to output VCD.
@@ -835,14 +815,15 @@ fn write_output_vcd_impl(
 
     clilog::info!("write out vcd");
     // Use 3 to represent X in the last_val tracker (0=V0, 1=V1, 2=initial, 3=X)
-    let mut last_val = vec![2u32; output_mapping.out2vcd.len()];
+    let mut last_val = vec![2u32; output_mapping.wires.len()];
     let mut x_output_count = 0u64;
     for &(offset, timestamp) in offsets_timestamps {
         if timestamp == u64::MAX {
             continue;
         }
         writer.timestamp(timestamp).unwrap();
-        for (i, &(output_aigpin, output_pos, vid)) in output_mapping.out2vcd.iter().enumerate() {
+        for (i, wire) in output_mapping.wires.iter().enumerate() {
+            let (output_aigpin, output_pos, vid) = (wire.aigpin, wire.pos, wire.id);
             let (value_new, is_x) = match output_pos {
                 u32::MAX => {
                     assert!(output_aigpin <= 1);
@@ -888,14 +869,9 @@ fn write_output_vcd_impl(
     }
 }
 
-/// Write simulation results to output VCD with timing-accurate timestamps.
+/// Write output signals as VCD, each transition placed when the signal settles:
+/// its clock edge plus the wire's `arrival_ps`.
 ///
-/// Instead of placing all output transitions at clock edges, each signal's
-/// transition is offset by its arrival time (in picoseconds) from the GPU
-/// kernel's arrival sideband.
-///
-/// `arrival_states` has the same snapshot/offset layout as `states`.
-/// Each u32 word contains a u16 arrival time in picoseconds (low 16 bits).
 /// `timescale` is the VCD timescale (ratio, unit) for converting ps to VCD time.
 pub fn write_output_vcd_timed<W: std::io::Write>(
     writer: &mut vcd_ng::Writer<W>,
@@ -903,7 +879,6 @@ pub fn write_output_vcd_timed<W: std::io::Write>(
     offsets_timestamps: &[(usize, u64)],
     states: &[u32],
     xmask_states: Option<&[u32]>,
-    arrival_states: &[u32],
     timescale: Option<(u32, vcd_ng::TimescaleUnit)>,
 ) {
     use vcd_ng::Value;
@@ -924,7 +899,7 @@ pub fn write_output_vcd_timed<W: std::io::Write>(
     };
 
     // Collect transitions: (actual_timestamp, output_index, value, is_x)
-    let mut last_val = vec![2u32; output_mapping.out2vcd.len()]; // 2 = initial
+    let mut last_val = vec![2u32; output_mapping.wires.len()]; // 2 = initial
     let mut timed_transitions: Vec<(u64, usize, u32, bool)> = Vec::new();
     let mut x_output_count = 0u64;
 
@@ -933,7 +908,8 @@ pub fn write_output_vcd_timed<W: std::io::Write>(
             continue;
         }
 
-        for (i, &(output_aigpin, output_pos, _vid)) in output_mapping.out2vcd.iter().enumerate() {
+        for (i, wire) in output_mapping.wires.iter().enumerate() {
+            let (output_aigpin, output_pos) = (wire.aigpin, wire.pos);
             let (value_new, is_x) = match output_pos {
                 u32::MAX => {
                     assert!(output_aigpin <= 1);
@@ -959,20 +935,9 @@ pub fn write_output_vcd_timed<W: std::io::Write>(
                 x_output_count += 1;
             }
 
-            // Get arrival time for this output position.
-            // Arrivals are stored one u32 per word position (same indexing as values).
-            // Each u32 word in the arrival section holds a u16 arrival in the low bits,
-            // shared by all 32 output bits packed in the corresponding value word.
-            let arrival_ps = if output_pos != u32::MAX {
-                let word_idx = (output_pos >> 5) as usize;
-                (arrival_states[offset + word_idx] & 0xFFFF) as u64
-            } else {
-                0u64
-            };
-
             // Convert arrival_ps to VCD time units and add to base timestamp
             let arrival_vcd_units = if ps_per_vcd_unit > 0.0 {
-                (arrival_ps as f64 / ps_per_vcd_unit).round() as u64
+                (wire.arrival_ps as f64 / ps_per_vcd_unit).round() as u64
             } else {
                 0
             };
@@ -992,7 +957,7 @@ pub fn write_output_vcd_timed<W: std::io::Write>(
             writer.timestamp(ts).unwrap();
             current_timestamp = ts;
         }
-        let (_, _, vid) = output_mapping.out2vcd[i];
+        let vid = output_mapping.wires[i].id;
         writer
             .change_scalar(
                 vid,
@@ -1147,16 +1112,10 @@ mod xprop_tests {
             stages_blocks_parts: Vec::new(),
             assertion_positions: Vec::new(),
             display_positions: Vec::new(),
-            gate_delays: Vec::new(),
-            dff_constraints: Vec::new(),
-            clock_period_ps: 1000,
-            timing_enabled: false,
-            delay_patch_map: Vec::new(),
+            path_timing: None,
             xprop_enabled: true,
             partition_x_capable: Vec::new(),
             xprop_state_offset: rio,
-            timing_arrivals_enabled: false,
-            arrival_state_offset: 0,
         }
     }
 
@@ -1285,137 +1244,34 @@ mod xprop_tests {
 #[cfg(test)]
 mod timing_arrival_tests {
     use super::*;
-    use crate::flatten::FlattenedScriptV1;
-    use indexmap::IndexMap;
 
-    /// Build a minimal FlattenedScriptV1 for timing arrival tests.
-    fn make_timing_script(rio: u32, xprop: bool, arrivals: bool) -> FlattenedScriptV1 {
-        let mut script = FlattenedScriptV1 {
-            num_blocks: 0,
-            num_major_stages: 0,
-            blocks_start: Vec::<usize>::new().into(),
-            blocks_data: Vec::<u32>::new().into(),
-            reg_io_state_size: rio,
-            sram_storage_size: 0,
-            sram_cell_storage_offsets: indexmap::IndexMap::new(),
-            input_layout: Vec::new(),
-            output_map: IndexMap::new(),
-            input_map: IndexMap::new(),
-            stages_blocks_parts: Vec::new(),
-            assertion_positions: Vec::new(),
-            display_positions: Vec::new(),
-            gate_delays: Vec::new(),
-            dff_constraints: Vec::new(),
-            clock_period_ps: 10000,
-            timing_enabled: arrivals, // must be true to enable arrivals
-            delay_patch_map: Vec::new(),
-            xprop_enabled: xprop,
-            partition_x_capable: Vec::new(),
-            xprop_state_offset: if xprop { rio } else { 0 },
-            timing_arrivals_enabled: false,
-            arrival_state_offset: 0,
+    fn test_wire(index: usize, pos: u32, arrival_ps: u64) -> OutputWire {
+        OutputWire {
+            aigpin: 2 * (index + 1),
+            pos,
+            id: vcd_ng::IdCode(index as _),
+            arrival_ps,
+        }
+    }
+
+    #[test]
+    fn a_change_after_the_next_edge_is_written_in_order() {
+        let mapping = OutputVCDMapping {
+            wires: vec![test_wire(0, 0, 7000), test_wire(1, 1, 300)],
         };
-        if arrivals {
-            script.enable_timing_arrivals();
+        let mut out = Vec::new();
+        let mut writer = vcd_ng::Writer::new(&mut out);
+        let mut pending = PendingChanges::default();
+        for (edge, wire) in [(5000, 0), (10_000, 1)] {
+            pending.write_before(edge, &mut writer, &mapping);
+            let settles = edge + mapping.wires[wire].arrival_ps;
+            pending.push(settles, wire, vcd_ng::Value::V1);
         }
-        script
-    }
-
-    #[test]
-    fn test_expand_arrivals_no_xprop() {
-        let script = make_timing_script(3, false, true);
-        // 2 snapshots, values only (rio=3 words each)
-        let states: Vec<u32> = vec![10, 20, 30, 40, 50, 60];
-        // Before arrival expansion, the states have rio-size snapshots
-        // But with arrivals enabled, effective_state_size is 2*rio.
-        // expand_states_for_arrivals takes the pre-arrival buffer.
-        // We need to pass the *pre-arrival* effective size.
-        // Actually — expand_states_for_arrivals computes old_eff from xprop_enabled.
-        // With xprop=false, old_eff = rio = 3.
-        let expanded = expand_states_for_arrivals(&states, &script);
-        // new_eff = old_eff + rio = 6. 2 snapshots * 6 = 12 words.
-        assert_eq!(expanded.len(), 12);
-        // Snap 0: [10, 20, 30, 0, 0, 0]
-        assert_eq!(&expanded[0..3], &[10, 20, 30]);
-        assert_eq!(&expanded[3..6], &[0, 0, 0]); // arrival section zeroed
-                                                 // Snap 1: [40, 50, 60, 0, 0, 0]
-        assert_eq!(&expanded[6..9], &[40, 50, 60]);
-        assert_eq!(&expanded[9..12], &[0, 0, 0]);
-    }
-
-    #[test]
-    fn test_expand_arrivals_with_xprop() {
-        let script = make_timing_script(2, true, true);
-        // 2 snapshots, xprop already expanded (eff = 2*rio = 4 words/snap)
-        let states: Vec<u32> = vec![
-            1, 2, 0xFF, 0xFF, // snap 0: values + xmask
-            3, 4, 0xAA, 0xBB, // snap 1: values + xmask
-        ];
-        let expanded = expand_states_for_arrivals(&states, &script);
-        // new_eff = 4 + 2 = 6. 2 snapshots * 6 = 12 words.
-        assert_eq!(expanded.len(), 12);
-        assert_eq!(&expanded[0..4], &[1, 2, 0xFF, 0xFF]); // values + xmask
-        assert_eq!(&expanded[4..6], &[0, 0]); // arrival section
-        assert_eq!(&expanded[6..10], &[3, 4, 0xAA, 0xBB]);
-        assert_eq!(&expanded[10..12], &[0, 0]);
-    }
-
-    #[test]
-    fn test_split_arrival_states_no_xprop() {
-        let script = make_timing_script(2, false, true);
-        assert_eq!(script.effective_state_size(), 4); // 2*rio
-        assert_eq!(script.arrival_state_offset, 2);
-        // 2 snapshots with arrival data
-        let gpu_states: Vec<u32> = vec![
-            10, 20, 350, 0, // snap 0: values=[10,20], arrivals=[350, 0]
-            30, 40, 500, 100, // snap 1: values=[30,40], arrivals=[500, 100]
-        ];
-        let arrivals = split_arrival_states(&gpu_states, &script);
-        assert_eq!(arrivals.len(), 4); // 2 snapshots * rio=2
-        assert_eq!(arrivals[0], 350);
-        assert_eq!(arrivals[1], 0);
-        assert_eq!(arrivals[2], 500);
-        assert_eq!(arrivals[3], 100);
-    }
-
-    #[test]
-    fn test_split_arrival_states_with_xprop() {
-        let script = make_timing_script(2, true, true);
-        assert_eq!(script.effective_state_size(), 6); // 3*rio
-        assert_eq!(script.arrival_state_offset, 4); // 2*rio
-                                                    // 1 snapshot: [values, xmask, arrivals]
-        let gpu_states: Vec<u32> = vec![
-            10, 20, // values
-            0xFF, 0xFF, // xmask
-            350, 885, // arrivals
-        ];
-        let arrivals = split_arrival_states(&gpu_states, &script);
-        assert_eq!(arrivals.len(), 2);
-        assert_eq!(arrivals[0], 350);
-        assert_eq!(arrivals[1], 885);
-    }
-
-    #[test]
-    fn test_expand_split_arrivals_roundtrip() {
-        let script = make_timing_script(3, false, true);
-        // Start with simple value states
-        let value_states: Vec<u32> = vec![1, 2, 3, 4, 5, 6]; // 2 snapshots
-        let expanded = expand_states_for_arrivals(&value_states, &script);
-        // Arrivals are all zero after expansion
-        let arrivals = split_arrival_states(&expanded, &script);
-        assert!(
-            arrivals.iter().all(|&a| a == 0),
-            "fresh arrivals should be zero"
-        );
-        // Values are preserved
-        let eff = script.effective_state_size() as usize;
-        let rio = script.reg_io_state_size as usize;
-        for snap in 0..2 {
-            assert_eq!(
-                &expanded[snap * eff..snap * eff + rio],
-                &value_states[snap * rio..(snap + 1) * rio]
-            );
-        }
+        pending.write_before(u64::MAX, &mut writer, &mapping);
+        drop(writer);
+        let text = String::from_utf8(out).unwrap();
+        let lines: Vec<&str> = text.split_whitespace().collect();
+        assert_eq!(lines, ["#10300", "1\"", "#12000", "1!"]);
     }
 
     #[test]
@@ -1426,15 +1282,13 @@ mod timing_arrival_tests {
         // VCD timescale = 1ps, so arrival directly maps to VCD units.
         use std::io::BufWriter;
 
-        let rio = 2u32;
-        let _script = make_timing_script(rio, false, true);
-
         // Create output mapping: 2 signals, bit positions 0 and 32
-        let out2vcd = vec![
-            (2, 0u32, vcd_ng::IdCode(0)),  // signal A at bit 0 (word 0)
-            (4, 32u32, vcd_ng::IdCode(1)), // signal B at bit 32 (word 1)
-        ];
-        let output_mapping = OutputVCDMapping { out2vcd };
+        let output_mapping = OutputVCDMapping {
+            wires: vec![
+                test_wire(0, 0, 350),  // signal A in word 0
+                test_wire(1, 32, 885), // signal B in word 1
+            ],
+        };
 
         // 2 snapshots: rio=2 words each (just values, no xprop)
         // offsets are into value-only buffer
@@ -1448,11 +1302,6 @@ mod timing_arrival_tests {
             0x0000_0000, // snap 0: A=0, B=0
             0x0000_0001,
             0x0000_0001, // snap 1: A=1, B=1
-        ];
-        // Arrival times: snap 0 all zero, snap 1 has 350ps for word 0, 885ps for word 1
-        let arrival_states: Vec<u32> = vec![
-            0, 0, // snap 0
-            350, 885, // snap 1: A arrives at 350ps, B arrives at 885ps
         ];
 
         // Write to in-memory buffer
@@ -1475,7 +1324,6 @@ mod timing_arrival_tests {
                 &offsets_timestamps,
                 &states,
                 None,
-                &arrival_states,
                 Some((1, vcd_ng::TimescaleUnit::PS)),
             );
             // drop writer+bufwriter to flush
@@ -1497,9 +1345,6 @@ mod timing_arrival_tests {
             "expected timestamp 10885 for signal B, got:\n{}",
             vcd_output
         );
-        // Initial values at t=0
-        assert!(vcd_output.contains("#0"), "expected initial timestamp 0");
-
         // Verify ordering: 10350 before 10885 in the output
         let pos_a = vcd_output.find("#10350").unwrap();
         let pos_b = vcd_output.find("#10885").unwrap();
@@ -1515,18 +1360,15 @@ mod timing_arrival_tests {
         // (500ps / 1000 ps_per_ns = 0.5, rounded to 1)
         use std::io::BufWriter;
 
-        let rio = 1u32;
-        let _script = make_timing_script(rio, false, true);
-
-        let out2vcd = vec![(2, 0u32, vcd_ng::IdCode(0))];
-        let output_mapping = OutputVCDMapping { out2vcd };
+        let output_mapping = OutputVCDMapping {
+            wires: vec![test_wire(0, 0, 500)],
+        };
 
         let offsets_timestamps: Vec<(usize, u64)> = vec![
             (0, 0),
             (1, 10), // 10ns clock edge
         ];
         let states: Vec<u32> = vec![0, 1]; // bit 0 flips
-        let arrival_states: Vec<u32> = vec![0, 500]; // 500ps arrival
 
         let mut buf = Vec::new();
         {
@@ -1545,7 +1387,6 @@ mod timing_arrival_tests {
                 &offsets_timestamps,
                 &states,
                 None,
-                &arrival_states,
                 Some((1, vcd_ng::TimescaleUnit::NS)),
             );
             // drop writer+bufwriter to flush
@@ -1566,15 +1407,12 @@ mod timing_arrival_tests {
         // Arrival = 0 means transition at clock edge (no offset)
         use std::io::BufWriter;
 
-        let rio = 1u32;
-        let _script = make_timing_script(rio, false, true);
-
-        let out2vcd = vec![(2, 0u32, vcd_ng::IdCode(0))];
-        let output_mapping = OutputVCDMapping { out2vcd };
+        let output_mapping = OutputVCDMapping {
+            wires: vec![test_wire(0, 0, 0)],
+        };
 
         let offsets_timestamps: Vec<(usize, u64)> = vec![(0, 0), (1, 5000)];
         let states: Vec<u32> = vec![0, 1];
-        let arrival_states: Vec<u32> = vec![0, 0]; // zero arrival
 
         let mut buf = Vec::new();
         {
@@ -1593,7 +1431,6 @@ mod timing_arrival_tests {
                 &offsets_timestamps,
                 &states,
                 None,
-                &arrival_states,
                 Some((1, vcd_ng::TimescaleUnit::PS)),
             );
             // drop writer+bufwriter to flush

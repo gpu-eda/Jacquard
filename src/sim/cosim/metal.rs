@@ -60,7 +60,6 @@ struct SimParams {
     state_size: u64,
     current_cycle: u64,
     current_stage: u64,
-    arrival_state_offset: u64,
 }
 
 /// Parameters for the state_prep kernel (must match Metal shader StatePrepParams struct).
@@ -193,7 +192,7 @@ struct MetalSimulator {
 }
 
 impl MetalSimulator {
-    fn new(num_stages: usize, script: &FlattenedScriptV1, has_timing_constraints: bool) -> Self {
+    fn new(num_stages: usize, script: &FlattenedScriptV1) -> Self {
         let device = MTLDevice::system_default().expect("No Metal device found");
         clilog::info!("Using Metal device: {}", device.name());
 
@@ -210,12 +209,8 @@ impl MetalSimulator {
             .new_library_with_data(METALLIB_BYTES)
             .expect("Failed to load embedded metallib");
 
-        let pipeline_state = crate::sim::metal_kernel::simulate_stage_pipeline(
-            &device,
-            &library,
-            script,
-            has_timing_constraints,
-        );
+        let pipeline_state =
+            crate::sim::metal_kernel::simulate_stage_pipeline(&device, &library, script);
 
         let state_prep_fn = library
             .get_function("state_prep", None)
@@ -380,7 +375,6 @@ impl MetalSimulator {
         num_major_stages: usize,
         state_size: usize,
         cycle_i: usize,
-        arrival_state_offset: u32,
     ) {
         let params = SimParams {
             num_blocks: num_blocks as u64,
@@ -389,7 +383,6 @@ impl MetalSimulator {
             state_size: state_size as u64,
             current_cycle: cycle_i as u64,
             current_stage: stage_i as u64,
-            arrival_state_offset: arrival_state_offset as u64,
         };
         unsafe {
             std::ptr::write(
@@ -423,8 +416,6 @@ impl MetalSimulator {
         blocks_data_buffer: &metal::Buffer,
         sram_data_buffer: &metal::Buffer,
         states_buffer: &metal::Buffer,
-        event_buffer_metal: &metal::Buffer,
-        timing_constraints_buffer: Option<&metal::Buffer>,
         sram_xmask_buffer: &metal::Buffer,
     ) {
         encoder.set_compute_pipeline_state(&self.pipeline_state);
@@ -433,8 +424,9 @@ impl MetalSimulator {
         encoder.set_buffer(2, Some(sram_data_buffer), 0);
         encoder.set_buffer(3, Some(states_buffer), 0);
         encoder.set_buffer(4, Some(&self.params_buffers[stage_i]), 0);
-        encoder.set_buffer(5, Some(event_buffer_metal), 0);
-        encoder.set_buffer(6, timing_constraints_buffer.map(|v| &**v), 0);
+        // buffer(5) = events, buffer(6) = timing masks. Cosim reports no violations.
+        encoder.set_buffer(5, None, 0);
+        encoder.set_buffer(6, None, 0);
         // buffer(7) = SRAM X-mask shadow (ADR 0016); the kernel only reads
         // it when the partition is X-capable, so a dummy is fine off-xprop.
         encoder.set_buffer(7, Some(sram_xmask_buffer), 0);
@@ -617,7 +609,6 @@ impl MetalSimulator {
         blocks_data_buffer: &metal::Buffer,
         sram_data_buffer: &metal::Buffer,
         states_buffer: &metal::Buffer,
-        event_buffer_metal: &metal::Buffer,
         schedule_buffers: &ScheduleBuffers,
         schedule_offset: usize,
         flash_state_buffer: &metal::Buffer,
@@ -633,7 +624,6 @@ impl MetalSimulator {
         bus_trace_channel_buffer: &metal::Buffer,
         bus_trace_params_buffer: &metal::Buffer,
         sram_xmask_buffer: &metal::Buffer,
-        timing_constraints_buffer: Option<&metal::Buffer>,
         vcd_ring_buffer: Option<&metal::Buffer>,
         edge_skip: Option<&EdgeSkipPlan>,
         model: &ModelStepBuffers,
@@ -678,8 +668,6 @@ impl MetalSimulator {
                     blocks_data_buffer,
                     sram_data_buffer,
                     states_buffer,
-                    event_buffer_metal,
-                    timing_constraints_buffer,
                     sram_xmask_buffer,
                 );
             }
@@ -760,7 +748,6 @@ impl MetalSimulator {
         blocks_data_buffer: &metal::Buffer,
         sram_data_buffer: &metal::Buffer,
         states_buffer: &metal::Buffer,
-        event_buffer_metal: &metal::Buffer,
         schedule_buffers: &ScheduleBuffers,
         flash_state_buffer: &metal::Buffer,
         flash_din_params_buffer: &metal::Buffer,
@@ -774,7 +761,6 @@ impl MetalSimulator {
         bus_trace_channel_buffer: &metal::Buffer,
         bus_trace_params_buffer: &metal::Buffer,
         sram_xmask_buffer: &metal::Buffer,
-        timing_constraints_buffer: Option<&metal::Buffer>,
         model: &ModelStepBuffers,
     ) {
         // Use schedule position 0 for profiling (all patterns have same kernel cost).
@@ -794,7 +780,7 @@ impl MetalSimulator {
                 flash_din_params_buffer,
             );
             for stage_i in 0..num_major_stages {
-                self.write_params(stage_i, num_blocks, num_major_stages, state_size, 0, 0);
+                self.write_params(stage_i, num_blocks, num_major_stages, state_size, 0);
                 self.encode_dispatch(
                     enc,
                     num_blocks,
@@ -803,8 +789,6 @@ impl MetalSimulator {
                     blocks_data_buffer,
                     sram_data_buffer,
                     states_buffer,
-                    event_buffer_metal,
-                    timing_constraints_buffer,
                     sram_xmask_buffer,
                 );
             }
@@ -881,7 +865,7 @@ impl MetalSimulator {
 
             // simulate — isolated per stage
             for stage_i in 0..num_major_stages {
-                self.write_params(stage_i, num_blocks, num_major_stages, state_size, 0, 0);
+                self.write_params(stage_i, num_blocks, num_major_stages, state_size, 0);
                 let cb2 = self.command_queue.new_command_buffer();
                 Self::with_compute_encoder(cb2, |enc| {
                     self.encode_dispatch(
@@ -892,8 +876,6 @@ impl MetalSimulator {
                         blocks_data_buffer,
                         sram_data_buffer,
                         states_buffer,
-                        event_buffer_metal,
-                        timing_constraints_buffer,
                         sram_xmask_buffer,
                     );
                 });
@@ -1088,15 +1070,12 @@ struct MetalBackend {
     sram_len: usize,
     num_blocks: usize,
     num_major_stages: usize,
-    arrival_state_offset: u32,
     // Design state + program.
     states_buffer: metal::Buffer,
     blocks_start_buffer: metal::Buffer,
     blocks_data_buffer: metal::Buffer,
-    event_buffer_metal: metal::Buffer,
     sram_data_buffer: metal::Buffer,
     sram_xmask_buffer: metal::Buffer,
-    timing_constraints_buffer: Option<metal::Buffer>,
     // GPU peripheral IO buffers.
     flash_state_buffer: metal::Buffer,
     flash_din_params_buffer: metal::Buffer,
@@ -1125,24 +1104,6 @@ struct MetalBackend {
     wb_trace_read_head: u32,
     /// AHB/APB bus-trace ring read cursor.
     bus_trace_read_head: u32,
-    /// Leaked `Box<EventBuffer>` raw pointer (`$stop`/`$finish`/assertions).
-    /// The Metal event buffer wraps this no-copy; freed by `Drop for
-    /// MetalBackend` at end-of-scope / early-return (all GPU work has
-    /// completed by then). Owns the box — do NOT free it elsewhere.
-    event_buffer_ptr: *mut crate::event_buffer::EventBuffer,
-}
-
-impl Drop for MetalBackend {
-    fn drop(&mut self) {
-        // SAFETY: `event_buffer_ptr` was produced by `Box::into_raw` in
-        // `build_state_buffers` and is owned solely by this backend. All GPU
-        // work referencing the no-copy event buffer has completed before the
-        // backend drops (end-of-run or the profile early-return), so freeing
-        // the box here is sound and cannot use-after-free.
-        unsafe {
-            drop(Box::from_raw(self.event_buffer_ptr));
-        }
-    }
 }
 
 impl MetalBackend {
@@ -1468,15 +1429,13 @@ impl MetalBackend {
     /// buffers (Phase 1 step 2c: relocated from `run_cosim`). This covers the
     /// buffer-intrinsic init only — the xprop X-mask seed (both slots), the
     /// SRAM data/X-mask fills, the SRAM ELF preload, the no-copy wrappers over
-    /// the `script` blocks UVecs, and the leaked-`Box` event buffer. The
+    /// the `script` blocks UVecs. The
     /// backend-agnostic stimulus deposits (reg_init / reset / constant_ports /
     /// set_flash_din) run after construction in `run_cosim`, through
     /// `state_mut()`.
     ///
-    /// Returns the four GPU buffers, the blocks no-copy buffers, the event
-    /// buffer, **and `event_buffer_ptr`** — the `*mut EventBuffer` from
-    /// `Box::into_raw`. `MetalBackend::new` stores it in the `event_buffer_ptr`
-    /// field; `Drop for MetalBackend` frees the box (Phase 1 step 3b-ii-a).
+    /// Returns the states, SRAM data, SRAM X-mask, blocks-start and blocks-data
+    /// buffers.
     #[allow(clippy::type_complexity)]
     fn build_state_buffers(
         device: &metal::Device,
@@ -1489,8 +1448,6 @@ impl MetalBackend {
         metal::Buffer,
         metal::Buffer,
         metal::Buffer,
-        metal::Buffer,
-        *mut crate::event_buffer::EventBuffer,
     ) {
         // States: [input state (state_size)] [output state (state_size)]
         let states_buffer = device.new_buffer(
@@ -1505,8 +1462,7 @@ impl MetalBackend {
         // Selective X-propagation (ADR 0016): seed the input slot's X-mask
         // half so uninitialised DFF/SRAM start as X. `expand_states_for_xprop`
         // builds the template (0xFFFF…=X for everything, cleared for primary
-        // inputs); we copy its [value|xmask] block into the input slot. The
-        // arrivals region (if timing is enabled) stays 0. Phase 3 will refine
+        // inputs); we copy its [value|xmask] block into the input slot. Phase 3 will refine
         // undriven inputs back to X; here inputs start known, matching the
         // sim-path template. See docs/plans/archive/cosim-xprop.md.
         if script.xprop_enabled {
@@ -1634,25 +1590,12 @@ impl MetalBackend {
             None,
         );
 
-        // Event buffer (for $stop/$finish/assertions). Leaked via
-        // `Box::into_raw`; the caller owns the raw pointer and frees it.
-        let event_buffer = Box::new(crate::event_buffer::EventBuffer::new());
-        let event_buffer_ptr = Box::into_raw(event_buffer);
-        let event_buffer_metal = device.new_buffer_with_bytes_no_copy(
-            event_buffer_ptr as *const _,
-            std::mem::size_of::<crate::event_buffer::EventBuffer>() as u64,
-            MTLResourceOptions::StorageModeShared,
-            None,
-        );
-
         (
             states_buffer,
             sram_data_buffer,
             sram_xmask_buffer,
             blocks_start_buffer,
             blocks_data_buffer,
-            event_buffer_metal,
-            event_buffer_ptr,
         )
     }
 }
@@ -1689,8 +1632,8 @@ fn shared_buffer<T: Copy>(device: &metal::Device, data: &[T]) -> metal::Buffer {
 impl CosimBackend for MetalBackend {
     /// Fat constructor (ADR 0017 Layer 1/2; Phase 1 step 3b-ii-a/b). Assembles
     /// the full Metal backend: `MetalSimulator::new` → `build_state_buffers` →
-    /// `build_flash_buffers` → `build_io_buffers` → the timing-constraints
-    /// buffer → the struct literal → the per-stage `write_params` pre-write.
+    /// `build_flash_buffers` → `build_io_buffers` →
+    /// the struct literal → the per-stage `write_params` pre-write.
     /// Returns the constructed backend AND the agnostic CPU bus decoders
     /// (`bus_lanes`) — `run_cosim`'s orchestration (ADR 0017 Layer 1) owns
     /// those, so they ride out separately rather than being trapped in the
@@ -1714,23 +1657,16 @@ impl CosimBackend for MetalBackend {
         state_size: usize,
         num_blocks: usize,
         num_major_stages: usize,
-        arrival_state_offset: u32,
-        timing_constraints: &Option<Vec<u32>>,
     ) -> (Self, Vec<BusTraceLane>) {
-        let simulator = MetalSimulator::new(num_major_stages, script, timing_constraints.is_some());
+        let simulator = MetalSimulator::new(num_major_stages, script);
 
-        // Design-state, SRAM, blocks-program, and event buffers. The builder
-        // owns the buffer-intrinsic init and returns the leaked `*mut
-        // EventBuffer`, which becomes the `event_buffer_ptr` field (freed by
-        // `Drop for MetalBackend`).
+        // Design-state, SRAM and blocks-program buffers, with their initial contents.
         let (
             states_buffer,
             sram_data_buffer,
             sram_xmask_buffer,
             blocks_start_buffer,
             blocks_data_buffer,
-            event_buffer_metal,
-            event_buffer_ptr,
         ) = MetalBackend::build_state_buffers(&simulator.device, script, config, state_size);
 
         // GPU SPI-flash IO buffers.
@@ -1770,15 +1706,6 @@ impl CosimBackend for MetalBackend {
             sched_ticks_per_sys_clk_cycle,
         );
 
-        // Timing constraint buffer for GPU-side setup/hold checking.
-        let timing_constraints_buffer = timing_constraints.as_ref().map(|buf| {
-            simulator.device.new_buffer_with_data(
-                buf.as_ptr() as *const _,
-                (buf.len() * std::mem::size_of::<u32>()) as u64,
-                MTLResourceOptions::StorageModeShared,
-            )
-        });
-
         let n_uarts = uart_configs.len();
         // `gpu_io_step` only reads/writes state for configured UARTs, a found
         // Wishbone trace, or configured bus traces. With none of the three the
@@ -1806,14 +1733,11 @@ impl CosimBackend for MetalBackend {
             sram_len: script.sram_storage_size as usize,
             num_blocks,
             num_major_stages,
-            arrival_state_offset,
             states_buffer,
             blocks_start_buffer,
             blocks_data_buffer,
-            event_buffer_metal,
             sram_data_buffer,
             sram_xmask_buffer,
-            timing_constraints_buffer,
             flash_state_buffer,
             flash_din_params_buffer,
             flash_model_params_buffer,
@@ -1831,21 +1755,15 @@ impl CosimBackend for MetalBackend {
             uart_read_heads: vec![0u32; n_uarts],
             wb_trace_read_head: 0,
             bus_trace_read_head: 0,
-            event_buffer_ptr,
         };
 
         // Pre-write params for all simulation stages (they don't change between
         // ticks). Moved here from `run_cosim` in P1.3b-ii-b — it ran right
         // after `new` before, so this is order-equivalent and bit-identical.
         for stage_i in 0..num_major_stages {
-            backend.sim.write_params(
-                stage_i,
-                num_blocks,
-                num_major_stages,
-                state_size,
-                0,
-                arrival_state_offset,
-            );
+            backend
+                .sim
+                .write_params(stage_i, num_blocks, num_major_stages, state_size, 0);
         }
 
         (backend, bus_lanes)
@@ -1863,7 +1781,6 @@ impl CosimBackend for MetalBackend {
             &self.blocks_data_buffer,
             &self.sram_data_buffer,
             &self.states_buffer,
-            &self.event_buffer_metal,
             self.schedule(),
             &self.flash_state_buffer,
             &self.flash_din_params_buffer,
@@ -1877,7 +1794,6 @@ impl CosimBackend for MetalBackend {
             &self.bus_trace_channel_buffer,
             &self.bus_trace_params_buffer,
             &self.sram_xmask_buffer,
-            self.timing_constraints_buffer.as_ref(),
             &self.model,
         );
     }
@@ -2203,7 +2119,6 @@ impl CosimBackend for MetalBackend {
             &self.blocks_data_buffer,
             &self.sram_data_buffer,
             &self.states_buffer,
-            &self.event_buffer_metal,
             self.schedule(),
             schedule_offset,
             &self.flash_state_buffer,
@@ -2219,7 +2134,6 @@ impl CosimBackend for MetalBackend {
             &self.bus_trace_channel_buffer,
             &self.bus_trace_params_buffer,
             &self.sram_xmask_buffer,
-            self.timing_constraints_buffer.as_ref(),
             self.vcd_ring.as_ref(),
             self.edge_skip.as_ref(),
             &self.model,
@@ -2304,7 +2218,6 @@ pub fn run_cosim(
     design: &mut LoadedDesign,
     config: &TestbenchConfig,
     opts: &CosimOpts,
-    timing_constraints: &Option<Vec<u32>>,
 ) -> CosimResult {
-    run_cosim_generic::<MetalBackend>(design, config, opts, timing_constraints)
+    run_cosim_generic::<MetalBackend>(design, config, opts)
 }

@@ -10,6 +10,7 @@
 //! GPU-side near-miss instrumentation and is not in this module's scope.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -22,11 +23,12 @@ use serde::{Deserialize, Serialize};
 /// 1.1.0 — additive: `stats.violations_truncated`; per-cycle violations
 ///         array now bounded by default (worst-slack + per-word + totals
 ///         still reflect every event).
-pub const SCHEMA_VERSION: &str = "1.2.0";
+/// 1.3.0 — `per_word` has a row for each flop that failed. A state word with
+///         several failing flops has several rows, told apart by `site`.
+pub const SCHEMA_VERSION: &str = "1.3.0";
 
-/// One setup or hold violation record. Mirrors the `EventType::*Violation`
-/// payload, with `word_id` resolved to a human-readable `site` string via
-/// the caller's `WordSymbolMap`-backed resolver.
+/// One setup or hold violation at one flop. `site` names the flop, and `word_id`
+/// is the state word that holds its value.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ViolationRecord {
     pub cycle: u32,
@@ -82,9 +84,7 @@ pub struct ReportStats {
     pub total_hold_slack_ps: i64,
 }
 
-/// Per-word aggregate: violation counts and worst slack across the run.
-/// `site` matches the formatted descriptor `WordSymbolMap` produces for
-/// `word_id`. `Option`s distinguish "no violation of this kind seen"
+/// One flop's violation counts and worst slack across the run. `Option`s distinguish "no violation of this kind seen"
 /// from a literal-zero observation.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PerWordSummary {
@@ -223,7 +223,7 @@ impl TimingReport {
             let shown = self.per_word.len().min(SUMMARY_TOP_N);
             writeln!(
                 out,
-                "Top {shown} by violation count (of {} total words with violations):",
+                "Top {shown} by violation count (of {} total flops with violations):",
                 self.per_word.len()
             )
             .unwrap();
@@ -282,7 +282,8 @@ pub const DEFAULT_MAX_VIOLATIONS: usize = 100_000;
 pub struct ReportBuilder {
     metadata: RunMetadata,
     violations: Vec<ViolationRecord>,
-    per_word: std::collections::HashMap<u32, PerWordSummary>,
+    /// By flop name (`site`), so that ties sort the same way every run.
+    per_word: BTreeMap<String, PerWordSummary>,
     setup_worst: WorstSlackTracker,
     hold_worst: WorstSlackTracker,
     /// `None` = unbounded; `Some(n)` = keep the first `n` records.
@@ -303,7 +304,7 @@ impl ReportBuilder {
         Self {
             metadata,
             violations: Vec::new(),
-            per_word: std::collections::HashMap::new(),
+            per_word: BTreeMap::new(),
             setup_worst: WorstSlackTracker::with_capacity(worst_slack_n),
             hold_worst: WorstSlackTracker::with_capacity(worst_slack_n),
             max_violations,
@@ -323,13 +324,13 @@ impl ReportBuilder {
                 if v.slack_ps < 0 {
                     self.total_setup_slack_ps += v.slack_ps as i64;
                 }
-                self.setup_worst.push(v.clone())
+                self.setup_worst.push(&v)
             }
             ViolationKind::Hold => {
                 if v.slack_ps < 0 {
                     self.total_hold_slack_ps += v.slack_ps as i64;
                 }
-                self.hold_worst.push(v.clone())
+                self.hold_worst.push(&v)
             }
         }
         update_per_word(&mut self.per_word, &v);
@@ -380,10 +381,10 @@ impl WorstSlackTracker {
         }
     }
 
-    fn push(&mut self, v: ViolationRecord) {
+    fn push(&mut self, v: &ViolationRecord) {
         // Worst = most negative slack; we keep the smallest N.
         if self.items.len() < self.capacity {
-            self.items.push(v);
+            self.items.push(v.clone());
             return;
         }
         // Find the largest (least negative) currently in the set; replace if v is smaller.
@@ -394,7 +395,7 @@ impl WorstSlackTracker {
             .max_by(|(_, a), (_, b)| a.slack_ps.cmp(&b.slack_ps))
             .expect("non-empty by construction");
         if v.slack_ps < max.slack_ps {
-            self.items[idx] = v;
+            self.items[idx] = v.clone();
         }
     }
 
@@ -408,22 +409,23 @@ impl WorstSlackTracker {
     }
 }
 
-/// Fold one violation into the running per-word table. Used during
+/// Fold one violation into the running per-flop table. Used during
 /// `ReportBuilder::observe` so the aggregate sees every event even
 /// when the per-cycle list is capped.
-fn update_per_word(
-    by_word: &mut std::collections::HashMap<u32, PerWordSummary>,
-    v: &ViolationRecord,
-) {
-    let entry = by_word.entry(v.word_id).or_insert_with(|| PerWordSummary {
-        word_id: v.word_id,
-        site: v.site.clone(),
-        setup_violations: 0,
-        hold_violations: 0,
-        worst_setup_slack_ps: None,
-        worst_hold_slack_ps: None,
-        worst_arrival_ps: None,
-    });
+fn update_per_word(by_site: &mut BTreeMap<String, PerWordSummary>, v: &ViolationRecord) {
+    if !by_site.contains_key(&v.site) {
+        let summary = PerWordSummary {
+            word_id: v.word_id,
+            site: v.site.clone(),
+            setup_violations: 0,
+            hold_violations: 0,
+            worst_setup_slack_ps: None,
+            worst_hold_slack_ps: None,
+            worst_arrival_ps: None,
+        };
+        by_site.insert(v.site.clone(), summary);
+    }
+    let entry = by_site.get_mut(&v.site).unwrap();
     match v.kind {
         ViolationKind::Setup => {
             entry.setup_violations += 1;
@@ -446,8 +448,8 @@ fn update_per_word(
     });
 }
 
-/// Sort the per-word table for output: descending by total violation
-/// count, then ascending by word_id for deterministic ties.
+/// Sort the per-flop table for output: descending by total violation count, then
+/// ascending by word_id, then by name.
 fn sort_per_word(mut summaries: Vec<PerWordSummary>) -> Vec<PerWordSummary> {
     summaries.sort_by(|a, b| {
         let total_a = a.setup_violations + a.hold_violations;
@@ -563,7 +565,7 @@ mod tests {
     fn worst_slack_tracker_keeps_n_most_negative() {
         let mut t = WorstSlackTracker::with_capacity(2);
         for slack in [-10, -50, -5, -100, -30] {
-            t.push(make_violation(0, ViolationKind::Setup, 0, slack, 0));
+            t.push(&make_violation(0, ViolationKind::Setup, 0, slack, 0));
         }
         let kept: Vec<i32> = t.into_sorted_vec().iter().map(|v| v.slack_ps).collect();
         assert_eq!(kept, vec![-100, -50]);
@@ -574,8 +576,8 @@ mod tests {
         // `with_capacity(0)` floors to 1; the test name reflects the
         // resulting capacity, not the input.
         let mut t = WorstSlackTracker::with_capacity(0);
-        t.push(make_violation(0, ViolationKind::Setup, 0, -10, 0));
-        t.push(make_violation(1, ViolationKind::Setup, 1, -5, 0));
+        t.push(&make_violation(0, ViolationKind::Setup, 0, -10, 0));
+        t.push(&make_violation(1, ViolationKind::Setup, 1, -5, 0));
         let kept = t.into_sorted_vec();
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].slack_ps, -10);
@@ -584,9 +586,9 @@ mod tests {
     #[test]
     fn worst_slack_tracker_ties_break_by_cycle() {
         let mut t = WorstSlackTracker::with_capacity(3);
-        t.push(make_violation(20, ViolationKind::Setup, 0, -50, 0));
-        t.push(make_violation(10, ViolationKind::Setup, 0, -50, 0));
-        t.push(make_violation(30, ViolationKind::Setup, 0, -50, 0));
+        t.push(&make_violation(20, ViolationKind::Setup, 0, -50, 0));
+        t.push(&make_violation(10, ViolationKind::Setup, 0, -50, 0));
+        t.push(&make_violation(30, ViolationKind::Setup, 0, -50, 0));
         let kept: Vec<u32> = t.into_sorted_vec().iter().map(|v| v.cycle).collect();
         assert_eq!(kept, vec![10, 20, 30]);
     }
@@ -633,6 +635,20 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         let parsed: TimingReport = serde_json::from_str(&text).unwrap();
         assert_eq!(parsed.schema_version, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn flops_that_share_a_word_have_their_own_rows() {
+        let mut a = make_violation(1, ViolationKind::Hold, 5, -40, 10);
+        a.site = "a[bit 0] [word=5]".to_string();
+        let mut b = a.clone();
+        b.site = "b[bit 1] [word=5]".to_string();
+        let agg = aggregate_via_builder(vec![b.clone(), a, b]);
+        let rows: Vec<_> = agg
+            .iter()
+            .map(|r| (&r.site[..1], r.hold_violations))
+            .collect();
+        assert_eq!(rows, [("b", 2), ("a", 1)]);
     }
 
     #[test]

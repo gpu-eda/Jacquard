@@ -4,19 +4,13 @@
 # ///
 """Compare timing results between CVC (event-driven) and Jacquard (GPU) simulators.
 
-Parses CVC's RESULT: lines and Jacquard's timed VCD to compare signal arrival
-times. The primary comparison is Jacquard's Q arrival (full path from CLK edge
-through combo logic to output register Q) vs CVC's total_delay RESULT
-(CLK -> dff_out.D path measured by the CVC testbench).
+Parses CVC's RESULT: lines and both simulators' VCDs, and compares two arrivals,
+each measured from the clock edge before it:
 
-Timing model differences:
-  CVC VCD:      Q transitions at CLK + dff_out_CLK_to_Q (~360ps) because CVC is
-                event-driven and models DFF capture/output separately.
-  Jacquard VCD: Q transitions at CLK + full_combo_path (~1323ps) because Jacquard
-                propagates arrival times through the entire combinational path.
-
-So the meaningful comparison is Jacquard Q arrival vs CVC total_delay, NOT
-Jacquard Q arrival vs CVC Q arrival from VCD.
+- The end of the logic path into dff_out (`--path-signal`), against CVC's
+  total_delay RESULT. Jacquard's VCD has this net if the run traced it with
+  `--trace-signals`.
+- dff_out's output (`--output-signal`), against the same signal in CVC's VCD.
 
 Usage:
     uv run scripts/compare_timing.py \
@@ -25,6 +19,7 @@ Usage:
         --jacquard-vcd jacquard_timed_output.vcd \
         --clock-period-ps 10000 \
         --clock-signal CLK \
+        --path-signal 'c[15]' \
         --output-signal Q
 """
 from __future__ import annotations
@@ -348,11 +343,7 @@ def format_report(
         lines.append("  (no RESULT lines found)")
     lines.append("")
 
-    # Primary comparison: structural metrics
-    lines.append("Primary Comparison (Jacquard Q arrival vs CVC total_delay):")
-    lines.append("  Jacquard's timed VCD propagates the full combo path delay to Q,")
-    lines.append("  so Jacquard's Q arrival corresponds to CVC's total_delay metric.")
-    lines.append("")
+    lines.append("Comparison:")
     if metric_comparisons:
         lines.append(f"  | {'Metric':>20} | {'CVC (ps)':>8} | {'Jacquard (ps)':>13} | {'Diff (ps)':>9} | {'Diff (%)':>8} | {'Status':>6} |")
         lines.append(f"  |{'-'*22}|{'-'*10}|{'-'*15}|{'-'*11}|{'-'*10}|{'-'*8}|")
@@ -370,24 +361,14 @@ def format_report(
     if cvc_vcd_arrivals:
         # Deduplicate to show unique arrival values
         cvc_unique = sorted(set(a for _, a, _ in cvc_vcd_arrivals))
-        lines.append(f"  CVC (dff_out CLK->Q only):      {cvc_unique} ps")
+        lines.append(f"  CVC:      {cvc_unique} ps")
     else:
         lines.append("  CVC: (no arrivals measured)")
     if jacquard_vcd_arrivals:
         jq_unique = sorted(set(a for _, a, _ in jacquard_vcd_arrivals))
-        lines.append(f"  Jacquard (full combo path):     {jq_unique} ps")
+        lines.append(f"  Jacquard: {jq_unique} ps")
     else:
         lines.append("  Jacquard: (no arrivals measured)")
-    lines.append("")
-
-    # Not yet comparable
-    lines.append("Not Yet Comparable (internal paths -- requires future --timing-report):")
-    clk_to_q = cvc_results.get("clk_to_q")
-    chain = cvc_results.get("chain_delay")
-    if clk_to_q is not None:
-        lines.append(f"  clk_to_q (dff_in CLK->Q): CVC={clk_to_q}ps, Jacquard=N/A")
-    if chain is not None:
-        lines.append(f"  chain_delay (q1->c[15]):   CVC={chain}ps, Jacquard=N/A")
     lines.append("")
 
     # Overall result
@@ -426,6 +407,8 @@ def main() -> int:
                         help="Clock period in picoseconds")
     parser.add_argument("--clock-signal", default="CLK",
                         help="Clock signal name (default: CLK)")
+    parser.add_argument("--path-signal", default="c[15]",
+                        help="Net at the end of the logic path (default: c[15])")
     parser.add_argument("--output-signal", default="Q",
                         help="Output signal to compare (default: Q)")
     parser.add_argument("--max-conservative-pct", type=float, default=15.0,
@@ -449,48 +432,37 @@ def main() -> int:
     log.info("Jacquard VCD: %d signals, timescale=%.0f ps",
              len(jq_vcd.signals), jq_vcd.timescale_ps)
 
-    # Measure arrivals from VCDs
-    cvc_clock = find_signal(cvc_vcd, args.clock_signal)
-    if cvc_clock:
-        cvc_arrivals = measure_arrivals(
-            cvc_vcd, args.clock_signal, args.output_signal, args.clock_period_ps)
-    else:
-        log.info("CVC VCD has no clock signal; inferring edges from period")
-        cvc_arrivals = measure_arrivals_no_clock(
-            cvc_vcd, args.output_signal, args.clock_period_ps)
+    def arrivals(vcd: VCDData, signal: str) -> list[tuple[int, int, str]]:
+        if find_signal(vcd, args.clock_signal):
+            return measure_arrivals(vcd, args.clock_signal, signal, args.clock_period_ps)
+        log.info("VCD has no clock signal; inferring edges from the period")
+        return measure_arrivals_no_clock(vcd, signal, args.clock_period_ps)
 
-    jq_clock = find_signal(jq_vcd, args.clock_signal)
-    if jq_clock:
-        jq_arrivals = measure_arrivals(
-            jq_vcd, args.clock_signal, args.output_signal, args.clock_period_ps)
-    else:
-        log.info("Jacquard VCD has no clock signal; inferring edges from period")
-        jq_arrivals = measure_arrivals_no_clock(
-            jq_vcd, args.output_signal, args.clock_period_ps)
+    def usual(measured: list[tuple[int, int, str]]) -> int | None:
+        """The most common arrival after cycle 0, which may be the initial state."""
+        steady = [a for c, a, _ in measured if c > 0] or [a for _, a, _ in measured]
+        return max(set(steady), key=steady.count) if steady else None
 
-    log.info("CVC VCD Q arrivals: %s", cvc_arrivals)
-    log.info("Jacquard VCD Q arrivals: %s", jq_arrivals)
+    cvc_arrivals = arrivals(cvc_vcd, args.output_signal)
+    jq_arrivals = arrivals(jq_vcd, args.output_signal)
+    log.info("CVC VCD %s arrivals: %s", args.output_signal, cvc_arrivals)
+    log.info("Jacquard VCD %s arrivals: %s", args.output_signal, jq_arrivals)
 
-    # Primary comparison: Jacquard's steady-state Q arrival vs CVC total_delay
-    # Jacquard's Q arrival includes the full combo path, matching CVC's total_delay.
     metric_comparisons: list[MetricComparison] = []
-
-    # Get Jacquard's steady-state arrival (skip cycle 0 which may be initial state)
-    jq_steady = [a for c, a, _ in jq_arrivals if c > 0]
-    if not jq_steady:
-        jq_steady = [a for _, a, _ in jq_arrivals]
-
-    if jq_steady and "total_delay" in cvc_results:
-        # Use the most common (modal) Jacquard arrival as the representative value
-        jq_representative = max(set(jq_steady), key=jq_steady.count)
-        cvc_total = cvc_results["total_delay"]
-        diff_ps = jq_representative - cvc_total
-        diff_pct = (diff_ps / cvc_total * 100) if cvc_total > 0 else 0.0
-
+    for name, cvc_ps, jq_ps in (
+        (f"path to {args.path_signal}", cvc_results.get("total_delay"),
+         usual(arrivals(jq_vcd, args.path_signal))),
+        (f"output {args.output_signal}", usual(cvc_arrivals), usual(jq_arrivals)),
+    ):
+        if not cvc_ps or jq_ps is None:
+            log.error("Can't compare %s: CVC=%s, Jacquard=%s", name, cvc_ps, jq_ps)
+            return 1
+        diff_ps = jq_ps - cvc_ps
+        diff_pct = diff_ps / cvc_ps * 100
         metric_comparisons.append(MetricComparison(
-            name="Q arrival (full path)",
-            cvc_ps=cvc_total,
-            jacquard_ps=jq_representative,
+            name=name,
+            cvc_ps=cvc_ps,
+            jacquard_ps=jq_ps,
             diff_ps=diff_ps,
             diff_pct=diff_pct,
             status=compute_status(diff_ps, diff_pct,

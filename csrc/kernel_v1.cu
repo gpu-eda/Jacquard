@@ -14,7 +14,7 @@
   } while (0)
 
 // Shared by both public entry points below (timed and untimed); they differ only
-// in whether timing_constraints/event_buffer are null, which the kernel already
+// in whether timing_masks/event_buffer are null, which the kernel already
 // handles.
 //
 // The HIP twin of this helper additionally picks between the cooperative launch
@@ -31,23 +31,20 @@ static void launch_noninteractive_scan(
   usize num_cycles,
   usize state_size,
   u32 *states_noninteractive,
-  const u32 *timing_constraints,
+  const u32 *timing_masks,
   EventBuffer *event_buffer,
-  i32 arrival_state_offset,
   u32 xprop  // was the script built with X-propagation?
   )
 {
-  void *arg_ptrs[12] = {
+  void *arg_ptrs[11] = {
     (void *)&num_blocks, (void *)&num_major_stages,
     (void *)&blocks_start, (void *)&blocks_data,
     (void *)&sram_data, (void *)&sram_xmask,
     (void *)&num_cycles, (void *)&state_size,
     (void *)&states_noninteractive,
-    (void *)&timing_constraints, (void *)&event_buffer,
-    (void *)&arrival_state_offset
+    (void *)&timing_masks, (void *)&event_buffer
   };
-  const auto kernel = SELECT_KERNEL(simulate_v1_noninteractive_simple_scan,
-    needs_timing(timing_constraints, arrival_state_offset), xprop != 0);
+  const auto kernel = SELECT_KERNEL(simulate_v1_noninteractive_simple_scan, xprop != 0);
   checkCudaErrors(cudaLaunchCooperativeKernel(
     (void *)kernel, num_blocks, 256,
     arg_ptrs, 0, (cudaStream_t)0
@@ -66,18 +63,17 @@ void simulate_v1_noninteractive_simple_scan_cuda(
   usize num_cycles,
   usize state_size,
   u32 *states_noninteractive,
-  i32 arrival_state_offset,
   u32 xprop  // was the script built with X-propagation?
   )
 {
   launch_noninteractive_scan(
     num_blocks, num_major_stages, blocks_start, blocks_data,
     sram_data, sram_xmask, num_cycles, state_size, states_noninteractive,
-    /*timing_constraints=*/nullptr, /*event_buffer=*/nullptr,
-    arrival_state_offset, xprop);
+    /*timing_masks=*/nullptr, /*event_buffer=*/nullptr,
+    xprop);
 }
 
-// Extended function with timing constraints and event buffer support.
+// Extended function with timing masks and event buffer support.
 extern "C"
 void simulate_v1_noninteractive_timed_cuda(
   usize num_blocks,
@@ -89,17 +85,16 @@ void simulate_v1_noninteractive_timed_cuda(
   usize num_cycles,
   usize state_size,
   u32 *states_noninteractive,
-  const u32 *timing_constraints,
+  const u32 *timing_masks,
   u8 *event_buffer,
-  i32 arrival_state_offset,
   u32 xprop  // was the script built with X-propagation?
   )
 {
   launch_noninteractive_scan(
     num_blocks, num_major_stages, blocks_start, blocks_data,
     sram_data, sram_xmask, num_cycles, state_size, states_noninteractive,
-    timing_constraints, (EventBuffer *)event_buffer,
-    arrival_state_offset, xprop);
+    timing_masks, (EventBuffer *)event_buffer,
+    xprop);
 }
 
 // ── cosim launchers (non-cooperative; #105 Phase 2) ──────────────────────────
@@ -128,21 +123,17 @@ void cosim_simulate_stage_cuda(
   usize state_size,
   u32 *states,
   usize current_stage,
-  const u32 *timing_constraints,
-  u8 *event_buffer,
-  i32 arrival_state_offset,
   u32 xprop  // was the script built with X-propagation?
   )
 {
   // 2-slot [input | output] buffer, hence current_cycle = 0; see
   // simulate_v1_stage in kernel_v1_impl.cuh. This extern is cosim's FFI symbol
   // (src/sim/cosim/cuda.rs), so it keeps its name.
-  const auto kernel = SELECT_KERNEL(simulate_v1_stage,
-    needs_timing(timing_constraints, arrival_state_offset), xprop != 0);
+  const auto kernel = SELECT_KERNEL(simulate_v1_stage, xprop != 0);
   kernel<<<(unsigned int)num_blocks, 256>>>(
     num_blocks, blocks_start, blocks_data, sram_data, sram_xmask,
     state_size, states, /*current_cycle=*/0, current_stage,
-    timing_constraints, (EventBuffer *)event_buffer, arrival_state_offset);
+    /*timing_masks=*/(const u32 *)nullptr, /*event_buffer=*/(EventBuffer *)nullptr);
   checkCudaErrors(cudaGetLastError());
 }
 

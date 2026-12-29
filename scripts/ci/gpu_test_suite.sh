@@ -56,9 +56,13 @@ echo "::endgroup::"
 # finalize). Arrival/violation logic is shared kernel code; this asserts the
 # per-backend Rust wiring runs and emits a structurally valid report.
 echo "::group::[$PREFIX] timed path + timing report (inv_chain_pnr, #104)"
+# scripts/compare_timing.py compares c[15], the end of the inverter chain, with CVC.
+TRACE="$(mktemp)"
+echo 'c[15]' > "$TRACE"
 "$JACQUARD_BIN" sim \
   "$IC/inv_chain.v" "$IC/inv_chain_stimulus.vcd" \
   "$IC/jacquard_timed_output_${PREFIX}.vcd" 1 \
+  --trace-signals "$TRACE" \
   --timing-ir "$IC/inv_chain.jtir" \
   --timed \
   --timing-report "$IC/timing_report_${PREFIX}.json" \

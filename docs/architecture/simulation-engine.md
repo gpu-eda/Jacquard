@@ -156,8 +156,7 @@ per-partition control fields at fixed indices, plus the write-out hook table tha
 maps each thread to the boomerang stage+position where it captures its output); a
 **global-read permutation** that gathers each thread's input bits from the state
 buffer; the **boomerang sections** (per stage, the shuffle permutation plus the
-`xora`/`xorb`/`orb` AND-gate flags, with a padding slot reused to carry per-gate
-gate-delay picoseconds for timing runs); and the **global write-out** that commits
+`xora`/`xorb`/`orb` AND-gate flags and an unused padding slot); and the **global write-out** that commits
 results, SRAM ports, and output duplicates back to the state buffer. The metadata
 index layout is the load-bearing contract between `flatten.rs` and every kernel.
 
@@ -183,18 +182,21 @@ identical results on the same design, and that equivalence is checked in CI.
 
 ## Kernel variants
 
-The simulation kernel has two compile-time switches
-([Decision 0029](decisions/0029-specialised-kernels-for-timing-and-x.md)). `TIMING` tracks arrival
-times and checks setup and hold. `XPROP` carries X-masks. A run gets a kernel with only the work it
-needs:
+The simulation kernel has one compile-time switch, `XPROP`, which carries X-masks
+([Decision 0029](decisions/0029-specialised-kernels-for-timing-and-x.md)). A run without
+X-propagation gets a kernel without that work:
 
-- **CUDA and HIP** build all four combinations from template parameters. The launchers choose one
-  with `SELECT_KERNEL`. `TIMING` follows from the launch arguments, so no caller can leave it out.
-- **Metal** uses function constants. `src/sim/metal_kernel.rs` builds the one pipeline a run needs,
+- **CUDA and HIP** build both versions from a template parameter. The launchers choose one with
+  `SELECT_KERNEL`.
+- **Metal** uses a function constant. `src/sim/metal_kernel.rs` builds the one pipeline a run needs,
   for both `sim` and `cosim`.
 
-`scripts/ci/kernel_variant_check.sh` checks on each GPU that the four agree on values, X and
-violations, and compares arrival times with reference files.
+Timing needs no switch. The host computes arrival times
+([Decision 0031](decisions/0031-arrival-times-computed-once.md)), and the kernel only compares
+changed flops with two bit masks per state word when a run asks for violations.
+
+`scripts/ci/kernel_variant_check.sh` checks on each GPU that the two versions agree on values, that a
+timing report changes nothing, and that the violations and arrival times are the expected ones.
 
 ## Selective X-propagation
 
@@ -274,3 +276,5 @@ Decided but not yet built:
   X-propagation: partition-level four-state simulation behind `--xprop`.
 - [Decision 0029](decisions/0029-specialised-kernels-for-timing-and-x.md) — kernels specialised for
   timing and X-propagation.
+- [Decision 0031](decisions/0031-arrival-times-computed-once.md) — arrival times are computed on
+  the host, which left X-propagation as the only switch.

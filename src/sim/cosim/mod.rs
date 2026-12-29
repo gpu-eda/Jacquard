@@ -842,8 +842,8 @@ pub(crate) fn build_gpio_mapping(
     // GPIO output watchers) the right signal. See #79.
     let mut extra_observable_by_name: HashMap<String, usize> = HashMap::new();
     for (&aigpin, names) in aig.extra_observable_names.iter() {
-        for name in names {
-            extra_observable_by_name.insert(name.clone(), aigpin);
+        for observable in names {
+            extra_observable_by_name.insert(observable.name.clone(), aigpin);
         }
     }
 
@@ -2199,8 +2199,6 @@ trait CosimBackend {
         state_size: usize,
         num_blocks: usize,
         num_major_stages: usize,
-        arrival_state_offset: u32,
-        timing_constraints: &Option<Vec<u32>>,
     ) -> (Self, Vec<BusTraceLane>)
     where
         Self: Sized;
@@ -2542,16 +2540,13 @@ fn run_cosim_generic<B: CosimBackend>(
     design: &mut LoadedDesign,
     config: &TestbenchConfig,
     opts: &CosimOpts,
-    timing_constraints: &Option<Vec<u32>>,
 ) -> CosimResult {
     let script = &design.script;
     let aig = &design.aig;
     let netlistdb = &design.netlistdb;
     let num_blocks = script.num_blocks;
     let num_major_stages = script.num_major_stages;
-    // When timing arrivals are enabled, each state slot includes the arrival section.
     let state_size = script.effective_state_size() as usize;
-    let arrival_state_offset = script.arrival_state_offset;
 
     // ── Build GPIO mapping ───────────────────────────────────────────────
 
@@ -2710,8 +2705,8 @@ fn run_cosim_generic<B: CosimBackend>(
 
     // ── Backend construction is deferred to B::new ───────────────────────
     //
-    // The native simulator, the state/SRAM/blocks/event buffers, the flash +
-    // IO peripheral buffers, the timing-constraints buffer, and the struct
+    // The native simulator, the state/SRAM/blocks buffers, the flash +
+    // IO peripheral buffers, and the struct
     // literal are all encapsulated in `B::new` below (called after the
     // scheduler + per_edge_ops are built, since `new` needs
     // `sched_ticks_per_sys_clk_cycle`). The backend-agnostic stimulus deposits
@@ -3163,9 +3158,8 @@ fn run_cosim_generic<B: CosimBackend>(
 
     // ── Assemble the backend (fat constructor, ADR 0017 Layer 1/2) ───────
     //
-    // `B::new` encapsulates the native simulator, the state/SRAM/blocks/event
-    // buffers, the flash + IO peripheral buffers, the timing-constraints
-    // buffer, the struct literal, and the per-stage param pre-write — in the
+    // `B::new` encapsulates the native simulator, the state/SRAM/blocks
+    // buffers, the flash + IO peripheral buffers, the struct literal, and the per-stage param pre-write — in the
     // exact pre-refactor order (bit-identical). It returns the backend plus
     // the agnostic CPU bus decoders (`bus_lanes`); the orchestration (ADR 0017
     // Layer 1) owns those. `run_cosim_generic` is parameterised over the
@@ -3181,8 +3175,6 @@ fn run_cosim_generic<B: CosimBackend>(
         state_size,
         num_blocks,
         num_major_stages,
-        arrival_state_offset,
-        timing_constraints,
     );
     let n_uarts = uart_configs.len();
     // Accumulated decoded transactions (bus_id, transaction), drained
@@ -3557,10 +3549,10 @@ fn run_cosim_generic<B: CosimBackend>(
         let mapping =
             crate::sim::vcd_io::setup_cosim_output_vcd(&mut writer, netlistdb, aig, script);
         // Sentinel forces the first write; must differ from 0/1/2(=X).
-        let prev_values = vec![u32::MAX; mapping.out2vcd.len()];
+        let prev_values = vec![u32::MAX; mapping.wires.len()];
         clilog::info!(
             "Output VCD enabled: {} output signals → {}",
-            mapping.out2vcd.len(),
+            mapping.wires.len(),
             output_path.display()
         );
         Some((writer, mapping, prev_values))
@@ -3589,14 +3581,20 @@ fn run_cosim_generic<B: CosimBackend>(
         if let Some((ref mut writer, ref mapping, ref mut prev_values)) = output_vcd_state {
             writer.timestamp(t_restored).unwrap();
             let output_state = &st[state_size..];
-            for (i, &(aigpin, pos, vid)) in mapping.out2vcd.iter().enumerate() {
-                let level = output_vcd_level(output_state, aigpin, pos, script.xprop_enabled, rio);
+            for (i, wire) in mapping.wires.iter().enumerate() {
+                let level = output_vcd_level(
+                    output_state,
+                    wire.aigpin,
+                    wire.pos,
+                    script.xprop_enabled,
+                    rio,
+                );
                 let vcd_val = match level {
                     0 => vcd_ng::Value::V0,
                     1 => vcd_ng::Value::V1,
                     _ => vcd_ng::Value::X,
                 };
-                writer.change_scalar(vid, vcd_val).unwrap();
+                writer.change_scalar(wire.id, vcd_val).unwrap();
                 prev_values[i] = level;
             }
         }
@@ -3840,6 +3838,7 @@ fn run_cosim_generic<B: CosimBackend>(
     let mut prof_drain: u64 = 0;
     let mut prof_stimulus_vcd: u64 = 0;
     let mut prof_output_vcd: u64 = 0;
+    let mut pending_changes = crate::sim::vcd_io::PendingChanges::default();
     // Signal-stream taps sampling the per-edge snapshot ring (#184).
     let mut prof_snapshot_taps: u64 = 0;
     // Whole CPU drain of the per-edge snapshot ring: taps + stimulus VCD +
@@ -4096,7 +4095,6 @@ fn run_cosim_generic<B: CosimBackend>(
         // ── Drain VCD ring buffer (stimulus + timing) ──────────────────────
         if vcd_enabled {
             let t_snapshot = std::time::Instant::now();
-            let mut timed_transitions: Vec<(u64, usize, u32)> = Vec::new();
 
             for edge_in_batch in 0..batch {
                 let slot_base = backend.vcd_snapshot(edge_in_batch);
@@ -4157,15 +4155,13 @@ fn run_cosim_generic<B: CosimBackend>(
                     } else {
                         base_timestamp.saturating_sub((-jitter_displacement) as u64)
                     };
-                    timed_transitions.clear();
+                    pending_changes.write_before(base_timestamp, writer, mapping);
 
-                    for (i, &(output_aigpin, output_pos, _vid)) in
-                        mapping.out2vcd.iter().enumerate()
-                    {
+                    for (i, wire) in mapping.wires.iter().enumerate() {
                         let value_new = output_vcd_level(
                             output_state,
-                            output_aigpin,
-                            output_pos,
+                            wire.aigpin,
+                            wire.pos,
                             script.xprop_enabled,
                             rio,
                         );
@@ -4175,36 +4171,12 @@ fn run_cosim_generic<B: CosimBackend>(
                         }
                         prev_values[i] = value_new;
 
-                        let arrival_ps = if output_pos != u32::MAX && arrival_state_offset > 0 {
-                            let arrival_section = &output_state[arrival_state_offset as usize..];
-                            let word_idx = (output_pos >> 5) as usize;
-                            if word_idx < rio {
-                                (arrival_section[word_idx] & 0xFFFF) as u64
-                            } else {
-                                0u64
-                            }
-                        } else {
-                            0u64
-                        };
-
-                        let actual_timestamp = base_timestamp + arrival_ps;
-                        timed_transitions.push((actual_timestamp, i, value_new));
-                    }
-
-                    timed_transitions.sort_by_key(|&(ts, _, _)| ts);
-                    let mut current_timestamp = u64::MAX;
-                    for &(ts, i, value_new) in &timed_transitions {
-                        if ts != current_timestamp {
-                            writer.timestamp(ts).unwrap();
-                            current_timestamp = ts;
-                        }
-                        let (_, _, vid) = mapping.out2vcd[i];
                         let vcd_val = match value_new {
                             0 => vcd_ng::Value::V0,
                             1 => vcd_ng::Value::V1,
                             _ => vcd_ng::Value::X, // 2 = X (xprop)
                         };
-                        writer.change_scalar(vid, vcd_val).unwrap();
+                        pending_changes.push(base_timestamp + wire.arrival_ps, i, vcd_val);
                     }
                 }
                 prof_output_vcd += t_timing.elapsed().as_nanos() as u64;
@@ -4726,6 +4698,9 @@ fn run_cosim_generic<B: CosimBackend>(
             }
         }
     }
+    if let Some((ref mut writer, ref mapping, _)) = output_vcd_state {
+        pending_changes.write_before(u64::MAX, writer, mapping);
+    }
 
     // A run with no reset has no point at which a divider must be known, so it
     // isn't stopped, only told.
@@ -5187,7 +5162,7 @@ fn run_cosim_generic<B: CosimBackend>(
 // `Vec<u32>`s, and `run_edges` steps the design through
 // `cpu_reference::simulate_block_v1[_xprop]` — the same partition executor the
 // `--check-with-cpu` path uses. It is the cosim oracle: byte-identical to the
-// Metal golden on the logic fixtures (no timing, no SRAM-xprop — both asserted
+// Metal golden on the logic fixtures (no SRAM-xprop, which is asserted
 // off in `new`). Phase 1 step 5a implements the LOGIC subset; the UART-TX
 // decoder (5b) and bus-trace beat extraction (5c) are stubbed (the `drain_*`
 // methods return empty, `new` returns empty `bus_lanes`).
@@ -5423,17 +5398,9 @@ impl CosimBackend for CpuBackend {
         state_size: usize,
         num_blocks: usize,
         num_major_stages: usize,
-        _arrival_state_offset: u32,
-        _timing_constraints: &Option<Vec<u32>>,
     ) -> (Self, Vec<BusTraceLane>) {
-        // Phase 1 scope guards (plan Risks): the CPU stepper has no arrival
-        // readback, and `simulate_block_v1` carries no SRAM X-mask, so SRAM
+        // Phase 1 scope guards (plan Risks): `simulate_block_v1` carries no SRAM X-mask, so SRAM
         // under xprop would read as always-known.
-        assert!(
-            !script.timing_arrivals_enabled,
-            "CpuBackend: timed cosim not supported (Phase 1) — arrival readback \
-             rides the GPU ring; use the Metal backend for --timing-vcd cosim."
-        );
         assert!(
             !(script.xprop_enabled && script.sram_storage_size > 0),
             "CpuBackend: --xprop with SRAM not supported (Phase 1) — \
@@ -6136,9 +6103,8 @@ pub fn run_cosim_cpu(
     design: &mut LoadedDesign,
     config: &TestbenchConfig,
     opts: &CosimOpts,
-    timing_constraints: &Option<Vec<u32>>,
 ) -> CosimResult {
-    run_cosim_generic::<CpuBackend>(design, config, opts, timing_constraints)
+    run_cosim_generic::<CpuBackend>(design, config, opts)
 }
 
 pub mod checkpoint;

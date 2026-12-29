@@ -12,7 +12,14 @@ All three share the same insight: the data the model needs is already in the Tim
 
 ---
 
-## Background — what the timing pipeline does today
+> **The pipeline below is the old one.** Since
+> [Decision 0031](architecture/decisions/0031-arrival-times-computed-once.md) the host computes arrival
+> times and the kernel doesn't add up delays. Per-receiver wire delay and clock arrival at both ends of a
+> path come with that. [Timing simulation](timing-simulation.md) describes the current model. Dynamic
+> delay (Part A) would now need an engine that can hold a value per signal, such as the
+> [CPU backend](architecture/decisions/0030-compiled-cpu-backend.md).
+
+## Background — the timing pipeline when this was written
 
 ```
 .sdf  ─┬─► opensta-to-ir ──► TimingIR (.jtir, FlatBuffers)

@@ -65,7 +65,7 @@ Jacquard's own regression designs are run through OpenSTA (subprocess) and compa
 For any sim run that reports timing violations, or for any user-requested critical-path report, top-K paths are reported with:
 
 - Full per-stage path trace with per-edge delay.
-- Pessimism delta: the gap between the packed-thread max arrival and the actual arrival along this specific path (exposes the magnitude of the packed-32 ALU's worst-case accounting).
+- Pessimism delta: the gap between Jacquard's arrival and OpenSTA's along this specific path.
 - Provenance of each delay (SDF-asserted / Liberty-computed / defaulted).
 
 ### R5 — Private PDK testing

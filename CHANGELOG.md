@@ -43,6 +43,20 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Fixed
 
+- **Timed cosim VCDs keep their timestamps in order.** A change that settled after the next clock
+  edge used to be written after that edge's changes, which made the file invalid.
+- **Setup violations on long paths are reported.** The kernel forgot arrival times at every
+  boomerang stage, so a 30 ns path passed a 25 ns clock
+  ([#281](https://github.com/gpu-eda/Jacquard/issues/281)). The host now computes arrival times and
+  slack for every flop, once, from cell arcs, wire delays and clock arrivals. On two real designs no
+  flop gets more slack than OpenSTA gives it, except on paths between rising-edge and falling-edge
+  flops. See Decision 0031 and `docs/timing-simulation.md`.
+- **Hold checks use the earliest arrival.** They used the latest one, which hid violations. Paths
+  that start at an input are no longer checked, because nothing says when the input changes.
+- **`opensta-to-ir` writes true minimum delays and clock arrivals.** It took the largest of the
+  minimum delays, wrote 0 ps for a missing rise or fall, and gave the latest clock arrival from the
+  clock's other edge. Convert your SDF again: timing
+  from an older file can report many false violations, so `jacquard` warns about one.
 - **Timed runs of AIGPDK netlists no longer need the source tree.** `jacquard` looked for
   `aigpdk.lib` in the folder it was built from, so a downloaded binary stopped with "Failed to
   load default AIGPDK library". The library is now part of the binary.
@@ -56,6 +70,13 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Changed
 
+- **Violations name the flop that failed.** Each failing flop gets its own message and its own
+  `per_word` row in `--timing-report`, whose schema is now 1.3.0. A flop is reported when it captures
+  a value that differs from the one it held. Expect different counts from before.
+- **`sim --clock-period <ps>` sets the period for setup checks.** It was fixed at 25 ns, which is now
+  the default, with a warning.
+- **In `--timed` output, a flop's output changes at its clock-to-Q.** It used to change at the arrival
+  of the path into the flop. Timed cosim VCDs now work on every backend.
 - **Divided clocks take their edges from the divider flop in cosim.** A `clocks[]`
   entry with a `net` used to run on the scheduler, half a parent cycle late and, for
   some reset lengths, on the wrong parent edge. Its edges now come from the flop that
