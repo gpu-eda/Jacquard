@@ -43,6 +43,9 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Fixed
 
+- **Timed runs of AIGPDK netlists no longer need the source tree.** `jacquard` looked for
+  `aigpdk.lib` in the folder it was built from, so a downloaded binary stopped with "Failed to
+  load default AIGPDK library". The library is now part of the binary.
 - **`sim` no longer misses assertion failures and `$display` messages.** It read each
   condition one bit away from where the GPU wrote it, so an assertion could fail
   silently, or a message go missing. An output that was also a `$display` argument
