@@ -112,6 +112,8 @@ retired as the records are reframed to the immutable model.*
 | [0029](0029-specialised-kernels-for-timing-and-x.md) | Kernels are specialised for timing and X-propagation | Accepted |
 | [0030](0030-compiled-cpu-backend.md) | A CPU backend compiled from the AIG | Accepted |
 | [0031](0031-arrival-times-computed-once.md) | Arrival times are computed once, on the host | Accepted |
+| [0032](0032-rise-and-fall-times.md) | Path timing keeps rise and fall apart, with each arc's sense | Proposed |
+| [0033](0033-value-check-for-timing-reports.md) | A timing report is checked against the cycle's values | Proposed |
 
 ## How the decisions relate
 
