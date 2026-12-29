@@ -18,8 +18,8 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 | Verilator 5.054, 1 / 2 threads | 2.4–2.5 / 1.1 |
 | **`cosim --backend cpu`** | **0.7** |
 
-**Next session should pick up:** rebase #289 onto `main` and point it at `main`, then rebase
-`docs/sdf-simulation-open-questions` and open its PR. After that, read the two spikes' results.
+**Next session should pick up:** read the false-reports spike's result, then put the spike docs in one
+docs PR. Rob has the C64 chip-select result to act on (see "Spikes").
 
 Phase 2 of the CPU backend is built, meets its exit test, and has been through both reviews.
 
@@ -47,26 +47,26 @@ $J cosim --backend cpu --config $K/c64_raster.json \
 | PR | What | State |
 |---|---|---|
 | [#288](https://github.com/gpu-eda/Jacquard/pull/288) | Arrival times on the host (Decision 0031) | Merged 2026-12-29 |
-| [#289](https://github.com/gpu-eda/Jacquard/pull/289) | Metal's small kernels in one dispatch (Decision 0026) | CI green, waits for Rob. Based on #288's branch |
-| [#285](https://github.com/gpu-eda/Jacquard/pull/285) | CPU backend Phase 1, `sim --backend cpu` | CI green, waits for Rob |
-| none yet | Open questions on SDF simulation: `docs/sdf-simulation-open-questions` (`683aac6d`) in `.claude/worktrees/handoff` | Pushed. Ready to rebase and open |
-| [the PR for `feat/compiled-cpu-cosim`](https://github.com/gpu-eda/Jacquard/pulls?q=head%3Afeat%2Fcompiled-cpu-cosim) | CPU backend Phase 2, `cosim --backend cpu` | Based on #285's branch. Waits for Rob |
+| [#289](https://github.com/gpu-eda/Jacquard/pull/289) | Metal's small kernels in one dispatch (Decision 0026) | Rebased onto `main` 2026-12-29. Waits for Rob |
+| [#285](https://github.com/gpu-eda/Jacquard/pull/285) | CPU backend Phase 1, `sim --backend cpu` | Rebased onto `main` 2026-12-29. Waits for Rob |
+| [#291](https://github.com/gpu-eda/Jacquard/pull/291) | Open questions on SDF simulation | CI green, waits for Rob |
+| [#290](https://github.com/gpu-eda/Jacquard/pull/290) | CPU backend Phase 2, `cosim --backend cpu` | Based on #285's branch. Waits for Rob |
 
-#288 has merged, so rebase #289 and `docs/sdf-simulation-open-questions` onto `main`. Point #289 at
-`main`, and open a PR for the other.
+Merge #285 before #290.
 
-## Spikes in progress
+## Spikes
 
-Two agents were running when this was written, each in its own worktree. Rob approved them, in parallel
-with the CPU work. Each writes a spike doc and commits it to its own branch, without pushing.
+Each is committed to its own local branch and not pushed.
 
-| Branch | Question |
-|---|---|
-| `spike/false-timing-reports` | How many of the MCU SoC's 1,278 setup reports are false (OpenSTA has 76), and does tracking rise and fall, or checking that a source just changed, remove them? |
-| `spike/glitch-cones` | How many clock and reset pins are driven by logic, how big are the cones, and how often could they glitch? |
+| Branch | State | Result |
+|---|---|---|
+| `spike/false-timing-reports` | An agent was running it on 2026-12-29 | How many of the MCU SoC's 1,278 setup reports are false? OpenSTA has 76 |
+| `spike/glitch-cones` | Done, 2 docs | Our designs have almost no logic on clocks or resets. None has a clock gate, and Jacquard rejects PDK ones |
 
-If `glitch-cones` finds few and small cones, the third spike is worth doing: load a checkpoint into CVC
-with SDF and run a short window. Report the results to Rob before planning any code.
+The second doc on `spike/glitch-cones`, `chip-select-glitches.md`, matters to the tapeout. The C64's flash
+and PSRAM chip selects pulse inside the chip on every access. The pad absorbs the repeated pulses, with
+little margin, and one start-up pulse can reach the pin. The suggested fix is a flop on each chip select in
+the c64-tapeout RTL. Nothing in that repo has been changed.
 
 ## Open follow-ups
 
@@ -85,9 +85,10 @@ with SDF and run a short window. Report the results to Rob before planning any c
    old peripheral state; rerun the HIP job if only `skip_qspi_psram-xprop` fails).
 7. Throughput plan: Phase 7 (`clk_pad` logic), the rest of Phases 3 and 5, and batching in Metal's
    `sim`, which takes 140 µs of wall time per NVDLA cycle for 37 µs of GPU time.
-8. Decision 0022 still says readback is the main cost. Correct that before Rob decides on it.
-
-9. **Cleanups left out of the CPU cosim PR.** The CUDA, HIP and Metal backends still each write out what
+8. `tests/timing_test/cvc/Dockerfile` no longer builds, because upstream removed its makefile. Pinning
+   commit `b3e7fde` works.
+9. Decision 0022 still says readback is the main cost. Correct that before Rob decides on it.
+10. **Cleanups left out of the CPU cosim PR.** The CUDA, HIP and Metal backends still each write out what
    `sram_preload::preload` does. `CosimBackend::run_edges` could take `&mut self`, which would remove most
    of the `unsafe` in the CPU backends. The GPU kernels still count edges in 32 bits for the UART and bus
    trace, which wraps after about 22 hours at the C64's speed on Metal.
