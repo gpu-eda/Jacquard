@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-09651b23.js";
+            window.path_to_searchindex_js = "searchindex-6167b56f.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-6b53a5ac.js"></script>
+        <script src="toc-a6672d7d.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -7893,6 +7893,7 @@ retired as the records are reframed to the immutable model.</em></p>
 <tr><td><a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">0027</a></td><td>Clocks made inside the design come from design state</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0028--cosim-skips-edges-that-change-no-flop">0028</a></td><td>Cosim skips edges that change no flop</td><td>Accepted (partial)</td></tr>
 <tr><td><a href="#decision-0029--kernels-are-specialised-for-timing-and-x-propagation">0029</a></td><td>Kernels are specialised for timing and X-propagation</td><td>Accepted</td></tr>
+<tr><td><a href="#decision-0030--a-cpu-backend-compiled-from-the-aig">0030</a></td><td>A CPU backend compiled from the AIG</td><td>Accepted</td></tr>
 </tbody>
 </table>
 </div>
@@ -12318,9 +12319,60 @@ on the 5060 Ti.</li>
 <li><strong>Separate source files for the fast kernel.</strong> The copies would drift apart.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="decision-0030--a-cpu-backend-compiled-from-the-aig"><a class="header" href="#decision-0030--a-cpu-backend-compiled-from-the-aig">Decision 0030 — A CPU backend compiled from the AIG</a></h1>
+<p><strong>Status:</strong> Accepted</p>
+<p><strong>Current architecture:</strong> <a href="#simulation-engine">Simulation engine</a>.</p>
+<p><strong>Relates to:</strong> <a href="#decision-0015--boomerang-execution-model-and-gpu-resource-mapping">Decision 0015</a> (the GPU execution model, which
+this doesn’t change), <a href="#decision-0016--selective-x-propagation">Decision 0016</a> (X rules),
+<a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027</a> (divided clocks become enables), and the
+<a href="#compiled-cpu-backend">compiled CPU backend plan</a>.</p>
+<h2 id="context-27"><a class="header" href="#context-27">Context</a></h2>
+<p>Verilator on one thread beats Jacquard’s GPU kernel on the C64 by nine times on the same netlist. The
+C64 is limited by latency, and no planned kernel work closes that gap.</p>
+<p>The <a href="#compiled-code-from-the-aig-on-the-cpu">compiled backend spike</a> generated C++ from Jacquard’s AIG. On one
+M4 Pro core it ran the C64 at 0.67 µs per edge. Verilator took 2.48 and Metal cosim 23. X checks
+brought it to 2.7, with results identical to <code>--xprop</code>. The gain comes from skipping idle logic, so
+it shrinks as a design gets busier.</p>
+<h2 id="decision-26"><a class="header" href="#decision-26">Decision</a></h2>
+<ul>
+<li>Jacquard gets a CPU backend that runs code compiled from the AIG, not from the flattened script.</li>
+<li>It evaluates logic in chunks and runs a chunk only when one of its inputs has changed.</li>
+<li>Flops that share an enable form a clock domain. The enable decides when they update and doesn’t
+wake their logic.</li>
+<li>X is a compile-time variant with the same rules as the GPU kernel.</li>
+<li>Arrival times are computed once per run. Each cycle only checks the flops that capture.</li>
+<li>Cranelift generates the machine code inside Jacquard, so users don’t need a compiler. In the spike it
+built Gemmini in 0.9 seconds, against 30 for C++, and its code ran 10 to 20% slower.</li>
+<li>The chunk generator is kept separate from Cranelift, so that an LLVM route can be added for long runs.</li>
+<li>The GPU kernel stays, for large and busy designs. The user chooses the backend, and Jacquard
+doesn’t guess.</li>
+</ul>
+<h2 id="consequences-27"><a class="header" href="#consequences-27">Consequences</a></h2>
+<ul>
+<li>Small designs no longer need a GPU, and cosim can call peripheral models directly on every edge.</li>
+<li>Jacquard gains Cranelift as a dependency. It’s written in Rust, like Jacquard.</li>
+<li>Models build so quickly that the first version doesn’t need a cache.</li>
+<li>There are two execution engines to keep equivalent. Every feature needs a test that compares them.</li>
+<li>A busy design can run slower than in Verilator. The spike saw that on Rocket at under 1% of flops
+inverted at random per cycle.</li>
+<li><code>cpu_reference.rs</code> stays as the reference for the script format.</li>
+</ul>
+<h2 id="alternatives-rejected-7"><a class="header" href="#alternatives-rejected-7">Alternatives rejected</a></h2>
+<ul>
+<li><strong>Compile the flattened script.</strong> Its 8192-bit shuffles suit a GPU and hide which logic is idle.</li>
+<li><strong>Use Verilator.</strong> It has no X-propagation of this kind and no timing checks, and was slower on
+the same gates in every recorded workload.</li>
+<li><strong>Emit C, C++ or Zig.</strong> Each needs a compiler on the user’s machine and spends nearly all its time in
+LLVM. Gemmini took 24, 30 and 82 seconds.</li>
+<li><strong>Emit LLVM IR.</strong> It runs about as fast as C++ and takes half as long to build, but Jacquard would have
+to ship LLVM or require it. It’s the best option if a run is long enough to repay 15 seconds.</li>
+<li><strong>Keep working only on the GPU kernel.</strong> The C64’s whole edge now costs less on one core than one
+dependent dispatch on the M4 Pro.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0003--opentimer-as-in-process-reference-sta"><a class="header" href="#decision-0003--opentimer-as-in-process-reference-sta">Decision 0003 — OpenTimer as in-process reference STA</a></h1>
 <p><strong>Status:</strong> Superseded (2026-05-01). Spike (<code>../spikes/opentimer-sky130.md</code>) failed Q2 — OpenTimer’s input pipeline cannot handle real OpenROAD-flow <code>.v</code>/<code>.spef</code> for SKY130 designs with bus ports. Fallback is OpenSTA subprocess validation only (Decision 0001); a future ADR may revisit libreda-sta or an in-house walker if an in-process reference is wanted later.</p>
-<h2 id="context-27"><a class="header" href="#context-27">Context</a></h2>
+<h2 id="context-28"><a class="header" href="#context-28">Context</a></h2>
 <p>Jacquard needs an in-process reference STA path to:</p>
 <ul>
 <li>Validate SDF-derived timing against an independent computation at load time and on demand (requirement R2 in <code>timing-correctness.md</code>).</li>
@@ -12334,7 +12386,7 @@ on the 5060 Ti.</li>
 <li><strong>Tatum</strong> (MIT, C++). Analysis engine only; does not parse Liberty/SDF/Verilog. Using Tatum would require supplying our own parsers, so it does not solve the problem directly.</li>
 <li><strong>In-house Rust walker.</strong> Author-shared blind spots with Jacquard’s main pipeline reduce the independence benefit.</li>
 </ul>
-<h2 id="decision-26"><a class="header" href="#decision-26">Decision</a></h2>
+<h2 id="decision-27"><a class="header" href="#decision-27">Decision</a></h2>
 <p><strong>Subject to the spike’s success</strong>, OpenTimer becomes Jacquard’s in-process reference STA, integrated via C++ FFI (<code>bindgen</code> or equivalent).</p>
 <ul>
 <li>Linked directly; MIT licence satisfies <code>project-scope.md</code>.</li>
@@ -12342,7 +12394,7 @@ on the 5060 Ti.</li>
 <li>Emits timing IR (per Decision 0002) so its output is directly diffable against Jacquard’s SDF-derived IR.</li>
 </ul>
 <p>Spike criteria in <code>../spikes/opentimer-sky130.md</code>. On spike failure, fallback is to drop the in-process reference entirely and rely on OpenSTA subprocess validation (Decision 0001). This weakens per-PR feedback on timing correctness but is not fatal.</p>
-<h2 id="consequences-27"><a class="header" href="#consequences-27">Consequences</a></h2>
+<h2 id="consequences-28"><a class="header" href="#consequences-28">Consequences</a></h2>
 <ul>
 <li>C++ FFI dependency; <code>bindgen</code>-generated bindings; build complexity rises modestly.</li>
 <li>Direct linking preserves permissive licensing (MIT).</li>
@@ -12516,7 +12568,7 @@ it’s the surrounding ecosystem that doesn’t.</p>
 <p>Q3 (cross-check vs OpenSTA) and Q4 (correlation with Jacquard’s
 <code>timing-analysis</code>) both depend on OpenTimer producing arrivals. With Q2
 unable to produce a single path, they’re moot for this spike.</p>
-<h3 id="decision-27"><a class="header" href="#decision-27">Decision</a></h3>
+<h3 id="decision-28"><a class="header" href="#decision-28">Decision</a></h3>
 <p><strong>Decision 0003 → Superseded.</strong> Per the spike’s decision matrix
 (“Fail on any → Decision 0003 → Superseded. Fall back to OpenSTA-subprocess-only
 validation”), the right move is to retire the in-process-OpenTimer plan
@@ -13622,6 +13674,215 @@ uv run --script script_stats.py design.map
 <p><code>bench.mm</code> also expects <code>noarrx.metallib</code>, the kernel with the timing and X code deleted by hand.
 <code>scripts/spike_kernel_variants.py</code> on the local branch <code>spike/kernel-variants</code> makes it.</p>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="compiled-code-from-the-aig-on-the-cpu"><a class="header" href="#compiled-code-from-the-aig-on-the-cpu">Compiled code from the AIG, on the CPU</a></h1>
+<p><strong>Date:</strong> 2026-12-28. <strong>Status:</strong> done. It supports
+<a href="#decision-0030--a-cpu-backend-compiled-from-the-aig">Decision 0030</a> and the
+<a href="#compiled-cpu-backend">compiled CPU backend plan</a>.</p>
+<h2 id="questions-2"><a class="header" href="#questions-2">Questions</a></h2>
+<ol>
+<li>Can code compiled from Jacquard’s own AIG match Verilator on one CPU core, and what do X and
+timing add?</li>
+<li>Is a GPU better than a CPU at fault simulation, where thousands of nearly identical copies run
+side by side?</li>
+<li>What do the answers say about the GPU kernel?</li>
+</ol>
+<h2 id="method-2"><a class="header" href="#method-2">Method</a></h2>
+<p><code>gen.py</code> turns a dumped AIG into straight-line C++, cut into chunks of 200 gates. The code is in
+<a href="architecture/decisions/spikes/compiled-backend"><code>compiled-backend/</code></a>. The dumps come from the local branch
+<code>spike/size-crossover</code>. Three choices matter:</p>
+<ul>
+<li><strong>Idle chunks are skipped.</strong> A chunk runs only if a value it reads has changed. RAMs are woken
+the same way.</li>
+<li><strong>An enable shared by 64 or more flops is a clock domain.</strong> It decides when those flops take
+their new values and wakes no gates. Jacquard models the C64’s divided clock as such an enable,
+on 5,871 of its 6,222 flops.</li>
+<li><strong>Every operation is bitwise</strong>, so a word of 128 or 512 bits holds that many copies of the design.</li>
+</ul>
+<p>All CPU times are for one thread unless stated. Verilator is 5.054, on the same netlists and the
+same input windows.</p>
+<h2 id="speed-without-x-or-timing"><a class="header" href="#speed-without-x-or-timing">Speed without X or timing</a></h2>
+<p>µs per clock cycle on the M4 Pro. The C64 row is per scheduler edge.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Design</th><th>Compiled AIG</th><th>Verilator, gates</th><th>Jacquard’s kernel on the GPU</th><th>Chunks run</th></tr>
+</thead>
+<tbody>
+<tr><td>C64, booting its ROM</td><td>0.67–0.69</td><td>2.48</td><td>23</td><td>5.5%</td></tr>
+<tr><td>Rocket</td><td>1.6–1.7</td><td>77</td><td>31</td><td>1%</td></tr>
+<tr><td>NVDLA</td><td>8.5</td><td>152</td><td>35</td><td>2%</td></tr>
+<tr><td>Gemmini</td><td>8.2</td><td>838–898</td><td>198</td><td>under 1%</td></tr>
+</tbody>
+</table>
+</div>
+<p>On the Ryzen 5 7600 the C64 takes 0.84. Verilator on the C64’s RTL is still eight times faster, at
+0.083.</p>
+<p>What each step was worth on the C64 and Rocket:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Version</th><th>C64</th><th>Rocket</th></tr>
+</thead>
+<tbody>
+<tr><td>Every chunk, every cycle</td><td>6.3–7.6</td><td>107</td></tr>
+<tr><td>Skip idle chunks and RAMs</td><td>4.1–5.1</td><td>3.0</td></tr>
+<tr><td>Shared enables as clock domains</td><td>0.67–0.69</td><td>1.6–1.7</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="what-to-compile-with"><a class="header" href="#what-to-compile-with">What to compile with</a></h2>
+<p>The chunks are only loads, ANDs, inversions and stores, so most of a C++ compiler’s work is wasted.
+This compares routes from the same chunks, two-state, with eight parallel jobs on the M4 Pro.
+<code>languages.sh</code> runs it.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Route</th><th>C64 build, s</th><th>Rocket</th><th>Gemmini</th><th>C64 run, µs</th><th>Rocket</th><th>Gemmini</th></tr>
+</thead>
+<tbody>
+<tr><td>C++, clang <code>-O2</code></td><td>0.88</td><td>5.4</td><td>30</td><td>0.67</td><td>1.6–1.7</td><td>8.2</td></tr>
+<tr><td>C, clang <code>-O2</code></td><td>0.66</td><td>4.3</td><td>24</td><td>0.67</td><td>1.6</td><td>8.2</td></tr>
+<tr><td>C, clang <code>-O1</code></td><td>0.61</td><td>3.8</td><td>18</td><td>0.72</td><td>1.8</td><td>8.9</td></tr>
+<tr><td>Zig 0.17.1, <code>ReleaseFast</code></td><td>1.9</td><td>14</td><td>82</td><td>0.68</td><td>1.7</td><td>8.3</td></tr>
+<tr><td>LLVM IR, <code>opt -O1</code> then <code>llc</code></td><td>0.66</td><td>3.4</td><td>15</td><td>0.72</td><td>1.8</td><td>8.6</td></tr>
+<tr><td>LLVM IR, <code>llc -O0</code></td><td>0.09</td><td>0.41</td><td>2.0</td><td>0.88</td><td>2.3</td><td>10.5</td></tr>
+<tr><td>Cranelift, no optimisation</td><td>0.03</td><td>0.18</td><td>0.87</td><td>0.78</td><td>1.9</td><td>9.8</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li><strong>Cranelift builds 25 to 35 times faster than C++</strong>, and its code runs 10 to 20% slower. It builds
+Gemmini’s 1.8 million gates in under a second. Its own optimiser gave slower code.</li>
+<li><strong>LLVM IR saves half of C++’s build time at best</strong> for nearly the same speed. The time goes into
+LLVM, not the language in front of it. With optimisation off it’s slower than Cranelift at both.</li>
+<li><strong>Zig uses LLVM too</strong> for optimised builds, and took longest here. Its own debug backend was as quick
+as <code>llc -O0</code>, but its object files didn’t link.</li>
+<li>With 10,000 flops of Rocket inverted per cycle, the code takes 292 µs from C++, 323 from LLVM IR and
+379 from Cranelift.</li>
+</ul>
+<p>Every Rocket and Gemmini build here matches the GPU kernel on every flop. The C64’s first frame from
+Cranelift has the right CRC. X and wide words weren’t
+built with Cranelift. Blood, a new language, wasn’t tried: it’s in early pre-alpha.</p>
+<h2 id="the-benchmarks-are-nearly-idle"><a class="header" href="#the-benchmarks-are-nearly-idle">The benchmarks are nearly idle</a></h2>
+<p>Those ratios hold for these workloads only. About 6 flop bits change per cycle on Rocket and 13 on
+Gemmini, which has 135,840 flops. NVDLA is quiet for its first
+8,000 cycles and busy for the last 2,600, where a cycle takes about 29 µs. Verilator and the GPU
+kernel do most of their work regardless.</p>
+<p>Inverting random flops on every cycle forces activity up:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Flops inverted per cycle</th><th>Rocket, µs</th><th>Chunks run</th><th>Gemmini, µs</th><th>Chunks run</th></tr>
+</thead>
+<tbody>
+<tr><td>0</td><td>4.8</td><td>2%</td><td>12</td><td>under 1%</td></tr>
+<tr><td>10</td><td>18</td><td>6%</td><td>109</td><td>8%</td></tr>
+<tr><td>100</td><td>61</td><td>30%</td><td>301</td><td>14%</td></tr>
+<tr><td>300</td><td>116</td><td>57%</td><td>818</td><td>33%</td></tr>
+<tr><td>1,000</td><td>176</td><td>90%</td><td>2,011</td><td>57%</td></tr>
+<tr><td>10,000</td><td>292</td><td>100%</td><td>4,262</td><td>98%</td></tr>
+</tbody>
+</table>
+</div>
+<p>These runs cover the first 1,000 cycles, which include start-up. Random flops are a harsh test,
+because real activity is clustered.</p>
+<ul>
+<li><strong>Against Verilator:</strong> the compiled code loses on Rocket somewhere between 100 and 300 flops per
+cycle, under 1% of its flops. On Gemmini it loses soon after 300.</li>
+<li><strong>Against the GPU:</strong> it loses on Rocket between 10 and 100, and on Gemmini in the same range.</li>
+</ul>
+<p>With every chunk running, the generated code is slower than Verilator’s: 107 against 77 µs on
+Rocket. It has had no work on instruction selection, cache layout or threads.</p>
+<h2 id="x-propagation"><a class="header" href="#x-propagation">X-propagation</a></h2>
+<p>Each signal gets a second bit, with the kernel’s own rules for gates, flops and RAMs.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>Without X</th><th>With X</th></tr>
+</thead>
+<tbody>
+<tr><td>C64</td><td>0.67</td><td>2.7</td></tr>
+<tr><td>Rocket</td><td>1.7</td><td>4.7</td></tr>
+<tr><td>NVDLA</td><td>8.5</td><td>29</td></tr>
+</tbody>
+</table>
+</div>
+<p>X costs 2.7 to 4 times as much. Compiling each chunk twice and using the plain version when no input
+is X changed little: 26 µs on NVDLA, and slower on the other two. 91% of Rocket’s flop values are
+X in the first 2,000 cycles, because the netlist never resets them. The C64’s figure is for a
+design that stays mostly X, and Jacquard’s own <code>--xprop</code> run gets no video from it either.</p>
+<h2 id="timing"><a class="header" href="#timing">Timing</a></h2>
+<p><strong>The kernel’s arrival times don’t depend on data.</strong> Arrivals start at zero, and each stage adds
+delays and takes maxima chosen by the script. On a timed Rocket run, none of the 3,816 arrival words
+changed in 500 cycles. Arrivals can therefore be computed once per run, and the only work per cycle
+is checking the flops that capture. On a CPU that should cost little. This hasn’t been built or
+timed.</p>
+<p><strong>The kernel’s arrival times are too small.</strong> Every boomerang stage starts by setting its arrivals to
+zero, in both <code>kernel_v1_impl.cuh</code> and <code>kernel_v1.metal</code>. An arrival therefore covers only the last
+stage’s gates. On Rocket the largest was 8 ps, against 62 ps for the longest path through the same
+gate delays, and 1,249 of 1,250 flop words were below their longest path. Setup violations can be
+missed, although <code>timing-violations.md</code> says that never happens. This hasn’t been shown on a run
+that reports violations: with <code>aigpdk.lib</code>, Rocket loads no flop constraints.</p>
+<h2 id="fault-simulation"><a class="header" href="#fault-simulation">Fault simulation</a></h2>
+<p>Each copy of the C64 has one flop stuck at 0 or 1. The GPU version uses the same generated gates.
+Each GPU thread runs its own copies, so it needs no barriers and no bit shuffling.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>C64, µs per edge per copy</th><th>One core</th><th>Whole processor</th></tr>
+</thead>
+<tbody>
+<tr><td>M4 Pro CPU, 128 copies per word</td><td>0.0082</td><td>0.00085</td></tr>
+<tr><td>Ryzen 5 7600, 512 copies per word</td><td>0.0052</td><td>0.00084</td></tr>
+<tr><td>M4 Pro GPU, 262,144 copies</td><td></td><td>0.0097</td></tr>
+<tr><td>RTX 5060 Ti, 262,144 copies</td><td></td><td>0.0054</td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>The CPU wins by 11 times on the M4 Pro and 6.5 times against the 5060 Ti.</strong> 127 faulty copies and
+a good one cost 57% more than one copy, because most faults disturb little and idle chunks stay
+idle. The GPU evaluates every gate. “Whole processor” is ten processes on the M4 Pro and twelve on
+the Ryzen.</p>
+<p>The comparison favours the GPU in one way: its figure assumes that falling edges cost nothing. With
+every chunk running, one M4 Pro core needs 0.083 µs, so ten would roughly match its GPU. A GPU
+could win at fault simulation only on a design that is busy nearly everywhere.</p>
+<h2 id="what-this-means-for-the-gpu-kernel"><a class="header" href="#what-this-means-for-the-gpu-kernel">What this means for the GPU kernel</a></h2>
+<p>A GPU keeps an advantage only on designs that are both large and busy. Its cost doesn’t rise with
+activity, and Gemmini at 100 inverted flops per cycle already costs the CPU more than the GPU’s
+198 µs. In order of expected value:</p>
+<ol>
+<li><strong>Skip blocks whose inputs didn’t change.</strong> An input changed in 20% of block runs on Rocket, 13% on
+NVDLA and 21% on Gemmini. Gemmini gains most, because reading the script takes 95% of its time.
+Rocket gains less, because one block takes about as long as ten.</li>
+<li><strong>Compute arrivals once.</strong> Timing then costs only the check.</li>
+<li><strong>Give flops with a shared enable their own blocks.</strong> It gave the CPU version a factor of six on
+the C64.</li>
+<li><strong>Read less script per stage</strong>, as the <a href="#spike-where-the-simulation-kernels-time-goes">kernel cost spike</a> proposes.</li>
+<li><strong>Use wider gates.</strong> Mapping to 6-input tables would cut Rocket’s 60 levels, and with them the
+barriers. This is untested.</li>
+</ol>
+<p>None of these puts a small design ahead of the CPU. The C64 takes 0.67 µs per edge on one core, less
+than the 1 µs that a single dependent dispatch costs on the M4 Pro.</p>
+<h2 id="checks-1"><a class="header" href="#checks-1">Checks</a></h2>
+<ul>
+<li><strong>Two-state:</strong> every flop matches the GPU kernel on every cycle, for 20,000 cycles of Rocket,
+all 10,624 of NVDLA’s recording and 9,000 of Gemmini.</li>
+<li><strong>C64:</strong> its first three frames have the CRC of Jacquard’s, <code>e533f45d</code>. The first frame was
+rechecked after the clock-domain change, on both CPUs. With the bring-up ROM the first frame
+matches too, <code>5e0dc4a0</code>, at 0.63 µs per edge.</li>
+<li><strong>X:</strong> every known flop value and every X flag matches <code>--xprop</code> for 2,000 cycles of Rocket and
+NVDLA.</li>
+<li><strong>Fault simulation:</strong> fault-free copies match the reference on both GPUs. Faulty copies weren’t
+compared between the CPU and the GPU.</li>
+</ul>
+<h2 id="not-covered"><a class="header" href="#not-covered">Not covered</a></h2>
+<ul>
+<li>Threads within one design.</li>
+<li>Timing checks in the compiled code.</li>
+<li>HIP, and any workload that is busy by nature. The activity sweep is synthetic.</li>
+<li>X, 128-bit words and x86 with Cranelift.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="spike--which-edge-does-a-divided-clock-land-on"><a class="header" href="#spike--which-edge-does-a-divided-clock-land-on">Spike — which edge does a divided clock land on?</a></h1>
 <p><strong>Status:</strong> Executed 2026-12-27 on the CPU backend and Icarus Verilog.
 <strong>Answer:</strong> cosim puts a divided clock’s edges half a parent cycle late, and on the
@@ -13635,7 +13896,7 @@ separate domain (<a href="https://github.com/gpu-eda/Jacquard/issues/185">#185</
 crossing between the two clocks get sampled as it would be on the chip?</p>
 <p><code>tests/derived_clock</code> can’t tell. It checks that a counter on the divided clock runs at
 half rate, and nothing in it crosses between the clocks.</p>
-<h2 id="method-2"><a class="header" href="#method-2">Method</a></h2>
+<h2 id="method-3"><a class="header" href="#method-3">Method</a></h2>
 <p>A 2-bit counter <code>fast</code> runs on <code>clk</code>. <code>slow</code> samples it on the rising edge of <code>clkdiv</code>,
 which is <code>clk</code> divided by 2, and <code>back</code> samples <code>slow</code> on <code>clk</code>. Each case was run after 4 and after 5 reset
 cycles, because the divider’s phase follows its reset.</p>
@@ -14055,6 +14316,7 @@ persistent plans here.</p>
 <tr><td><a href="#plan--ws3-follow-up-re-add-cosim---sdf-via-opensta-to-ir">WS3 follow-up: re-add cosim <code>--sdf</code> via <code>opensta-to-ir</code></a></td><td>Deferred — the broader proposal is <a href="https://github.com/gpu-eda/Jacquard/issues/257">#257</a></td></tr>
 <tr><td><a href="#multi-clock-and-stimulus-architecture--exploratory-roadmap">Multi-clock and stimulus architecture</a></td><td>Exploratory — demand-driven; MC.1 and MC.2 are <a href="https://github.com/gpu-eda/Jacquard/issues/250">#250</a></td></tr>
 <tr><td><a href="#small-design-cosim-throughput">Small-design cosim throughput</a></td><td>Active — C64 tapeout is the benchmark</td></tr>
+<tr><td><a href="#compiled-cpu-backend">Compiled CPU backend</a></td><td>Active — Phase 1</td></tr>
 <tr><td><a href="#plan--python-engine-as-a-bundled-binary-wheel">Python engine as a bundled binary wheel</a></td><td>Deferred — packaging decision is <a href="https://github.com/gpu-eda/Jacquard/issues/161">#161</a></td></tr>
 </tbody>
 </table>
@@ -14774,6 +15036,12 @@ because one source can no longer catch a bug shared by all copies.</p>
 <p><strong>Exit:</strong> one source for each GPU peripheral; all backends byte-identical; the
 differential test in CI.</p>
 <h3 id="phase-4--the-simulation-kernels-own-cost"><a class="header" href="#phase-4--the-simulation-kernels-own-cost">Phase 4 — the simulation kernel’s own cost</a></h3>
+<p><strong>A CPU backend is proposed ahead of this phase.</strong> Code compiled from the AIG runs the C64 at 0.67 µs
+per edge on one M4 Pro core, against 23 on its GPU
+(<a href="#compiled-code-from-the-aig-on-the-cpu">spike</a>). The
+<a href="#compiled-cpu-backend">compiled CPU backend plan</a> covers it. This phase then serves large, busy
+designs, and that spike adds a step worth doing early: skip blocks whose inputs didn’t change. That
+is 79–87% of block runs on Rocket, NVDLA and Gemmini.</p>
 <p><strong>Order changed 2026-12-28.</strong> Specialised kernels come first, because they gain the most for the
 least risk. The <a href="#spike-where-the-simulation-kernels-time-goes">kernel cost spike</a> shows where
 the time goes on four designs:</p>
@@ -15253,6 +15521,63 @@ and that reset could be unknown.</p>
 </div>
 <p>The gain is 1.4× there, against 1.7× on the M2. At 23 µs per edge the C64 runs at about
 1/2,950 of real time.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="compiled-cpu-backend"><a class="header" href="#compiled-cpu-backend">Compiled CPU backend</a></h1>
+<p><strong>Status:</strong> Active. <a href="#decision-0030--a-cpu-backend-compiled-from-the-aig">Decision 0030</a> was
+accepted on 2026-12-28.</p>
+<p><strong>Goal:</strong> run gate-level netlists on a CPU at least as fast as Verilator, with the X and timing checks
+that Verilator doesn’t have. The first target is the C64 tapeout in cosim. The evidence is in the
+<a href="#compiled-code-from-the-aig-on-the-cpu">compiled backend spike</a>.</p>
+<h2 id="how-it-fits-the-multi-clock-plan"><a class="header" href="#how-it-fits-the-multi-clock-plan">How it fits the multi-clock plan</a></h2>
+<p>The <a href="#multi-clock-and-stimulus-architecture--exploratory-roadmap">multi-clock plan</a> has two axes:</p>
+<ul>
+<li><strong>Spatial: islands with thin boundaries.</strong> This backend does the same at a finer grain. A chunk is
+an island that runs only when an input changes, and a shared enable is a clock domain. On the C64
+the second idea took 4.1 µs per edge to 0.67. Islands are also the natural unit for threads.</li>
+<li><strong>Temporal: stimulus produced apart from its use.</strong> On a GPU this avoids a round trip on every edge.
+A CPU backend has no round trip, so lockstep peripherals are cheap and this plan doesn’t need it.
+Record and replay is still useful for debugging.</li>
+</ul>
+<h2 id="phases-1"><a class="header" href="#phases-1">Phases</a></h2>
+<h3 id="phase-1--sim-two-state"><a class="header" href="#phase-1--sim-two-state">Phase 1 — <code>sim</code>, two-state</a></h3>
+<p>Generate machine code from the AIG with Cranelift, and run <code>jacquard sim</code> on it. Chunks, waking and clock domains work as in the spike.</p>
+<p><strong>Exit:</strong> outputs identical to the GPU’s on the regression designs, Rocket and NVDLA; speed within
+20% of the spike’s C++, and Gemmini built in under 5 seconds.</p>
+<h3 id="phase-2--cosim"><a class="header" href="#phase-2--cosim">Phase 2 — <code>cosim</code></a></h3>
+<p>Drive the model with the existing schedule and host-side peripheral models.</p>
+<p><strong>Exit:</strong> the C64’s frame CRCs match, at 0.8 µs per edge or less on the M4 Pro. That is three times
+faster than Verilator on the same netlist.</p>
+<h3 id="phase-3--x-and-timing"><a class="header" href="#phase-3--x-and-timing">Phase 3 — X and timing</a></h3>
+<ul>
+<li>X as a compile-time variant. The spike built X only through C++, so measure it with Cranelift first.</li>
+<li>Arrivals computed once per run, then checked when a flop captures. The GPU kernel’s arrivals are too
+small today (<a href="https://github.com/gpu-eda/Jacquard/issues/281">#281</a>), so fix that first and agree on
+the right values against OpenSTA.</li>
+</ul>
+<p><strong>Exit:</strong> X-masks identical to <code>--xprop</code>; violations identical to the corrected kernel; the cost of
+each on the C64 recorded here.</p>
+<h3 id="phase-4--busy-designs"><a class="header" href="#phase-4--busy-designs">Phase 4 — busy designs</a></h3>
+<p>The spike’s code is slower than Verilator’s when everything is active.</p>
+<ul>
+<li>Recover XOR and multiplexer operations from the AIG.</li>
+<li>Lay out state so that a chunk’s values sit together.</li>
+<li>Run islands on several threads.</li>
+</ul>
+<p><strong>Exit:</strong> no slower than one-thread Verilator on Rocket with every chunk running, or a recorded reason
+why not.</p>
+<h3 id="later"><a class="header" href="#later">Later</a></h3>
+<ul>
+<li><strong>Fault simulation.</strong> 128 to 512 faulty copies per word already work in the spike. The CPU beat both
+GPUs at it.</li>
+<li><strong>An optional LLVM route</strong> for runs of many minutes, where 10 to 20% more speed repays the build.</li>
+</ul>
+<h2 id="risks"><a class="header" href="#risks">Risks</a></h2>
+<ul>
+<li><strong>Activity.</strong> Every measured workload was quiet. Find a busy one before Phase 4, because that
+decides how much Phase 4 matters.</li>
+<li><strong>Cranelift is unproven here beyond two-state on Apple silicon.</strong> Check X, 128-bit words and x86 early.</li>
+<li><strong>Two engines.</strong> Each feature needs an equivalence test, or they will drift apart.</li>
+</ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="plan-config-driven-ahbapb-bus-transaction-tracing"><a class="header" href="#plan-config-driven-ahbapb-bus-transaction-tracing">Plan: Config-driven AHB/APB bus transaction tracing</a></h1>
 <h2 id="goal-2"><a class="header" href="#goal-2">Goal</a></h2>
@@ -15784,7 +16109,7 @@ notes below are kept for reference but are no longer “open work”.</li>
 <li>SPEF IR. Separate from timing-annotation IR per Decision 0002.</li>
 <li>Runtime violation reporting improvements (R4 critical-path refinement JSON). Phase 1 or 2.</li>
 </ul>
-<h2 id="risks"><a class="header" href="#risks">Risks</a></h2>
+<h2 id="risks-1"><a class="header" href="#risks-1">Risks</a></h2>
 <ul>
 <li><strong>Licensing verification on vendored OpenSTA corpus.</strong> Per-file check needed before inclusion. May reduce corpus size if restrictive; acceptable.</li>
 <li><strong>FlatBuffers build integration friction.</strong> If <code>build.rs</code> codegen causes cross-compilation or CI issues, fall back to checked-in generated code with a documented <code>flatc</code> version. Pick one approach and stick to it; flip-flopping is worse than either option.</li>
@@ -15968,7 +16293,7 @@ Exit codes:
 <li><strong>Long-running designs</strong>: streaming dump emission (Tcl flushing line-by-line, Rust incremental read) — defer until profiling on a real SoC shows memory pressure.</li>
 <li><strong>Strict Tcl error handling</strong>: <code>--strict-tcl</code> flag was specced but not implemented. Current behaviour captures all stderr and replays on failure; no warning-to-error upgrade path. Land if it becomes a real CI hygiene concern.</li>
 </ul>
-<h2 id="risks-1"><a class="header" href="#risks-1">Risks</a></h2>
+<h2 id="risks-2"><a class="header" href="#risks-2">Risks</a></h2>
 <ul>
 <li><strong>OpenSTA’s Tcl API is large and not all of it is documented</strong>. Some primitives we’ll need (e.g., per-corner delay values for a specific arc) may require digging through <code>Sta.cc</code>. Mitigation: budget time, lean on <code>report_path</code> text output as a fallback if the structured API proves opaque for a given query.</li>
 <li><strong>OpenSTA may be slow on big designs</strong> — the structured walk over millions of arcs is single-threaded. Mitigation: <code>--keep-tmp</code> for profiling, accept slow phase-0 runs, optimise later if it blocks CI.</li>
@@ -16121,7 +16446,7 @@ flat.load_timing_from_ir(&amp;aig, &amp;netlistdb, &amp;ir, ...);
 <li><strong><code>liberty_fallback</code> semantics</strong>: today, for cells absent from SDF, we fall back to Liberty-computed delays. Under IR, OpenSTA-computed values are already in the IR’s arcs (as <code>Origin::Computed</code>). So <code>liberty_fallback</code> is potentially dead. Decide whether to drop it in 3.4 or keep as safety net.</li>
 <li><strong>Multi-corner (post-WS2.4)</strong>: when WS2.4 lands, the IR will have multiple corners. flatten.rs currently picks one. Define the per-corner selection contract — explicit corner-name CLI flag, or default to a named corner.</li>
 </ul>
-<h2 id="risks-2"><a class="header" href="#risks-2">Risks</a></h2>
+<h2 id="risks-3"><a class="header" href="#risks-3">Risks</a></h2>
 <ul>
 <li><strong>flatten.rs test churn</strong>: 7+ test fixtures need rewrites. Each is a focused mechanical change but the bulk adds up. Mitigation: a <code>build_test_ir</code> helper standardizes the pattern.</li>
 <li><strong>Hidden-bug exposure</strong>: the existing SDF parser had quirks. The IR parser has different ones (or none). Migration may surface bugs that were latent. Treat any test failure during 3.4 as a real bug, not “just adjust the test.”</li>
@@ -16314,7 +16639,7 @@ over.”</p>
 clock(s) + reset, each peripheral model’s <code>driven_positions()</code>, and
 <code>constant_inputs</code> / <code>constant_ports</code>. The complement of the driven set
 within the primary inputs is X.</p>
-<h2 id="phases-1"><a class="header" href="#phases-1">Phases</a></h2>
+<h2 id="phases-2"><a class="header" href="#phases-2">Phases</a></h2>
 <h3 id="phase-1--flag-plumbing"><a class="header" href="#phase-1--flag-plumbing">Phase 1 — Flag plumbing</a></h3>
 <ul>
 <li>Add <code>xprop: bool</code> to <code>CosimArgs</code>; stop hardcoding <code>xprop: false</code> in
@@ -17103,7 +17428,7 @@ ground truth.</li>
 <li><code>cargo test --lib</code> (no feature) must compile + pass once the trait/<code>CpuBackend</code>
 are non-gated.</li>
 </ul>
-<h2 id="risks-3"><a class="header" href="#risks-3">Risks</a></h2>
+<h2 id="risks-4"><a class="header" href="#risks-4">Risks</a></h2>
 <ul>
 <li><strong>Step 2 size</strong> — relocating ~54 sites is the bulk; split into 2a/2b/2c
 (above), each Metal bit-identical, so the diff stays reviewable/bisectable.</li>
@@ -17359,7 +17684,7 @@ each backend against the same committed golden). Performance tuning of the v1
 managed-memory backend is tracked separately in <strong>issue #122</strong>.</p>
 <p>CUDA and HIP land <strong>together</strong> at each step (shared <code>*_impl.cuh</code>; HIP = a thin
 second launcher + <code>mod ucci_hip</code>).</p>
-<h2 id="risks-4"><a class="header" href="#risks-4">Risks</a></h2>
+<h2 id="risks-5"><a class="header" href="#risks-5">Risks</a></h2>
 <ul>
 <li><strong>CI-only validation</strong> — the dominant friction. Mitigate by mirroring Metal
 exactly and batching pushes.</li>
@@ -17773,7 +18098,7 @@ drives <code>FlashState.in_reset</code>. Model-driven-clock (JTAG) runs the peri
 <p>Add a short <code>mcu_soc</code> (and/or <code>jtag_minimal</code>) flash cosim to the GPU CI jobs;
 compare CUDA/HIP against the golden (Metal, or CpuBackend under Plan A). Note the
 runtime cost of the 19.6 MB netlist on the runners; keep edge counts small.</p>
-<h2 id="risks-5"><a class="header" href="#risks-5">Risks</a></h2>
+<h2 id="risks-6"><a class="header" href="#risks-6">Risks</a></h2>
 <ul>
 <li><strong>FSM equivalence</strong> (C++ <code>CppSpiFlash</code> ↔ shader <code>gpu_flash_model_step</code>) — only
 matters under Plan A (shared CPU golden); Plan B sidesteps it (Metal is the GPU
@@ -18606,7 +18931,7 @@ means a PCIe round-trip every edge, which is why batching (hence GPU
 peripherals) is <em>required</em> for CUDA/HIP perf, not optional — so the CUDA/HIP
 backend ships <em>with</em> its GPU peripherals (Phase 2), not as a later add-on.
 See Decision 0017, <em>Layer 3</em> and <em>Consequences</em>.</p>
-<h2 id="phases-2"><a class="header" href="#phases-2">Phases</a></h2>
+<h2 id="phases-3"><a class="header" href="#phases-3">Phases</a></h2>
 <h3 id="phase-0--extract-the-seam-metal-only-refactor-zero-behaviour-change"><a class="header" href="#phase-0--extract-the-seam-metal-only-refactor-zero-behaviour-change">Phase 0 — Extract the seam (Metal-only refactor, zero behaviour change)</a></h3>
 <p>Introduce the batch-granular <code>CosimBackend</code> trait and make the schedule
 backend-neutral; <code>MetalSimulator</code> becomes <code>MetalBackend</code>. The physical
@@ -18700,7 +19025,7 @@ fixtures, re-run + <code>cmp</code> after each refactor step.</li>
 <li><strong>Linux CI</strong>: Phase 1 is the unlock — cosim regression coverage on free
 <code>ubuntu-latest</code> instead of the single self-hosted Metal runner.</li>
 </ul>
-<h2 id="risks-6"><a class="header" href="#risks-6">Risks</a></h2>
+<h2 id="risks-7"><a class="header" href="#risks-7">Risks</a></h2>
 <ul>
 <li><strong>Refactor drift (Phase 0):</strong> the bit-identical-Metal exit criterion is
 load-bearing; the equivalence test + golden <code>cmp</code> + existing checkers
@@ -19080,7 +19405,7 @@ gate-level too) — only real behavioral constructs (<code>always</code>, arithm
 <code>is_*_stdcell</code> API against <code>src/</code> during Phase 1 (do not assume names).</p>
 </blockquote>
 <hr>
-<h2 id="phases-3"><a class="header" href="#phases-3">Phases</a></h2>
+<h2 id="phases-4"><a class="header" href="#phases-4">Phases</a></h2>
 <h3 id="phase-1--fold-synth-into-simcosim-remove-build"><a class="header" href="#phase-1--fold-synth-into-simcosim-remove-build">Phase 1 — Fold synth into <code>sim</code>/<code>cosim</code>; remove <code>build</code></a></h3>
 <p><strong>Entry:</strong> #167 branch (<code>feat/rtl-onramp-build</code>), <code>synth</code> feature + <code>src/synth.rs</code>
 present.</p>

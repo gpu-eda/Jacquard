@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-09651b23.js";
+            window.path_to_searchindex_js = "../searchindex-6167b56f.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-6b53a5ac.js"></script>
+        <script src="../toc-a6672d7d.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -299,6 +299,12 @@ because one source can no longer catch a bug shared by all copies.</p>
 <p><strong>Exit:</strong> one source for each GPU peripheral; all backends byte-identical; the
 differential test in CI.</p>
 <h3 id="phase-4--the-simulation-kernels-own-cost"><a class="header" href="#phase-4--the-simulation-kernels-own-cost">Phase 4 — the simulation kernel’s own cost</a></h3>
+<p><strong>A CPU backend is proposed ahead of this phase.</strong> Code compiled from the AIG runs the C64 at 0.67 µs
+per edge on one M4 Pro core, against 23 on its GPU
+(<a href="../architecture/decisions/spikes/compiled-backend.html">spike</a>). The
+<a href="compiled-cpu-backend.html">compiled CPU backend plan</a> covers it. This phase then serves large, busy
+designs, and that spike adds a step worth doing early: skip blocks whose inputs didn’t change. That
+is 79–87% of block runs on Rocket, NVDLA and Gemmini.</p>
 <p><strong>Order changed 2026-12-28.</strong> Specialised kernels come first, because they gain the most for the
 least risk. The <a href="../architecture/decisions/spikes/kernel-cost.html">kernel cost spike</a> shows where
 the time goes on four designs:</p>
@@ -787,7 +793,7 @@ and that reset could be unknown.</p>
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                             </a>
 
-                            <a rel="next prefetch" href="../plans/bus-transaction-tracing.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                            <a rel="next prefetch" href="../plans/compiled-cpu-backend.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                             </a>
 
@@ -801,7 +807,7 @@ and that reset could be unknown.</p>
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                     </a>
 
-                    <a rel="next prefetch" href="../plans/bus-transaction-tracing.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                    <a rel="next prefetch" href="../plans/compiled-cpu-backend.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                     </a>
             </nav>
