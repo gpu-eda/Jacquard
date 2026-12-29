@@ -52,7 +52,7 @@ $J cosim --backend cpu --config $K/c64_raster.json \
 | [#288](https://github.com/gpu-eda/Jacquard/pull/288) | Arrival times on the host (Decision 0031) | Rob approved the merge. In the merge queue |
 | [#289](https://github.com/gpu-eda/Jacquard/pull/289) | Metal's small kernels in one dispatch (Decision 0026) | CI green, waits for Rob. Based on #288's branch |
 | [#285](https://github.com/gpu-eda/Jacquard/pull/285) | CPU backend Phase 1, `sim --backend cpu` | CI green, waits for Rob |
-| none yet | Open questions on SDF simulation: `docs/sdf-simulation-open-questions` (`683aac6d`) in `.claude/worktrees/handoff` | Committed, not pushed |
+| none yet | Open questions on SDF simulation: `docs/sdf-simulation-open-questions` (`683aac6d`) in `.claude/worktrees/handoff` | Pushed. Open the PR once #288 merges |
 | none yet | `feat/compiled-cpu-cosim` | See above |
 
 Once #288 merges, rebase #289 and `docs/sdf-simulation-open-questions` onto `main`. Point #289 at
@@ -82,7 +82,7 @@ with SDF and run a short window. Report the results to Rob before planning any c
 4. **One period for each pair of clocks** in the timing checks. #288 checks every path against one full
    period. See Q1 of the open questions.
 5. **CDC jitter Phase 1 needs a new design.** It moved the kernel's arrival times, which #288 removes.
-   The unpushed docs branch says so in the plan.
+   The open-questions branch says so in the plan.
 6. Bugs filed and not fixed: [#284](https://github.com/gpu-eda/Jacquard/issues/284) (stale output that
    also feeds a gated flop), [#287](https://github.com/gpu-eda/Jacquard/issues/287) (HIP sometimes reads
    old peripheral state; rerun the HIP job if only `skip_qspi_psram-xprop` fails).
