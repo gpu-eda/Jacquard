@@ -11,7 +11,7 @@
 )]
 
 use crate::aig::{DriverType, EndpointGroup, AIG};
-use crate::aigpdk::AIGPDK_SRAM_ADDR_WIDTH;
+use crate::aigpdk::{AIGPDK_SRAM_ADDR_WIDTH, AIGPDK_SRAM_SIZE};
 use crate::path_timing::PathTiming;
 use crate::pe::{Partition, BOOMERANG_NUM_STAGES};
 use crate::staging::StagedAIG;
@@ -1399,8 +1399,14 @@ impl FlattenedScriptV1 {
             blocks_start: Vec::new().into(),
             blocks_data: Vec::new().into(),
             reg_io_state_size: state_bits.div_ceil(32),
-            sram_storage_size: 0,
-            sram_cell_storage_offsets: IndexMap::new(),
+            // The layout of `compiled::Model::memory`.
+            sram_storage_size: (aig.srams.len() * AIGPDK_SRAM_SIZE) as u32,
+            sram_cell_storage_offsets: aig
+                .srams
+                .keys()
+                .enumerate()
+                .map(|(i, &cell)| (cell, (i * AIGPDK_SRAM_SIZE) as u32))
+                .collect(),
             input_layout,
             input_map,
             assertion_positions: assertion_positions(aig, &output_map),

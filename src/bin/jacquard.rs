@@ -142,6 +142,28 @@ enum SimBackend {
     Cpu,
 }
 
+impl CosimArgs {
+    /// As [`SimArgs::unsupported_on_cpu`].
+    fn unsupported_on_cpu(
+        &self,
+        config: &jacquard::testbench::TestbenchConfig,
+    ) -> Vec<&'static str> {
+        [
+            (self.xprop, "--xprop"),
+            (self.timing_ir.is_some(), "--timing-ir"),
+            (self.checkpoint_out.is_some(), "--checkpoint-out"),
+            (self.restore.is_some(), "--restore"),
+            (self.dump_dff.is_some(), "--dump-dff"),
+            (self.check_with_cpu, "--check-with-cpu"),
+            (self.gpu_profile, "--gpu-profile"),
+            (!config.reg_init.is_empty(), "reg_init in the config"),
+        ]
+        .into_iter()
+        .filter_map(|(given, name)| given.then_some(name))
+        .collect()
+    }
+}
+
 impl SimArgs {
     /// Options that the compiled CPU backend can't honour yet. Ignoring one would
     /// make a run look checked when it wasn't.
@@ -373,6 +395,12 @@ struct CosimArgs {
     /// Testbench configuration JSON file.
     #[clap(long)]
     config: PathBuf,
+
+    /// Where to simulate. `cpu` compiles the design to machine code and runs on one
+    /// thread, which suits small or mostly idle designs. It doesn't support `--xprop`,
+    /// timing or checkpoints yet.
+    #[clap(long, value_enum, default_value_t = SimBackend::Gpu)]
+    backend: SimBackend,
 
     /// Top module name in the netlist.
     #[clap(long)]
@@ -2136,6 +2164,17 @@ fn cmd_cosim(args: CosimArgs) {
             serde_json::from_reader(reader).expect("Failed to parse config JSON");
         clilog::info!("Loaded testbench config: {:?}", config);
 
+        let on_cpu = args.backend == SimBackend::Cpu;
+        if on_cpu {
+            let unsupported = args.unsupported_on_cpu(&config);
+            if !unsupported.is_empty() {
+                usage_error(format_args!(
+                    "--backend cpu doesn't support {}",
+                    unsupported.join(", ")
+                ));
+            }
+        }
+
         // The positional netlist argument always wins; config.netlist_path
         // is informational here. Warn on a mismatch so the logs (which echo
         // the config) don't silently describe a different file than the one
@@ -2235,7 +2274,11 @@ fn cmd_cosim(args: CosimArgs) {
             derived_clock_nets,
         };
 
-        let mut design = setup::load_design(&design_args);
+        let mut design = if on_cpu {
+            setup::load_design_io_only(&design_args)
+        } else {
+            setup::load_design(&design_args)
+        };
 
         let opts = CosimOpts {
             max_clock_edges: args.max_clock_edges,
@@ -2266,10 +2309,13 @@ fn cmd_cosim(args: CosimArgs) {
             },
         };
 
-        // Backend selection (priority metal > cuda > hip > cpu, mirroring the
-        // `sim` dispatch): the highest-priority built GPU feature wins, else the
-        // non-gated CpuBackend reference path (Phase 1 step 5a). An explicit
-        // `--backend cpu` override under a GPU feature is deferred (optional, 5a).
+        if on_cpu {
+            let result = jacquard::sim::cosim::run_cosim_compiled(&mut design, &config, opts);
+            std::process::exit(if result.passed { 0 } else { 1 });
+        }
+
+        // The highest-priority GPU feature that was built wins: metal, cuda, hip.
+        // Without one, the CPU reference backend interprets the GPU's script.
         #[cfg(feature = "metal")]
         let result = jacquard::sim::cosim::run_cosim(&mut design, &config, &opts);
         #[cfg(all(feature = "cuda", not(feature = "metal")))]

@@ -120,6 +120,11 @@ design state and runs N consecutive edges per call.
 - **CpuBackend** — the per-edge reference model. It is the cross-backend
   equivalence oracle and the reason cosim regressions run on free Linux CI.
   Throughput is not its job.
+- **CompiledBackend** — `--backend cpu`, on the [compiled CPU backend](simulation-engine.md#the-compiled-cpu-backend).
+  Flops and RAMs live in the compiled model, so its state buffer holds only the inputs and the nets
+  that something outside the design reads. It needs no edge skipping, because an edge that changes
+  nothing wakes no logic. A model-driven clock costs it nothing extra, where a GPU makes a round trip
+  on every edge. It refuses X-propagation, timing, checkpoints and `reg_init`.
 - **MetalBackend** — runs a batch in one command buffer with GPU peripherals
   inside it. Unified memory makes the pin drives zero-copy: the CPU's write to
   an edge's ops *is* the upload.
@@ -130,7 +135,8 @@ design state and runs N consecutive edges per call.
 
 Every backend produces a byte-identical output VCD on the same reactive design.
 That equivalence is the correctness contract for the whole runtime, checked in
-CI against CpuBackend goldens.
+CI against CpuBackend goldens. `scripts/ci/cosim_backend_check.sh` compares `--backend cpu` with the
+binary's default backend. The two CPU backends share `src/sim/cosim/host_peripherals.rs`.
 
 ## Peripherals
 
@@ -161,7 +167,7 @@ structs live in `csrc/peripherals/qspi_memory.h`, a portable C++ header that
 address spaces and function qualifiers onto macros (`JQ_DEVICE`, `JQ_CONSTANT`,
 `JQ_THREAD`, `JQ_FN`). The kernels `gpu_apply_flash_din` and
 `gpu_model_step` only bind buffers and call `jq_qspi_apply_din_all` and
-`jq_model_step`, which steps every memory with `jq_qspi_model_step_all`. The CPU backend steps each memory through
+`jq_model_step`, which steps every memory with `jq_qspi_model_step_all`. The CPU backends step each memory through
 `CppSpiFlash::edge_step`, which runs the same `jq_qspi_edge_step`. The header
 `static_assert`s the size and every field offset of each shared struct, and the
 `#[repr(C)]` mirrors in `src/sim/cosim/mod.rs` assert the same numbers. The
