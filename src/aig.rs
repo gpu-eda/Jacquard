@@ -212,6 +212,15 @@ pub enum DriverType {
     Tie0,
 }
 
+/// A net shown in the output VCD in addition to the top-level outputs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Observable {
+    pub name: String,
+    /// The netlist pin it stands for. Buffers share an AIG pin with their input
+    /// but settle later, so timing needs the netlist pin.
+    pub pin: usize,
+}
+
 /// An AIG associated with a netlistdb.
 #[derive(Debug)]
 pub struct AIG {
@@ -307,7 +316,7 @@ pub struct AIG {
     /// `OE` (`__oe`) so output VCDs capture the core's drive-out
     /// direction. Without this, the simplified `Y = PAD` IO-pad model
     /// would leave the core's drive cone unobservable.
-    pub extra_observable_names: IndexMap<usize, Vec<String>>,
+    pub extra_observable_names: IndexMap<usize, Vec<Observable>>,
 
     /// Config-declared *derived* (on-die divided) clocks, keyed by netlistdb net
     /// id. `trace_clock_pin` stops at these nets instead of rejecting the divider
@@ -2332,14 +2341,20 @@ impl AIG {
                     self.extra_observable_names
                         .entry(a_iv)
                         .or_default()
-                        .push(format!("{}__out", base));
+                        .push(Observable {
+                            name: format!("{base}__out"),
+                            pin: a_pinid,
+                        });
                 }
                 if let Some(oe_iv) = oe_iv {
                     self.primary_outputs.insert(oe_iv);
                     self.extra_observable_names
                         .entry(oe_iv)
                         .or_default()
-                        .push(format!("{}__oe", base));
+                        .push(Observable {
+                            name: format!("{base}__oe"),
+                            pin: oe_pinid,
+                        });
                 }
             }
             return;
@@ -4965,7 +4980,7 @@ mod path_mapping_tests {
     }
 
     /// Helper: build cellid → IR path map.
-    /// Mirrors the construction in `load_timing_from_ir` (uses `/` as the
+    /// Mirrors `path_timing::ir_cell_ids` (uses `/` as the
     /// hierarchy separator, matching OpenSTA's default divider).
     fn build_cellid_to_path(netlistdb: &NetlistDB) -> HashMap<usize, String> {
         let mut map = HashMap::new();
@@ -5192,7 +5207,7 @@ mod path_mapping_tests {
     fn test_path_matching_all_cells() {
         // Every cell in the netlist should produce a path matching one of
         // the expected leaf-instance names. This is the same property the
-        // IR consumer (`load_timing_from_ir`) relies on when looking up
+        // IR consumer (`path_timing::ir_cell_ids`) relies on when looking up
         // arcs/checks by `cell_instance` string.
         let (netlistdb, _aig) = load_inv_chain_aig();
         let cellid_to_path = build_cellid_to_path(&netlistdb);
@@ -5404,7 +5419,7 @@ endmodule
         let names: std::collections::HashSet<String> = aig
             .extra_observable_names
             .values()
-            .flat_map(|v| v.iter().cloned())
+            .flat_map(|v| v.iter().map(|o| o.name.clone()))
             .collect();
         assert!(
             names.contains("p__out"),
@@ -5557,7 +5572,7 @@ endmodule
         let names: std::collections::HashSet<String> = aig
             .extra_observable_names
             .values()
-            .flat_map(|v| v.iter().cloned())
+            .flat_map(|v| v.iter().map(|o| o.name.clone()))
             .collect();
         for idx in 0..2 {
             assert!(

@@ -180,6 +180,19 @@ the time goes on four designs:
    On CUDA the binary grows from 53.3 to 55.2 MB, and a rebuild after a kernel change from 17 to
    19 seconds. HIP's cost and speed weren't measured. The launchers take one new argument, whether X
    is on, because the X-mask pointer is never null.
+
+   **Arrival times moved to the host the same day**
+   ([Decision 0031](../architecture/decisions/0031-arrival-times-computed-once.md)), to fix missed
+   violations ([#281](https://github.com/gpu-eda/Jacquard/issues/281)). `TIMING` is gone, so there are
+   two variants. The decision left these points open:
+   - Arrivals are computed on the netlist, not the AIG. An AIG node carries the delay of every buffer
+     folded into it, whichever branch the buffer is on, and hold checks need the branch.
+   - Launch and capture both use the flop's own clock arrival.
+   - Rise and fall aren't told apart, so setup is pessimistic on long paths. On the MCU SoC at 25 ns,
+     OpenSTA finds 76 failing flops and Jacquard 1,278. Splitting them is
+     [#256](https://github.com/gpu-eda/Jacquard/issues/256).
+   - Paths between clock edges get a whole period, so setup violations on them are missed.
+   - Cosim had never reported its violations, so it no longer sends timing data to the GPU.
 2. **Read less script per stage.** Each boomerang stage reads 20 KB whatever it holds. Leaving
    those reads out halves Rocket and NVDLA on the M4 Pro and takes three quarters off Gemmini.
    35–60% of the shuffle entries are zero. Start with a spike on a smaller format, and on reading
@@ -391,6 +404,7 @@ Each lands as a Proposed record before the code that implements it.
 | Peripherals single-sourced in a portable C++ header; restricted Rust generates it later | 3 | Amends [Decision 0017](../architecture/decisions/0017-cosim-execution-model.md) Tier 3 |
 | Keep dependent dispatches on Metal; merge the small kernels; no multi-threadgroup persistent kernel | 4 | [Decision 0026](../architecture/decisions/0026-metal-cosim-dependent-dispatches.md), Accepted (partial) |
 | Kernels specialised for timing and X-propagation | 4 | [Decision 0029](../architecture/decisions/0029-specialised-kernels-for-timing-and-x.md), Accepted |
+| Arrival times computed once, on the host | 4 | [Decision 0031](../architecture/decisions/0031-arrival-times-computed-once.md), Accepted |
 | A smaller script format, if the spike supports one | 4 | New record; amends [Decision 0015](../architecture/decisions/0015-boomerang-execution-model.md) |
 | Single-threadgroup persistent kernel, if built | 4 | New record |
 | Traces from checkpoints and replay; live consumers become GPU device models | 5 | New record; narrows [Decision 0022](../architecture/decisions/0022-flow-controlled-io.md)'s per-tap projection to a fallback |

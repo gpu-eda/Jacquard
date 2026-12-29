@@ -11,6 +11,7 @@ use crate::aigpdk::AIGPDKLeafPins;
 use crate::cell_library::{ChainedPinProvider, RuntimeCellLibrary};
 use crate::display::extract_display_info_from_json;
 use crate::flatten::FlattenedScriptV1;
+use crate::path_timing::PathTiming;
 use crate::pdk::{detect_library_from_file, CellLibrary};
 use crate::pe::{process_partitions, Partition};
 use crate::repcut::RCHyperGraph;
@@ -573,14 +574,19 @@ pub fn load_design(args: &DesignArgs) -> LoadedDesign {
             args.corner.as_deref(),
             args.liberty.as_deref(),
         );
-        let clock_ps = args.clock_period_ps.unwrap_or(25000);
+        let clock_ps = clock_period_or_default(args.clock_period_ps);
         clilog::info!(
             "Loading pre-layout timing '{}' (clock_period={}ps)",
             lib.name,
             clock_ps
         );
-        script.load_timing(&aig, &netlistdb, &lib, clock_ps);
-        script.inject_timing_to_script();
+        script.path_timing = Some(PathTiming::from_library(
+            &aig,
+            &netlistdb,
+            &script.input_map,
+            &lib,
+            clock_ps,
+        ));
     }
 
     // Print script hash
@@ -598,8 +604,20 @@ pub fn load_design(args: &DesignArgs) -> LoadedDesign {
     }
 }
 
+/// The clock period for timing checks, if the user didn't give one.
+const DEFAULT_CLOCK_PERIOD_PS: u64 = 25_000;
+
+fn clock_period_or_default(clock_period_ps: Option<u64>) -> u64 {
+    clock_period_ps.unwrap_or_else(|| {
+        clilog::warn!(
+            "No --clock-period given: checking setup against {DEFAULT_CLOCK_PERIOD_PS} ps"
+        );
+        DEFAULT_CLOCK_PERIOD_PS
+    })
+}
+
 /// Convert SDF → IR via `opensta-to-ir` (subprocesses OpenSTA), then
-/// consume the IR through `load_timing_from_ir`.
+/// consume the IR through [`apply_timing_ir`].
 ///
 /// Subprocess wrapper per ADR 0006 § Amendment. Requires Liberty +
 /// Verilog (OpenSTA links the design from these). Per WS-RH.1, missing
@@ -629,7 +647,7 @@ pub fn load_sdf_via_opensta_to_ir(
         );
     });
 
-    let clock_ps = clock_period_ps.unwrap_or(25000);
+    let clock_ps = clock_period_or_default(clock_period_ps);
 
     let located = opensta_to_ir::opensta::locate_and_check(None).unwrap_or_else(|e| {
         panic!("--sdf requires OpenSTA: {e}");
@@ -678,32 +696,20 @@ pub fn load_sdf_via_opensta_to_ir(
     let ir_file = crate::sim::timing_ir_loader::TimingIrFile::from_bytes(ir_buf)
         .unwrap_or_else(|e| panic!("opensta-to-ir produced invalid IR: {e}"));
 
-    // ADR 0019 D5: the per-cell-type fallback for instances the SDF/IR does not
-    // annotate comes from the cell-model-IR descriptor's L4 (explicit > bundled
-    // > netlist-prefix auto-select), with the (OpenSTA-required) `--liberty` as
-    // the override. The per-instance IR remains PRIMARY (ADR 0002); this only
-    // fills cells absent from it.
-    let liberty_fallback = Some(crate::liberty_parser::resolve_timing_library(
-        netlistdb.celltypes.iter().map(|s| s.as_str()),
+    // OpenSTA needed the Liberty file, so it's always the override here.
+    apply_timing_ir(
+        script,
+        aig,
+        netlistdb,
+        &ir_file,
+        clock_ps,
+        Some(liberty_path),
+        corner_name,
         cell_descriptor,
         bundled_descriptor,
         l4_corner,
-        Some(liberty_path),
-    ));
-
-    let ir = ir_file.view();
-    let corner_index = crate::flatten::resolve_corner_index(&ir, corner_name)
-        .unwrap_or_else(|e| panic!("--timing-corner: {e}"));
-    script.load_timing_from_ir(
-        aig,
-        netlistdb,
-        &ir,
-        clock_ps,
-        corner_index,
-        liberty_fallback.as_ref(),
         debug,
     );
-    script.inject_timing_to_script();
 }
 
 /// Load a Jacquard timing-IR (.jtir) file into a script.
@@ -724,7 +730,7 @@ pub fn load_timing_ir(
     l4_corner: Option<&str>,
     debug: bool,
 ) {
-    let clock_ps = clock_period_ps.unwrap_or(25000);
+    let clock_ps = clock_period_or_default(clock_period_ps);
     clilog::info!(
         "Loading timing IR: {:?} (clock_period={}ps)",
         ir_path,
@@ -739,6 +745,36 @@ pub fn load_timing_ir(
         }
     };
 
+    apply_timing_ir(
+        script,
+        aig,
+        netlistdb,
+        &ir_file,
+        clock_ps,
+        liberty_fallback_path,
+        corner_name,
+        cell_descriptor,
+        bundled_descriptor,
+        l4_corner,
+        debug,
+    );
+}
+
+/// Compute the design's path timing from a timing IR.
+#[allow(clippy::too_many_arguments)]
+fn apply_timing_ir(
+    script: &mut FlattenedScriptV1,
+    aig: &AIG,
+    netlistdb: &NetlistDB,
+    ir_file: &crate::sim::timing_ir_loader::TimingIrFile,
+    clock_ps: u64,
+    liberty_fallback_path: Option<&Path>,
+    corner_name: Option<&str>,
+    cell_descriptor: Option<&Path>,
+    bundled_descriptor: Option<&str>,
+    l4_corner: Option<&str>,
+    debug: bool,
+) {
     // ADR 0019 D5: cells absent from the timing IR fall back to the cell-model-
     // IR descriptor's L4 (explicit > bundled > netlist-prefix auto-select), with
     // `--liberty` as the override. The per-instance IR stays PRIMARY (ADR 0002).
@@ -751,41 +787,27 @@ pub fn load_timing_ir(
     ));
 
     let ir = ir_file.view();
+    let version = ir
+        .schema_version()
+        .map(|v| (v.major(), v.minor(), v.patch()));
+    if version.is_none_or(|v| v < (0, 2, 1)) {
+        clilog::warn!(
+            "This timing IR comes from an older opensta-to-ir, whose minimum delays and clock \
+             arrivals can be wrong. Convert the SDF again, or expect false violations."
+        );
+    }
     let corner_index = crate::flatten::resolve_corner_index(&ir, corner_name)
         .unwrap_or_else(|e| panic!("--timing-corner: {e}"));
-    script.load_timing_from_ir(
+    script.path_timing = Some(PathTiming::from_ir(
         aig,
         netlistdb,
+        &script.input_map,
         &ir,
         clock_ps,
         corner_index,
         liberty_fallback.as_ref(),
         debug,
-    );
-    script.inject_timing_to_script();
-}
-
-/// Build timing constraint buffer for GPU-side setup/hold checking.
-///
-/// Returns `Some((clock_ps, constraint_buffer))` if timing is enabled,
-/// where `constraint_buffer` = `[clock_ps, constraints[0], constraints[1], ...]`.
-pub fn build_timing_constraints(script: &FlattenedScriptV1) -> Option<Vec<u32>> {
-    if script.timing_enabled && !script.dff_constraints.is_empty() {
-        let (clock_ps, constraints) = script.build_timing_constraint_buffer();
-        let non_zero = constraints.iter().filter(|&&v| v != 0).count();
-        clilog::info!(
-            "Timing constraints: {} words, {} with DFF constraints, clock_period={}ps",
-            constraints.len(),
-            non_zero,
-            clock_ps
-        );
-        let mut buf = Vec::with_capacity(1 + constraints.len());
-        buf.push(clock_ps);
-        buf.extend_from_slice(&constraints);
-        Some(buf)
-    } else {
-        None
-    }
+    ));
 }
 
 /// Invoke the mt-kahypar partitioner.

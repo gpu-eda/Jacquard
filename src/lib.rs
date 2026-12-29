@@ -33,7 +33,8 @@
 //! - [`repcut`] — Hypergraph partitioning using mt-kahypar
 //! - [`pe`] — Partition executor: maps partitions to GPU block resources (Boomerang stages)
 //! - [`flatten`] — Generates the final packed GPU execution script ([`flatten::FlattenedScriptV1`])
-//! - [`event_buffer`] — Timing event buffer for arrival-time propagation
+//! - [`path_timing`] — Arrival times and setup/hold checks, computed before the run
+//! - [`event_buffer`] — Events the GPU reports: timing violations, assertions, `$display`
 //! - [`testbench`] — Testbench configuration and VCD-driven simulation setup
 //! - [`display`] — Display/assertion support infrastructure
 
@@ -70,6 +71,9 @@ pub mod pe;
 pub mod flatten;
 
 pub mod event_buffer;
+
+/// Static path delays and per-flop setup and hold checks.
+pub mod path_timing;
 
 pub mod timing_report;
 

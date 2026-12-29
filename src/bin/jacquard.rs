@@ -245,6 +245,11 @@ struct SimArgs {
     #[clap(long)]
     xprop: bool,
 
+    /// Clock period in picoseconds for setup checks during simulation, with
+    /// --timing-ir, --sdf, --liberty or --timed. Defaults to 25000.
+    #[clap(long)]
+    clock_period: Option<u64>,
+
     /// Enable timing analysis after simulation.
     #[clap(long)]
     enable_timing: bool,
@@ -708,7 +713,7 @@ fn cmd_sim(args: SimArgs) {
         sdf: args.sdf.clone(),
         sdf_corner: args.sdf_corner.clone(),
         sdf_debug: args.sdf_debug,
-        clock_period_ps: None,
+        clock_period_ps: args.clock_period,
         xprop: args.xprop,
         xprop_undriven_inputs: false,
         liberty: args.liberty.clone(),
@@ -728,23 +733,17 @@ fn cmd_sim(args: SimArgs) {
     #[allow(unused_mut)]
     let mut design = setup::load_design(&design_args);
 
-    // Enable timing arrival readback if --timed is set. ADR 0019 D5: --timed no
-    // longer strictly requires --sdf/--liberty/--timing-ir — a matching cell-
-    // model-IR descriptor supplies L4, loaded into the script by load_design.
-    // Require that *some* timing source ended up loaded rather than a specific
-    // flag.
+    // `--timed` accepts any timing source, including a descriptor that matches the
+    // netlist, so check that one was loaded rather than look for a flag.
     if args.timed {
-        if !design.script.timing_enabled {
+        if design.script.path_timing.is_none() {
             eprintln!(
                 "Error: --timed requires a timing source (--sdf, --liberty, \
                  --timing-ir, or a cell-model-IR descriptor matching the netlist)"
             );
             std::process::exit(1);
         }
-        design.script.enable_timing_arrivals();
     }
-
-    let timing_constraints = setup::build_timing_constraints(&design.script);
 
     // Parse input VCD. These are user-supplied paths and user-authored files, so
     // failures here are ordinary bad input, not bugs: report them the way the
@@ -871,62 +870,27 @@ fn cmd_sim(args: SimArgs) {
                 .and_then(|p| p.file_name())
                 .and_then(|s| s.to_str())
                 .map(String::from),
-            clock_period_ps: design.script.clock_period_ps,
+            clock_period_ps: (design.script.path_timing.as_ref()).map_or(0, |t| t.clock_period_ps),
             cycles_run: 0,
             jacquard_version: env!("CARGO_PKG_VERSION").to_string(),
         },
     };
 
     #[cfg(feature = "metal")]
-    let gpu_states = {
-        sim_metal(
-            &design,
-            &input_states,
-            &offsets_timestamps,
-            &timing_constraints,
-            &report_cfg,
-        )
-    };
+    let gpu_states = { sim_metal(&design, &input_states, &offsets_timestamps, &report_cfg) };
 
     #[cfg(all(feature = "cuda", not(feature = "metal")))]
-    let gpu_states = {
-        sim_cuda(
-            &design,
-            &input_states,
-            &offsets_timestamps,
-            &timing_constraints,
-            &report_cfg,
-        )
-    };
+    let gpu_states = { sim_cuda(&design, &input_states, &offsets_timestamps, &report_cfg) };
 
     #[cfg(all(feature = "hip", not(feature = "metal"), not(feature = "cuda")))]
-    let gpu_states = {
-        sim_hip(
-            &design,
-            &input_states,
-            &offsets_timestamps,
-            &timing_constraints,
-            &report_cfg,
-        )
-    };
+    let gpu_states = { sim_hip(&design, &input_states, &offsets_timestamps, &report_cfg) };
 
     // CPU sanity check
     #[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
     if args.check_with_cpu {
         if design.script.xprop_enabled {
             let rio = design.script.reg_io_state_size as usize;
-            // When timing arrivals are enabled, effective size is 3*rio instead of 2*rio.
-            // Extract values and xmasks manually using the actual effective size.
-            let eff = design.script.effective_state_size() as usize;
-            let num_snapshots = gpu_states.len() / eff;
-            let mut gpu_values_vec = Vec::with_capacity(num_snapshots * rio);
-            let mut gpu_xmasks_vec = Vec::with_capacity(num_snapshots * rio);
-            for snap_i in 0..num_snapshots {
-                let base = snap_i * eff;
-                gpu_values_vec.extend_from_slice(&gpu_states[base..base + rio]);
-                gpu_xmasks_vec.extend_from_slice(&gpu_states[base + rio..base + 2 * rio]);
-            }
-            let (gpu_values, gpu_xmasks) = (gpu_values_vec, gpu_xmasks_vec);
+            let (gpu_values, gpu_xmasks) = vcd_io::split_xprop_states(&gpu_states[..], rio);
             // Build input X-masks: same initial template as expand_states_for_xprop
             let num_input_snaps = input_states.len() / rio;
             let xmask_template = vcd_io::xprop_xmask_template(&design.script);
@@ -940,21 +904,6 @@ fn cmd_sim(args: SimArgs) {
                 &gpu_values,
                 &input_xmasks,
                 &gpu_xmasks,
-                num_cycles,
-            );
-        } else if design.script.timing_arrivals_enabled {
-            // Extract value-only states for CPU comparison
-            let rio = design.script.reg_io_state_size as usize;
-            let eff = design.script.effective_state_size() as usize;
-            let num_snapshots = gpu_states.len() / eff;
-            let mut values = Vec::with_capacity(num_snapshots * rio);
-            for snap_i in 0..num_snapshots {
-                values.extend_from_slice(&gpu_states[snap_i * eff..snap_i * eff + rio]);
-            }
-            jacquard::sim::cpu_reference::sanity_check_cpu(
-                &design.script,
-                &input_states,
-                &values,
                 num_cycles,
             );
         } else {
@@ -975,44 +924,20 @@ fn cmd_sim(args: SimArgs) {
 
     // Write output VCD
     #[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
-    if args.timed && design.script.timing_arrivals_enabled {
-        // Timed VCD: extract arrivals and use timed writer
-        let rio = design.script.reg_io_state_size as usize;
-        let arrival_states = vcd_io::split_arrival_states(&gpu_states[..], &design.script);
-        // Debug: show arrival statistics
-        let nonzero_count = arrival_states.iter().filter(|&&v| v != 0).count();
-        clilog::info!(
-            "Arrival states: {} total, {} non-zero",
-            arrival_states.len(),
-            nonzero_count
-        );
-        let xmask_states = if design.script.xprop_enabled {
-            let eff = design.script.effective_state_size() as usize;
-            let num_snapshots = gpu_states.len() / eff;
-            let mut xmasks = Vec::with_capacity(num_snapshots * rio);
-            for snap_i in 0..num_snapshots {
-                let base = snap_i * eff + rio;
-                xmasks.extend_from_slice(&gpu_states[base..base + rio]);
-            }
-            Some(xmasks)
-        } else {
-            None
+    if args.timed {
+        let split = design.script.xprop_enabled.then(|| {
+            vcd_io::split_xprop_states(&gpu_states[..], design.script.reg_io_state_size as usize)
+        });
+        let (values, xmasks) = match &split {
+            Some((values, xmasks)) => (&values[..], Some(&xmasks[..])),
+            None => (&gpu_states[..], None),
         };
-        // Extract value-only states (same as split_xprop but works for any layout)
-        let eff = design.script.effective_state_size() as usize;
-        let num_snapshots = gpu_states.len() / eff;
-        let mut values = Vec::with_capacity(num_snapshots * rio);
-        for snap_i in 0..num_snapshots {
-            let base = snap_i * eff;
-            values.extend_from_slice(&gpu_states[base..base + rio]);
-        }
         vcd_io::write_output_vcd_timed(
             &mut writer,
             &output_mapping,
             &offsets_timestamps,
-            &values,
-            xmask_states.as_deref(),
-            &arrival_states,
+            values,
+            xmasks,
             header.timescale,
         );
     } else if design.script.xprop_enabled {
@@ -1033,7 +958,7 @@ fn cmd_sim(args: SimArgs) {
         for snap_i in 1..num_snapshots {
             let xmask_base = snap_i * eff + rio;
             let mut has_x = false;
-            for &(_aigpin, pos, _vid) in &output_mapping.out2vcd {
+            for pos in output_mapping.wires.iter().map(|w| w.pos) {
                 if pos == u32::MAX {
                     continue;
                 }
@@ -1070,7 +995,6 @@ fn sim_metal(
     design: &jacquard::sim::setup::LoadedDesign,
     input_states: &[u32],
     offsets_timestamps: &[(usize, u64)],
-    timing_constraints: &Option<Vec<u32>>,
     report_cfg: &TimingReportConfig<'_>,
 ) -> Vec<u32> {
     use jacquard::aig::SimControlType;
@@ -1084,15 +1008,7 @@ fn sim_metal(
 
     let script = &design.script;
 
-    // WS-P1.1.a: symbol map for violation messages.
-    let word_symbol_map = script.build_word_symbol_map(&design.netlistdb);
-    if let Some(ref m) = word_symbol_map {
-        clilog::info!(
-            "Symbolic violation messages enabled: {} DFF sites across {} state words",
-            m.num_sites(),
-            m.num_words()
-        );
-    }
+    let timing = script.path_timing.as_ref();
 
     let mut report_builder = report_cfg.make_builder();
 
@@ -1109,12 +1025,8 @@ fn sim_metal(
     let library = mtl_device
         .new_library_with_data(METALLIB_BYTES)
         .expect("Failed to load embedded metallib");
-    let pipeline_state = jacquard::sim::metal_kernel::simulate_stage_pipeline(
-        &mtl_device,
-        &library,
-        script,
-        timing_constraints.is_some(),
-    );
+    let pipeline_state =
+        jacquard::sim::metal_kernel::simulate_stage_pipeline(&mtl_device, &library, script);
     let command_queue = mtl_device.new_command_queue();
 
     let device = Device::Metal(0);
@@ -1126,11 +1038,6 @@ fn sim_metal(
     } else {
         input_states.to_vec()
     };
-    // When timing arrivals are enabled, expand further to include arrival section
-    if script.timing_arrivals_enabled {
-        expanded_states =
-            jacquard::sim::vcd_io::expand_states_for_arrivals(&expanded_states, script);
-    }
     let mut input_states_uvec: UVec<_> = expanded_states.into();
     input_states_uvec.as_mut_uptr(device);
     let mut sram_storage: UVec<u32> = UVec::new_zeroed(script.sram_storage_size as usize, device);
@@ -1196,8 +1103,8 @@ fn sim_metal(
         None,
     );
 
-    // Timing constraint buffer (THE GAP FIX)
-    let timing_buffer = timing_constraints.as_ref().map(|buf| {
+    let timing_buffer = timing.map(|t| {
+        let buf = t.violation_masks(script.reg_io_state_size as usize);
         mtl_device.new_buffer_with_data(
             buf.as_ptr() as *const _,
             (buf.len() * std::mem::size_of::<u32>()) as u64,
@@ -1213,7 +1120,6 @@ fn sim_metal(
         state_size: u64,
         current_cycle: u64,
         current_stage: u64,
-        arrival_state_offset: u64,
     }
 
     let assert_config = AssertConfig::default();
@@ -1222,11 +1128,6 @@ fn sim_metal(
     let mut final_control = SimControl::Continue;
 
     let timer_sim = clilog::stimer!("simulation");
-
-    // Resolver lives across all cycles; capturing word_symbol_map by ref.
-    let word_resolver = word_symbol_map
-        .as_ref()
-        .map(|m| move |word_id: u32| m.describe_word(word_id, 4));
 
     for cycle_i in 0..num_cycles {
         unsafe {
@@ -1241,7 +1142,6 @@ fn sim_metal(
                 state_size: script.effective_state_size() as u64,
                 current_cycle: cycle_i as u64,
                 current_stage: stage_i as u64,
-                arrival_state_offset: script.arrival_state_offset as u64,
             };
 
             let params_buffer = mtl_device.new_buffer_with_data(
@@ -1260,7 +1160,7 @@ fn sim_metal(
             encoder.set_buffer(3, Some(&states_buffer), 0);
             encoder.set_buffer(4, Some(&params_buffer), 0);
             encoder.set_buffer(5, Some(&event_buffer_metal), 0);
-            // Buffer slot 6: timing constraints (THE GAP FIX)
+            // Buffer slot 6: timing masks
             encoder.set_buffer(6, timing_buffer.as_ref().map(|v| &**v), 0);
             // Buffer slot 7: SRAM X-mask shadow
             encoder.set_buffer(7, Some(&sram_xmask_buffer), 0);
@@ -1377,7 +1277,7 @@ fn sim_metal(
             .as_mut()
             .map(|b| move |v: jacquard::timing_report::ViolationRecord| b.observe(v));
         let reporting = ReportingCtx {
-            word_resolver: word_resolver.as_ref().map(|f| f as &dyn Fn(u32) -> String),
+            path_timing: timing,
             violation_observer: violation_observer_closure
                 .as_mut()
                 .map(|f| f as &mut dyn FnMut(jacquard::timing_report::ViolationRecord)),
@@ -1450,7 +1350,6 @@ fn sim_cuda(
     design: &jacquard::sim::setup::LoadedDesign,
     input_states: &[u32],
     offsets_timestamps: &[(usize, u64)],
-    timing_constraints: &Option<Vec<u32>>,
     report_cfg: &TimingReportConfig<'_>,
 ) -> Vec<u32> {
     use jacquard::aig::SimControlType;
@@ -1472,13 +1371,6 @@ fn sim_cuda(
     } else {
         input_states.to_vec()
     };
-    // When timing arrivals are enabled, expand further to include the arrival
-    // section so the kernel's `arrival_state_offset` writes land in-bounds
-    // (mirrors `sim_metal`; previously missing on the CUDA path).
-    if script.timing_arrivals_enabled {
-        expanded_states =
-            jacquard::sim::vcd_io::expand_states_for_arrivals(&expanded_states, script);
-    }
     let mut input_states_uvec: UVec<_> = expanded_states.into();
     input_states_uvec.as_mut_uptr(device);
     let mut sram_storage = UVec::new_zeroed(script.sram_storage_size as usize, device);
@@ -1500,19 +1392,14 @@ fn sim_cuda(
     device.synchronize();
     let timer_sim = clilog::stimer!("simulation");
 
-    // #104: when timing constraints are present, dispatch the *timed* launcher
-    // (event buffer + constraints) and drain setup/hold violations into the
+    // #104: when the design has timing, dispatch the *timed* launcher
+    // (event buffer + violation masks) and drain setup/hold violations into the
     // timing report. The CUDA path is a single bulk cooperative launch over all
     // cycles, so unlike Metal's per-cycle loop the event buffer is drained once
     // post-run (each event is stamped with its cycle by the kernel).
-    if let Some(tc) = timing_constraints.as_ref() {
+    if let Some(timing) = script.path_timing.as_ref() {
         use jacquard::event_buffer::{process_events, EventBuffer, ReportingCtx};
 
-        // Symbolic violation messages (mirrors sim_metal).
-        let word_symbol_map = script.build_word_symbol_map(&design.netlistdb);
-        let word_resolver = word_symbol_map
-            .as_ref()
-            .map(|m| move |word_id: u32| m.describe_word(word_id, 4));
         let mut report_builder = report_cfg.make_builder();
 
         // Marshal the EventBuffer across the FFI as raw bytes: the generated
@@ -1522,7 +1409,9 @@ fn sim_cuda(
         // for type-safe field access (no alignment assumptions on the backing).
         let ev_size = std::mem::size_of::<EventBuffer>();
         let mut event_uvec: UVec<u8> = UVec::new_zeroed(ev_size, device);
-        let mut tc_uvec: UVec<u32> = tc.clone().into();
+        let mut masks: UVec<u32> = timing
+            .violation_masks(script.reg_io_state_size as usize)
+            .into();
 
         ucci::simulate_v1_noninteractive_timed(
             script.num_blocks,
@@ -1534,9 +1423,8 @@ fn sim_cuda(
             num_cycles,
             script.effective_state_size() as usize,
             &mut input_states_uvec,
-            &mut tc_uvec,
+            &mut masks,
             &mut event_uvec,
-            script.arrival_state_offset as i32,
             script.xprop_enabled as u32,
             device,
         );
@@ -1568,7 +1456,7 @@ fn sim_cuda(
                 .as_mut()
                 .map(|b| move |v: jacquard::timing_report::ViolationRecord| b.observe(v));
             let reporting = ReportingCtx {
-                word_resolver: word_resolver.as_ref().map(|f| f as &dyn Fn(u32) -> String),
+                path_timing: Some(timing),
                 violation_observer: violation_observer_closure
                     .as_mut()
                     .map(|f| f as &mut dyn FnMut(jacquard::timing_report::ViolationRecord)),
@@ -1598,7 +1486,6 @@ fn sim_cuda(
             num_cycles,
             script.effective_state_size() as usize,
             &mut input_states_uvec,
-            script.arrival_state_offset as i32,
             script.xprop_enabled as u32,
             device,
         );
@@ -1717,7 +1604,6 @@ fn sim_hip(
     design: &jacquard::sim::setup::LoadedDesign,
     input_states: &[u32],
     offsets_timestamps: &[(usize, u64)],
-    timing_constraints: &Option<Vec<u32>>,
     report_cfg: &TimingReportConfig<'_>,
 ) -> Vec<u32> {
     use jacquard::aig::SimControlType;
@@ -1739,13 +1625,6 @@ fn sim_hip(
     } else {
         input_states.to_vec()
     };
-    // When timing arrivals are enabled, expand further to include the arrival
-    // section so the kernel's `arrival_state_offset` writes land in-bounds
-    // (mirrors `sim_metal`; previously missing on the HIP path).
-    if script.timing_arrivals_enabled {
-        expanded_states =
-            jacquard::sim::vcd_io::expand_states_for_arrivals(&expanded_states, script);
-    }
     let mut input_states_uvec: UVec<_> = expanded_states.into();
     input_states_uvec.as_mut_uptr(device);
     let mut sram_storage = UVec::new_zeroed(script.sram_storage_size as usize, device);
@@ -1766,18 +1645,14 @@ fn sim_hip(
     device.synchronize();
     let timer_sim = clilog::stimer!("simulation");
 
-    // #104: timed launcher (event buffer + constraints) when timing is on.
+    // #104: timed launcher (event buffer + violation masks) when timing is on.
     // See sim_cuda for the rationale (single bulk launch → drain events once).
-    if let Some(tc) = timing_constraints.as_ref() {
+    if let Some(timing) = script.path_timing.as_ref() {
         use jacquard::event_buffer::{
             process_events, EventBuffer, ReportingCtx, SimControl, MAX_EVENTS,
         };
         use jacquard::timing_report::{ReportBuilder, ReportStats};
 
-        let word_symbol_map = script.build_word_symbol_map(&design.netlistdb);
-        let word_resolver = word_symbol_map
-            .as_ref()
-            .map(|m| move |word_id: u32| m.describe_word(word_id, 4));
         const WORST_SLACK_TOP_N: usize = 10;
         let mut report_builder = report_cfg.requested().then(|| {
             ReportBuilder::new(
@@ -1794,7 +1669,9 @@ fn sim_hip(
         }
         .to_vec()
         .into();
-        let mut tc_uvec: UVec<u32> = tc.clone().into();
+        let mut masks: UVec<u32> = timing
+            .violation_masks(script.reg_io_state_size as usize)
+            .into();
 
         ucci_hip::simulate_v1_noninteractive_timed(
             script.num_blocks,
@@ -1806,9 +1683,8 @@ fn sim_hip(
             num_cycles,
             script.effective_state_size() as usize,
             &mut input_states_uvec,
-            &mut tc_uvec,
+            &mut masks,
             &mut event_uvec,
-            script.arrival_state_offset as i32,
             script.xprop_enabled as u32,
             device,
         );
@@ -1840,7 +1716,7 @@ fn sim_hip(
                 .as_mut()
                 .map(|b| move |v: jacquard::timing_report::ViolationRecord| b.observe(v));
             let reporting = ReportingCtx {
-                word_resolver: word_resolver.as_ref().map(|f| f as &dyn Fn(u32) -> String),
+                path_timing: Some(timing),
                 violation_observer: violation_observer_closure
                     .as_mut()
                     .map(|f| f as &mut dyn FnMut(jacquard::timing_report::ViolationRecord)),
@@ -1894,7 +1770,6 @@ fn sim_hip(
             num_cycles,
             script.effective_state_size() as usize,
             &mut input_states_uvec,
-            script.arrival_state_offset as i32,
             script.xprop_enabled as u32,
             device,
         );
@@ -2338,11 +2213,12 @@ fn cmd_cosim(args: CosimArgs) {
             }
         }
 
-        // Determine clock period (CLI > config root > config.timing).
+        // Determine clock period (CLI > config root > config.timing > first clock).
         let clock_period_ps = args
             .clock_period
             .or(config.clock_period_ps)
-            .or(config.timing.as_ref().map(|t| t.clock_period_ps));
+            .or(config.timing.as_ref().map(|t| t.clock_period_ps))
+            .or(config.effective_clocks().first().and_then(|c| c.period_ps));
 
         // Derived (on-die divided) clocks (gpu-eda/Jacquard#185): collect the
         // `net` of every `clocks[]` entry that declares one, so the clock
@@ -2404,16 +2280,6 @@ fn cmd_cosim(args: CosimArgs) {
 
         let mut design = setup::load_design(&design_args);
 
-        // Enable timing arrival readback if --output-vcd is set.
-        // When timing IR is available, arrival offsets are included;
-        // otherwise the VCD still emits output signal values (useful
-        // for --trace-signals observability without timing data).
-        if args.output_vcd.is_some() && design.script.timing_enabled {
-            design.script.enable_timing_arrivals();
-        }
-
-        let timing_constraints = setup::build_timing_constraints(&design.script);
-
         let opts = CosimOpts {
             max_clock_edges: args.max_clock_edges,
             num_blocks: args.num_blocks,
@@ -2448,17 +2314,13 @@ fn cmd_cosim(args: CosimArgs) {
         // non-gated CpuBackend reference path (Phase 1 step 5a). An explicit
         // `--backend cpu` override under a GPU feature is deferred (optional, 5a).
         #[cfg(feature = "metal")]
-        let result =
-            jacquard::sim::cosim::run_cosim(&mut design, &config, &opts, &timing_constraints);
+        let result = jacquard::sim::cosim::run_cosim(&mut design, &config, &opts);
         #[cfg(all(feature = "cuda", not(feature = "metal")))]
-        let result =
-            jacquard::sim::cosim::run_cosim_cuda(&mut design, &config, &opts, &timing_constraints);
+        let result = jacquard::sim::cosim::run_cosim_cuda(&mut design, &config, &opts);
         #[cfg(all(feature = "hip", not(feature = "metal"), not(feature = "cuda")))]
-        let result =
-            jacquard::sim::cosim::run_cosim_hip(&mut design, &config, &opts, &timing_constraints);
+        let result = jacquard::sim::cosim::run_cosim_hip(&mut design, &config, &opts);
         #[cfg(not(any(feature = "metal", feature = "cuda", feature = "hip")))]
-        let result =
-            jacquard::sim::cosim::run_cosim_cpu(&mut design, &config, &opts, &timing_constraints);
+        let result = jacquard::sim::cosim::run_cosim_cpu(&mut design, &config, &opts);
         std::process::exit(if result.passed { 0 } else { 1 });
     }
 }

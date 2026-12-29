@@ -30,7 +30,6 @@ struct SimParams {
     usize state_size;
     usize current_cycle;
     usize current_stage;
-    usize arrival_state_offset;  // offset in state buffer for arrival data (0 = disabled)
 };
 
 // Helper function to read VectorRead2 from device memory
@@ -45,12 +44,10 @@ inline VectorRead4 read_vec4(device const u32* base, uint idx) {
     return *ptr;
 }
 
-// Compile-time switches for simulate_v1_stage (Decision 0029). TIMING tracks
-// arrival times and checks setup and hold. XPROP carries X-masks through the
-// partitions that need them. With a switch off, that work is compiled out. The
-// host sets both, in src/sim/metal_kernel.rs.
-constant bool TIMING [[function_constant(0)]];
-constant bool XPROP [[function_constant(1)]];
+// Compile-time switch for simulate_v1_stage (Decision 0029). XPROP carries X-masks
+// through the partitions that need them, and that work is compiled out without it.
+// The host sets it, in src/sim/metal_kernel.rs.
+constant bool XPROP [[function_constant(0)]];
 
 // Core simulation block function
 // This is called by each threadgroup to simulate one block
@@ -67,18 +64,11 @@ inline void simulate_block_v1(
     threadgroup u32* shared_state,
     threadgroup u32* shared_writeouts_x,  // X-mask sideband for writeouts
     threadgroup u32* shared_state_x,      // X-mask sideband for state
-    // Arrival times in raw picoseconds (ushort), max representable 65,535ps.
-    // Gate delays are stored as u16 in the script padding slots.
-    // No quantization needed — 512 bytes of threadgroup memory per block is negligible.
-    threadgroup ushort* shared_arrival,
-    // Writeout arrival times captured during writeout hook
-    threadgroup ushort* shared_writeout_arrival,
-    // Timing constraint buffer: one u32 per state word, [setup_ps:16][hold_ps:16]
-    device const u32* timing_constraints,
-    u32 clock_period_ps,
+    // Two words per state word: the flops that fail setup, and those that fail hold.
+    // Null if the run has no timing.
+    device const u32* timing_masks,
     device struct EventBuffer* event_buffer,
-    u32 cycle_i,
-    int arrival_state_offset  // offset in output_state for arrival data (0 = disabled)
+    u32 cycle_i
 ) {
     int script_pi = 0;
 
@@ -189,8 +179,6 @@ inline void simulate_block_v1(
         }
         shared_state[tid] = t_global_rd_state;
         if (XPROP) shared_state_x[tid] = t_global_rd_state_x;
-        // Initialize arrival times to 0 (inputs have zero arrival)
-        if (TIMING) shared_arrival[tid] = 0;
         threadgroup_barrier(mem_flags::mem_threadgroup);
 
         for (int bs_i = 0; bs_i < num_stages; ++bs_i) {
@@ -232,17 +220,14 @@ inline void simulate_block_v1(
             hier_flag_xora = t4_5.c1;
             hier_flag_xorb = t4_5.c2;
             hier_flag_orb = t4_5.c3;
-            // Extract gate delay from CURRENT stage's t4_5 BEFORE overwriting with next stage
-            ushort gate_delay = (ushort)(t4_5.c4 & 0xFFFFu);
             t4_5 = read_vec4(script + script_pi + 256 * 4 * 4, tid);
 
             threadgroup_barrier(mem_flags::mem_threadgroup);
             shared_state[tid] = hier_input;
             if (XPROP) shared_state_x[tid] = hier_input_x;
-            if (TIMING) shared_arrival[tid] = 0;  // Reset arrival for shuffle inputs
             threadgroup_barrier(mem_flags::mem_threadgroup);
 
-            // hier[0]: threads 128-255 compute AND gates + track arrivals
+            // hier[0]: threads 128-255 compute AND gates
             if (tid >= 128) {
                 u32 hier_input_a = shared_state[tid - 128];
                 u32 hier_input_b = hier_input;
@@ -259,23 +244,12 @@ inline void simulate_block_v1(
                     shared_state_x[tid] = ret_x;
                 }
 
-                // Arrival tracking: max(input_a, input_b) + gate_delay
-                // Pass-through (orb == 0xFFFFFFFF) means no AND gate, just wire/inversion.
-                // Gate delay is still added for pass-throughs because the thread position
-                // may represent physical cells (e.g., inverters) with accumulated delays.
-                ushort arr_a = (ushort)shared_arrival[tid - 128];
-                ushort arr_b = (ushort)shared_arrival[tid];
-                bool is_pass = (hier_flag_orb == 0xFFFFFFFF);
-                ushort base_arr = is_pass ? arr_a : (ushort)max(arr_a, arr_b);
-                ushort new_arr = (ushort)(base_arr + (ushort)gate_delay);
-                if (TIMING) shared_arrival[tid] = new_arr;
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
 
-            // hier[1..3]: shared memory reduction + arrival tracking
+            // hier[1..3]: shared memory reduction
             u32 tmp_cur_hi = 0;
             u32 tmp_cur_hi_x = 0;
-            ushort tmp_cur_arr = 0;
             for (int hi = 1; hi <= 3; ++hi) {
                 int hier_width = 1 << (7 - hi);
                 if (tid >= (uint)hier_width && tid < (uint)(hier_width * 2)) {
@@ -296,21 +270,11 @@ inline void simulate_block_v1(
                         shared_state_x[tid] = ret_x;
                     }
 
-                    // Arrival tracking (delay added even for pass-throughs)
-                    ushort arr_a = (ushort)shared_arrival[tid + hier_width];
-                    ushort arr_b = (ushort)shared_arrival[tid + hier_width * 2];
-                    bool is_pass = (hier_flag_orb == 0xFFFFFFFF);
-                    ushort base_arr = is_pass ? arr_a : (ushort)max(arr_a, arr_b);
-                    ushort new_arr = (ushort)(base_arr + (ushort)gate_delay);
-                    tmp_cur_arr = new_arr;
-                    if (TIMING) shared_arrival[tid] = tmp_cur_arr;
                 }
                 threadgroup_barrier(mem_flags::mem_threadgroup);
             }
 
             // hier[4..7], within the first SIMD group (32 threads)
-            // Pack arrival into u32 for SIMD shuffle (Metal simd_shuffle works on u32)
-            u32 tmp_cur_arr_u32 = (u32)tmp_cur_arr;
             if (tid < 32) {
                 for (int hi = 4; hi <= 7; ++hi) {
                     int hier_width = 1 << (7 - hi);
@@ -318,8 +282,6 @@ inline void simulate_block_v1(
                     u32 hier_input_b = simd_shuffle_down(tmp_cur_hi, hier_width * 2);
                     u32 hier_a_x = is_x_capable ? simd_shuffle_down(tmp_cur_hi_x, hier_width) : 0;
                     u32 hier_b_x = is_x_capable ? simd_shuffle_down(tmp_cur_hi_x, hier_width * 2) : 0;
-                    u32 arr_a_u32 = TIMING ? simd_shuffle_down(tmp_cur_arr_u32, hier_width) : 0;
-                    u32 arr_b_u32 = TIMING ? simd_shuffle_down(tmp_cur_arr_u32, hier_width * 2) : 0;
                     if (tid >= (uint)hier_width && tid < (uint)(hier_width * 2)) {
                         u32 a_eff = hier_input_a ^ hier_flag_xora;
                         u32 b_eff = (hier_input_b ^ hier_flag_xorb) | hier_flag_orb;
@@ -328,17 +290,11 @@ inline void simulate_block_v1(
                             u32 b_eff_x = hier_b_x & ~hier_flag_orb;
                             tmp_cur_hi_x = (hier_a_x | b_eff_x) & (a_eff | hier_a_x) & (b_eff | b_eff_x);
                         }
-                        // Arrival tracking (delay added even for pass-throughs)
-                        bool is_pass = (hier_flag_orb == 0xFFFFFFFF);
-                        ushort base_arr = is_pass ? (ushort)arr_a_u32 : (ushort)max((ushort)arr_a_u32, (ushort)arr_b_u32);
-                        ushort new_arr = (ushort)(base_arr + (ushort)gate_delay);
-                        tmp_cur_arr_u32 = (u32)new_arr;
                     }
                 }
                 u32 v1 = simd_shuffle_down(tmp_cur_hi, 1);
                 u32 v1_x = is_x_capable ? simd_shuffle_down(tmp_cur_hi_x, 1) : 0;
                 // hier[8..12]: bit-level operations within single u32
-                // All 32 signals share one thread's arrival — arrival carries forward unchanged
                 if (tid == 0) {
                     // Value lane
                     u32 r8 = ((v1 << 16) ^ hier_flag_xora) & ((v1 ^ hier_flag_xorb) | hier_flag_orb) & 0xffff0000;
@@ -398,7 +354,6 @@ inline void simulate_block_v1(
                 }
                 shared_state[tid] = tmp_cur_hi;
                 if (XPROP) shared_state_x[tid] = tmp_cur_hi_x;
-                if (TIMING) shared_arrival[tid] = (ushort)tmp_cur_arr_u32;
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
 
@@ -408,7 +363,6 @@ inline void simulate_block_v1(
                 if (is_x_capable) {
                     shared_writeouts_x[tid] = shared_state_x[writeout_hook_i & 255];
                 }
-                if (TIMING) shared_writeout_arrival[tid] = shared_arrival[writeout_hook_i & 255];
             }
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -546,10 +500,12 @@ inline void simulate_block_v1(
         writeout_inv ^= t4_5.c3;
         // data_inv (t4_5.c3) doesn't affect X-mask (inversion preserves X)
 
+        u32 changed = 0;
         if (tid < (uint)num_ios) {
             u32 old_wo = input_state[io_offset + tid];
             u32 wo = (old_wo & ~clken_perm) | (writeout_inv & clken_perm);
             output_state[io_offset + tid] = wo;
+            changed = old_wo ^ wo;
 
             if (is_x_capable) {
                 u32 old_x = input_state[xmask_state_offset + io_offset + tid];
@@ -558,36 +514,21 @@ inline void simulate_block_v1(
                          | (writeout_inv_x & clken_perm & ~clken_perm_x)
                          | clken_perm_x;
                 output_state[xmask_state_offset + io_offset + tid] = wo_x;
-            }
-
-            // Write arrival time to global memory for timed VCD output
-            if (TIMING && arrival_state_offset != 0) {
-                output_state[arrival_state_offset + io_offset + tid] =
-                    (u32)shared_writeout_arrival[tid];
+                // X to X isn't a change, whatever the value underneath.
+                changed = (changed & ~(old_x & wo_x)) | (old_x ^ wo_x);
             }
         }
 
-        // DFF timing violation check (per writeout word)
-        if (TIMING && tid < (uint)num_ios && clken_perm != 0 && timing_constraints != nullptr) {
-            u32 constraint = timing_constraints[io_offset + tid];
-            if (constraint != 0) {
-                ushort setup_ps = (ushort)(constraint >> 16);
-                ushort hold_ps = (ushort)(constraint & 0xFFFF);
-                ushort arrival = shared_writeout_arrival[tid];
-                // Setup: arrival + setup must fit within clock period
-                if (arrival > 0 && (u32)arrival + (u32)setup_ps > clock_period_ps) {
-                    int slack = (int)clock_period_ps - (int)arrival - (int)setup_ps;
-                    write_event(event_buffer, EVENT_TYPE_SETUP_VIOLATION,
-                               io_offset + tid, cycle_i,
-                               io_offset + tid, (u32)slack, (u32)arrival, (u32)setup_ps);
-                }
-                // Hold: arrival must exceed hold time
-                if (arrival < hold_ps) {
-                    int slack = (int)arrival - (int)hold_ps;
-                    write_event(event_buffer, EVENT_TYPE_HOLD_VIOLATION,
-                               io_offset + tid, cycle_i,
-                               io_offset + tid, (u32)slack, (u32)arrival, (u32)hold_ps);
-                }
+        // Report the flops that fail timing and take a new value here.
+        if (tid < (uint)num_ios && timing_masks != nullptr) {
+            u32 word = io_offset + tid;
+            u32 setup = timing_masks[word * 2] & changed;
+            u32 hold = timing_masks[word * 2 + 1] & changed;
+            if (setup != 0) {
+                write_event(event_buffer, EVENT_TYPE_SETUP_VIOLATION, word, cycle_i, word, setup, 0, 0);
+            }
+            if (hold != 0) {
+                write_event(event_buffer, EVENT_TYPE_HOLD_VIOLATION, word, cycle_i, word, hold, 0, 0);
             }
         }
 
@@ -606,7 +547,7 @@ kernel void simulate_v1_stage(
     device u32* states_noninteractive [[buffer(3)]],
     constant SimParams& params [[buffer(4)]],
     device struct EventBuffer* event_buffer [[buffer(5)]],
-    device const u32* timing_constraints [[buffer(6)]],
+    device const u32* timing_masks [[buffer(6)]],
     device u32* sram_xmask [[buffer(7)]],  // X-mask shadow for SRAM (null if xprop disabled)
     uint tid [[thread_position_in_threadgroup]],
     uint gid [[threadgroup_position_in_grid]]
@@ -617,20 +558,11 @@ kernel void simulate_v1_stage(
     threadgroup u32 shared_state[256];
     threadgroup u32 shared_writeouts_x[256];  // X-mask sideband for writeouts
     threadgroup u32 shared_state_x[256];      // X-mask sideband for state
-    threadgroup ushort shared_arrival[256];  // Per-thread-position arrival times (raw picoseconds)
-    threadgroup ushort shared_writeout_arrival[256];  // Arrival times captured at writeout
-    if (TIMING) shared_writeout_arrival[tid] = 0;  // Must initialize — only writeout threads update this
     if (XPROP) shared_state_x[tid] = 0;
     if (XPROP) shared_writeouts_x[tid] = 0;
 
     usize stage_i = params.current_stage;
     usize cycle_i = params.current_cycle;
-
-    // Clock period is stored in timing_constraints[0] when constraints are present,
-    // but we pass it via SimParams to avoid an extra read. Use state_size as a proxy
-    // for whether constraints exist (non-null buffer check happens in simulate_block_v1).
-    // Read clock_period from first element of timing_constraints buffer.
-    u32 clock_period_ps = (timing_constraints != nullptr) ? timing_constraints[0] : 0;
 
     // Get script location for this block and stage
     usize script_start = blocks_start[stage_i * params.num_blocks + gid];
@@ -640,9 +572,6 @@ kernel void simulate_v1_stage(
     device const u32* script = blocks_data + script_start;
     device const u32* input_state = states_noninteractive + cycle_i * params.state_size;
     device u32* output_state = states_noninteractive + (cycle_i + 1) * params.state_size;
-
-    // Constraints start at index 1 (index 0 is clock_period_ps)
-    device const u32* constraints_data = (timing_constraints != nullptr) ? timing_constraints + 1 : nullptr;
 
     simulate_block_v1(
         tid,
@@ -657,13 +586,9 @@ kernel void simulate_v1_stage(
         shared_state,
         shared_writeouts_x,
         shared_state_x,
-        shared_arrival,
-        shared_writeout_arrival,
-        constraints_data,
-        clock_period_ps,
+        timing_masks,
         event_buffer,
-        (u32)cycle_i,
-        (int)params.arrival_state_offset
+        (u32)cycle_i
     );
 }
 

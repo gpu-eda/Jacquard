@@ -633,7 +633,7 @@ mod tests {
                 restore: None,
                 edge_skipping,
             };
-            run_cosim_cpu(&mut design, &config, &opts, &None);
+            run_cosim_cpu(&mut design, &config, &opts);
             std::fs::read(out.join("design_state.bin")).unwrap()
         };
         let full = final_state(EdgeSkipping::Off);

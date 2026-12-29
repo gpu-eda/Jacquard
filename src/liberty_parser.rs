@@ -218,8 +218,7 @@ impl TimingLibrary {
     /// The resulting library exposes the *same* aggregate views the runtime
     /// consumes (`and_gate_delay` / `dff_timing` / `sram_timing` /
     /// `max_combinational_delay` / `clock_to_q` / `setup_time` / `hold_time`),
-    /// so [`crate::aig::AIG::load_timing_library`] and the flatten timing path
-    /// need no changes.
+    /// so [`crate::aig::AIG::load_timing_library`] needs no changes.
     ///
     /// `corner_index` selects which within-corner derate triple to read; the
     /// **typ** value is rounded to integer ps (the legacy `TimingLibrary` is

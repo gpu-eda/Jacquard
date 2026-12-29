@@ -6,6 +6,8 @@
 //! (e.g., $stop, $finish, $display, assertion failures) and the CPU processes
 //! them between simulation stages.
 
+use crate::path_timing::PathTiming;
+use crate::timing_report::{ViolationKind, ViolationRecord};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Maximum number of events that can be buffered per cycle.
@@ -236,7 +238,7 @@ pub struct SimStats {
 /// Both fields are `None` when no structured reporting is requested.
 #[derive(Default)]
 pub struct ReportingCtx<'a> {
-    pub word_resolver: Option<&'a dyn Fn(u32) -> String>,
+    pub path_timing: Option<&'a PathTiming>,
     pub violation_observer: Option<&'a mut dyn FnMut(crate::timing_report::ViolationRecord)>,
 }
 
@@ -261,12 +263,6 @@ pub fn process_events<F>(
 where
     F: FnMut(u32, u32, &[u32]),
 {
-    let describe_word = |word_id: u32| -> String {
-        reporting
-            .word_resolver
-            .map(|f| f(word_id))
-            .unwrap_or_else(|| format!("word={word_id}"))
-    };
     let mut result = SimControl::Continue;
 
     if buffer.had_overflow() {
@@ -320,66 +316,43 @@ where
                     }
                 }
             }
-            EventType::SetupViolation => {
-                // data[0] = state word index, data[1] = slack (signed as u32)
-                // data[2] = arrival (ps), data[3] = setup constraint (ps)
-                let word_id = event.data[0];
-                let slack = event.data[1] as i32;
-                let arrival = event.data[2];
-                let setup = event.data[3];
-                // Bind eagerly: the resolver may have side effects (stats,
-                // structured report) and `clilog::warn!` skips arg
-                // evaluation when warn-level logging is off.
-                let site = describe_word(word_id);
-                clilog::warn!(
-                    "[cycle {}] SETUP VIOLATION at {}: arrival={}ps setup={}ps slack={}ps",
-                    event.cycle,
-                    site,
-                    arrival,
-                    setup,
-                    slack
-                );
-                if let Some(ref mut obs) = reporting.violation_observer {
-                    obs(crate::timing_report::ViolationRecord {
-                        cycle: event.cycle,
-                        kind: crate::timing_report::ViolationKind::Setup,
-                        word_id,
-                        site,
-                        arrival_ps: arrival,
-                        constraint_ps: setup,
-                        slack_ps: slack,
-                    });
+            EventType::SetupViolation | EventType::HoldViolation => {
+                // data[0] = state word, data[1] = the failing flops in it that
+                // changed. Their arrivals were worked out before the run.
+                let Some(timing) = reporting.path_timing else {
+                    continue;
+                };
+                let (word_id, bits) = (event.data[0], event.data[1]);
+                let (kind, label, name, count) = if event_type == EventType::SetupViolation {
+                    let count = &mut stats.setup_violations;
+                    (ViolationKind::Setup, "SETUP", "setup", count)
+                } else {
+                    let count = &mut stats.hold_violations;
+                    (ViolationKind::Hold, "HOLD", "hold", count)
+                };
+                for (flop, check) in timing.failures(kind, word_id, bits) {
+                    *count += 1;
+                    let site = flop.site();
+                    clilog::warn!(
+                        "[cycle {}] {label} VIOLATION at {site}: arrival={}ps {name}={}ps slack={}ps",
+                        event.cycle,
+                        check.arrival_ps,
+                        check.constraint_ps,
+                        check.slack_ps
+                    );
+                    if let Some(ref mut observe) = reporting.violation_observer {
+                        observe(ViolationRecord {
+                            cycle: event.cycle,
+                            kind,
+                            word_id,
+                            site,
+                            // The report's format has no negative times.
+                            arrival_ps: check.arrival_ps.max(0) as u32,
+                            constraint_ps: check.constraint_ps.max(0) as u32,
+                            slack_ps: check.slack_ps as i32,
+                        });
+                    }
                 }
-                stats.setup_violations += 1;
-            }
-            EventType::HoldViolation => {
-                // data[0] = state word index, data[1] = slack (signed as u32)
-                // data[2] = arrival (ps), data[3] = hold constraint (ps)
-                let word_id = event.data[0];
-                let slack = event.data[1] as i32;
-                let arrival = event.data[2];
-                let hold = event.data[3];
-                let site = describe_word(word_id);
-                clilog::warn!(
-                    "[cycle {}] HOLD VIOLATION at {}: arrival={}ps hold={}ps slack={}ps",
-                    event.cycle,
-                    site,
-                    arrival,
-                    hold,
-                    slack
-                );
-                if let Some(ref mut obs) = reporting.violation_observer {
-                    obs(crate::timing_report::ViolationRecord {
-                        cycle: event.cycle,
-                        kind: crate::timing_report::ViolationKind::Hold,
-                        word_id,
-                        site,
-                        arrival_ps: arrival,
-                        constraint_ps: hold,
-                        slack_ps: slack,
-                    });
-                }
-                stats.hold_violations += 1;
             }
         }
     }
@@ -390,6 +363,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::path_timing::{EndpointCheck, FlopTiming};
 
     #[test]
     fn test_event_buffer_new() {
@@ -618,240 +592,85 @@ mod tests {
         assert_eq!(stats.stop_count, 1);
     }
 
-    // Helper to add a timing violation event with slack data
-    fn add_timing_event(
-        buf: &mut EventBuffer,
-        event_type: EventType,
-        cycle: u32,
-        cell_id: u32,
-        slack: i32,
-    ) {
+    fn add_violation(buf: &mut EventBuffer, event_type: EventType, word: u32, bits: u32) {
         let idx = buf.count.fetch_add(1, Ordering::AcqRel) as usize;
-        if idx < MAX_EVENTS {
-            buf.events[idx].event_type = event_type as u32;
-            buf.events[idx].cycle = cycle;
-            buf.events[idx].message_id = 0;
-            buf.events[idx].data[0] = cell_id;
-            buf.events[idx].data[1] = slack as u32;
-        }
+        buf.events[idx].event_type = event_type as u32;
+        buf.events[idx].cycle = 10 + idx as u32;
+        buf.events[idx].data = [word, bits, 0, 0];
     }
 
-    #[test]
-    fn test_process_timing_violations() {
-        let mut buf = EventBuffer::new();
-        add_timing_event(&mut buf, EventType::SetupViolation, 10, 0, -50);
-        add_timing_event(&mut buf, EventType::HoldViolation, 11, 1, -25);
-        add_timing_event(&mut buf, EventType::SetupViolation, 12, 2, -30);
-
-        let config = AssertConfig::default();
-        let mut stats = SimStats::default();
-
-        let control = process_events(
-            &buf,
-            &config,
-            &mut stats,
-            ReportingCtx::default(),
-            |_, _, _| {},
-        );
-
-        // Timing violations don't stop simulation by default
-        assert_eq!(control, SimControl::Continue);
-        assert_eq!(stats.setup_violations, 2);
-        assert_eq!(stats.hold_violations, 1);
-    }
-
-    /// Helper to add a timing violation event with all 4 data fields populated.
-    fn add_full_timing_event(
-        buf: &mut EventBuffer,
-        event_type: EventType,
-        cycle: u32,
-        word_id: u32,
-        slack: i32,
-        arrival: u32,
-        constraint: u32,
-    ) {
-        let idx = buf.count.fetch_add(1, Ordering::AcqRel) as usize;
-        if idx < MAX_EVENTS {
-            buf.events[idx].event_type = event_type as u32;
-            buf.events[idx].cycle = cycle;
-            buf.events[idx].message_id = 0;
-            buf.events[idx].data[0] = word_id;
-            buf.events[idx].data[1] = slack as u32;
-            buf.events[idx].data[2] = arrival;
-            buf.events[idx].data[3] = constraint;
-        }
-    }
-
-    #[test]
-    fn test_process_setup_violation_with_full_data() {
-        let mut buf = EventBuffer::new();
-        // word=15, slack=-200ps, arrival=4500ps, setup=200ps
-        add_full_timing_event(
-            &mut buf,
-            EventType::SetupViolation,
-            100,
-            15,
-            -200,
-            4500,
-            200,
-        );
-
-        let config = AssertConfig::default();
-        let mut stats = SimStats::default();
-
-        let control = process_events(
-            &buf,
-            &config,
-            &mut stats,
-            ReportingCtx::default(),
-            |_, _, _| {},
-        );
-
-        assert_eq!(control, SimControl::Continue);
-        assert_eq!(stats.setup_violations, 1);
-        assert_eq!(stats.hold_violations, 0);
-    }
-
-    #[test]
-    fn test_process_hold_violation_with_full_data() {
-        let mut buf = EventBuffer::new();
-        // word=3, slack=-40ps, arrival=10ps, hold=50ps
-        add_full_timing_event(&mut buf, EventType::HoldViolation, 55, 3, -40, 10, 50);
-
-        let config = AssertConfig::default();
-        let mut stats = SimStats::default();
-
-        let control = process_events(
-            &buf,
-            &config,
-            &mut stats,
-            ReportingCtx::default(),
-            |_, _, _| {},
-        );
-
-        assert_eq!(control, SimControl::Continue);
-        assert_eq!(stats.setup_violations, 0);
-        assert_eq!(stats.hold_violations, 1);
-    }
-
-    #[test]
-    fn test_multiple_violations_same_cycle() {
-        // Two setup violations at the same cycle number.
-        // Both must be counted — the event buffer should not deduplicate by cycle.
-        let mut buf = EventBuffer::new();
-        add_full_timing_event(&mut buf, EventType::SetupViolation, 42, 5, -100, 900, 200);
-        add_full_timing_event(&mut buf, EventType::SetupViolation, 42, 10, -50, 950, 100);
-
-        let config = AssertConfig::default();
-        let mut stats = SimStats::default();
-
-        let control = process_events(
-            &buf,
-            &config,
-            &mut stats,
-            ReportingCtx::default(),
-            |_, _, _| {},
-        );
-
-        assert_eq!(control, SimControl::Continue);
-        assert_eq!(
-            stats.setup_violations, 2,
-            "Both setup violations at cycle 42 must be counted"
-        );
-        assert_eq!(stats.hold_violations, 0);
-    }
-
-    #[test]
-    fn test_mixed_violations_and_sim_control() {
-        let mut buf = EventBuffer::new();
-        // Setup violation, then hold violation, then $stop
-        add_full_timing_event(&mut buf, EventType::SetupViolation, 10, 5, -100, 900, 200);
-        add_full_timing_event(&mut buf, EventType::HoldViolation, 11, 2, -30, 20, 50);
-        add_event(&mut buf, EventType::Stop, 12);
-
-        let config = AssertConfig::default();
-        let mut stats = SimStats::default();
-
-        let control = process_events(
-            &buf,
-            &config,
-            &mut stats,
-            ReportingCtx::default(),
-            |_, _, _| {},
-        );
-
-        // $stop causes Pause, violations are counted
-        assert_eq!(control, SimControl::Pause);
-        assert_eq!(stats.setup_violations, 1);
-        assert_eq!(stats.hold_violations, 1);
-        assert_eq!(stats.stop_count, 1);
-    }
-
-    #[test]
-    fn test_word_resolver_invoked_for_violations() {
-        use std::cell::RefCell;
-        let mut buf = EventBuffer::new();
-        add_full_timing_event(&mut buf, EventType::SetupViolation, 10, 7, -50, 900, 200);
-        add_full_timing_event(&mut buf, EventType::HoldViolation, 11, 9, -20, 30, 50);
-
-        let config = AssertConfig::default();
-        let mut stats = SimStats::default();
-        let seen = RefCell::new(Vec::<u32>::new());
-        let resolver = |word_id: u32| {
-            seen.borrow_mut().push(word_id);
-            format!("dff_for_word_{word_id}")
+    /// Flops at bits 0 and 3 of word 7. Both fail setup and only bit 3 fails hold.
+    fn two_flops() -> PathTiming {
+        let check = |arrival_ps, constraint_ps, slack_ps| {
+            Some(EndpointCheck {
+                arrival_ps,
+                constraint_ps,
+                slack_ps,
+            })
         };
+        PathTiming::from_flops(
+            1000,
+            vec![
+                FlopTiming {
+                    name: "a".to_string(),
+                    state_pos: 7 * 32,
+                    setup: check(900, 200, -100),
+                    hold: check(300, 50, 250),
+                },
+                FlopTiming {
+                    name: "b".to_string(),
+                    state_pos: 7 * 32 + 3,
+                    setup: check(950, 200, -150),
+                    hold: check(20, 50, -30),
+                },
+            ],
+        )
+    }
+
+    #[test]
+    fn violations_are_reported_for_each_failing_flop() {
+        let mut buf = EventBuffer::new();
+        add_violation(&mut buf, EventType::SetupViolation, 7, 0b1001);
+        add_violation(&mut buf, EventType::SetupViolation, 7, 0b0001);
+        add_violation(&mut buf, EventType::HoldViolation, 7, 0b1000);
+        add_event(&mut buf, EventType::Stop, 13);
+
+        let timing = two_flops();
+        let mut stats = SimStats::default();
+        let mut records: Vec<ViolationRecord> = Vec::new();
+        let mut observe = |v: ViolationRecord| records.push(v);
         let control = process_events(
             &buf,
-            &config,
+            &AssertConfig::default(),
             &mut stats,
             ReportingCtx {
-                word_resolver: Some(&resolver),
-                violation_observer: None,
+                path_timing: Some(&timing),
+                violation_observer: Some(&mut observe),
             },
             |_, _, _| {},
         );
 
-        assert_eq!(control, SimControl::Continue);
-        assert_eq!(stats.setup_violations, 1);
-        assert_eq!(stats.hold_violations, 1);
-        assert_eq!(seen.into_inner(), vec![7, 9]);
-    }
-
-    #[test]
-    fn test_violation_observer_receives_structured_records() {
-        use crate::timing_report::{ViolationKind, ViolationRecord};
-        let mut buf = EventBuffer::new();
-        add_full_timing_event(&mut buf, EventType::SetupViolation, 10, 7, -50, 900, 200);
-        add_full_timing_event(&mut buf, EventType::HoldViolation, 11, 9, -20, 30, 50);
-
-        let config = AssertConfig::default();
-        let mut stats = SimStats::default();
-        let mut records: Vec<ViolationRecord> = Vec::new();
-        {
-            let mut obs = |v: ViolationRecord| records.push(v);
-            process_events(
-                &buf,
-                &config,
-                &mut stats,
-                ReportingCtx {
-                    word_resolver: None,
-                    violation_observer: Some(&mut obs),
-                },
-                |_, _, _| {},
-            );
-        }
-
-        assert_eq!(records.len(), 2);
-        assert_eq!(records[0].kind, ViolationKind::Setup);
-        assert_eq!(records[0].cycle, 10);
-        assert_eq!(records[0].word_id, 7);
-        assert_eq!(records[0].slack_ps, -50);
-        assert_eq!(records[0].arrival_ps, 900);
-        assert_eq!(records[0].constraint_ps, 200);
-        assert_eq!(records[0].site, "word=7"); // resolver was None → fallback format
-        assert_eq!(records[1].kind, ViolationKind::Hold);
-        assert_eq!(records[1].cycle, 11);
-        assert_eq!(records[1].word_id, 9);
+        // Violations don't stop the run, but the $stop after them does.
+        assert_eq!(control, SimControl::Pause);
+        assert_eq!((stats.setup_violations, stats.hold_violations), (3, 1));
+        let seen: Vec<_> = records
+            .iter()
+            .map(|r| (r.cycle, r.kind, r.site.as_str(), r.slack_ps))
+            .collect();
+        let (a, b) = ("a[bit 0] [word=7]", "b[bit 3] [word=7]");
+        assert_eq!(
+            seen,
+            [
+                (10, ViolationKind::Setup, a, -100),
+                (10, ViolationKind::Setup, b, -150),
+                (11, ViolationKind::Setup, a, -100),
+                (12, ViolationKind::Hold, b, -30),
+            ]
+        );
+        assert_eq!(records[1].word_id, 7);
+        assert_eq!(
+            (records[1].arrival_ps, records[1].constraint_ps),
+            (950, 200)
+        );
     }
 }

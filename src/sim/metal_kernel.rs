@@ -4,25 +4,21 @@
 use crate::flatten::FlattenedScriptV1;
 use metal::{ComputePipelineState, Device, FunctionConstantValues, Library, MTLDataType};
 
-/// The `simulate_v1_stage` pipeline for `script`, with the timing and
-/// X-propagation work compiled in only if the run uses it (Decision 0029).
+/// The `simulate_v1_stage` pipeline for `script`, with the X-propagation work
+/// compiled in only if the run uses it (Decision 0029).
 ///
 /// CUDA and HIP make the same choice in their launchers, with `SELECT_KERNEL`.
 pub fn simulate_stage_pipeline(
     device: &Device,
     library: &Library,
     script: &FlattenedScriptV1,
-    has_timing_constraints: bool,
 ) -> ComputePipelineState {
-    let timing = has_timing_constraints || script.timing_arrivals_enabled;
     let xprop = script.xprop_enabled;
-    clilog::debug!("Simulation kernel: timing={timing}, xprop={xprop}");
+    clilog::debug!("Simulation kernel: xprop={xprop}");
 
-    // The indices of TIMING and XPROP in csrc/kernel_v1.metal.
+    // XPROP in csrc/kernel_v1.metal has index 0.
     let constants = FunctionConstantValues::new();
-    for (index, value) in [(0, timing), (1, xprop)] {
-        constants.set_constant_value_at_index((&raw const value).cast(), MTLDataType::Bool, index);
-    }
+    constants.set_constant_value_at_index((&raw const xprop).cast(), MTLDataType::Bool, 0);
     let function = library
         .get_function("simulate_v1_stage", Some(constants))
         .expect("Failed to get kernel function");
