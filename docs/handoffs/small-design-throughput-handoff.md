@@ -1,10 +1,12 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
-**Updated:** 2026-12-29
-**Branch:** `feat/compiled-cpu-cosim`, in `.claude/worktrees/cpu`. Its PR is based on #285's branch.
+**Updated:** 2026-12-30
+**Branches:** `feat/compiled-cpu-cosim` in `.claude/worktrees/cpu`, `feat/rise-fall-timing` in
+`.claude/worktrees/rise-fall`.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
-[multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md).
+[multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
+[rise and fall timing](../plans/rise-fall-timing.md).
 
 ## Goal & next-up
 
@@ -13,13 +15,12 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 | C64, post-CTS netlist, M4 Pro | µs per edge |
 |---|---|
-| Metal, `main` | 19.7 |
-| Metal with #289 | 18.7–18.8 |
+| Metal | 18.7–18.8 |
 | Verilator 5.054, 1 / 2 threads | 2.4–2.5 / 1.1 |
 | **`cosim --backend cpu`** | **0.7** |
 
-**Next session should pick up:** read the false-reports spike's result, then put the spike docs in one
-docs PR. Rob has the C64 chip-select result to act on (see "Spikes").
+**Next session should pick up:** Phase 2 of the rise and fall plan (Decision 0033), in its own PR once
+#294 has merged. `sim` rechecks each reported cycle against its values.
 
 Phase 2 of the CPU backend is built, meets its exit test, and has been through both reviews.
 
@@ -46,27 +47,25 @@ $J cosim --backend cpu --config $K/c64_raster.json \
 
 | PR | What | State |
 |---|---|---|
-| [#288](https://github.com/gpu-eda/Jacquard/pull/288) | Arrival times on the host (Decision 0031) | Merged 2026-12-29 |
-| [#289](https://github.com/gpu-eda/Jacquard/pull/289) | Metal's small kernels in one dispatch (Decision 0026) | Rebased onto `main` 2026-12-29. Waits for Rob |
-| [#285](https://github.com/gpu-eda/Jacquard/pull/285) | CPU backend Phase 1, `sim --backend cpu` | Rebased onto `main` 2026-12-29. Waits for Rob |
-| [#291](https://github.com/gpu-eda/Jacquard/pull/291) | Open questions on SDF simulation | CI green, waits for Rob |
-| [#290](https://github.com/gpu-eda/Jacquard/pull/290) | CPU backend Phase 2, `cosim --backend cpu` | Based on #285's branch. Waits for Rob |
+| [#290](https://github.com/gpu-eda/Jacquard/pull/290) | CPU backend Phase 2, `cosim --backend cpu` | Approved by Rob. Rebased onto `main` |
+| [#294](https://github.com/gpu-eda/Jacquard/pull/294) | Rise and fall in the timing checks (Decision 0032) | Waits for Rob's review |
+| [#295](https://github.com/gpu-eda/Jacquard/pull/295) | Load timing IRs with over a million tables | In the merge queue |
+| [#291](https://github.com/gpu-eda/Jacquard/pull/291) | Open questions on SDF simulation | Don't merge. Rob has asked outside reviewers |
+| [c64-tapeout #1](https://github.com/robtaylor/c64-tapeout/pull/1) | A flop on each chip select | Waits for Rob. Needs a new layout to confirm |
 
-Merge #285 before #290.
+#285, #288, #289, #292 and #293 have merged.
 
 ## Spikes
 
-Each is committed to its own local branch and not pushed.
+All three merged in #292.
 
-| Branch | State | Result |
-|---|---|---|
-| `spike/false-timing-reports` | An agent was running it on 2026-12-29 | How many of the MCU SoC's 1,278 setup reports are false? OpenSTA has 76 |
-| `spike/glitch-cones` | Done, 2 docs | Our designs have almost no logic on clocks or resets. None has a clock gate, and Jacquard rejects PDK ones |
-
-The second doc on `spike/glitch-cones`, `chip-select-glitches.md`, matters to the tapeout. The C64's flash
-and PSRAM chip selects pulse inside the chip on every access. The pad absorbs the repeated pulses, with
-little margin, and one start-up pulse can reach the pin. The suggested fix is a flop on each chip select in
-the c64-tapeout RTL. Nothing in that repo has been changed.
+- **False setup reports:** on the MCU SoC every report at 25 ns is false. Rise and fall with unateness removes
+  94% and matches OpenSTA's 76 flops. A value check on the host, for reported cycles only, removes the rest.
+  Rise and fall is #294, and the value check is Decision 0033.
+- **Glitch cones:** our designs have almost no logic on clocks or resets. None has a clock gate, and Jacquard
+  rejects PDK ones.
+- **C64 chip selects:** both pulse inside the chip on every access. The pad absorbs the repeated pulses, with
+  little margin, and one start-up pulse can reach the pin. The fix is in c64-tapeout #1.
 
 ## Open follow-ups
 
@@ -92,6 +91,7 @@ the c64-tapeout RTL. Nothing in that repo has been changed.
    `sram_preload::preload` does. `CosimBackend::run_edges` could take `&mut self`, which would remove most
    of the `unsafe` in the CPU backends. The GPU kernels still count edges in 32 bits for the UART and bus
    trace, which wraps after about 22 hours at the C64's speed on Metal.
+11. **The HIP runner's software, 2.338.0, stops running jobs on 2027-01-04.** Rob has been told.
 
 ## Critical context
 
