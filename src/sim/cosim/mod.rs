@@ -140,8 +140,7 @@ pub(crate) const BUS_TRACE_MAX_DAT_BITS: usize = 32;
 // share one ABI definition instead of triple-maintaining it. Items are
 // module-private to `mod.rs` (fields too) — the backend submodules are
 // descendants and can read them via `super::`. Gated to GPU builds; the
-// `CpuBackend` reference uses its own agnostic types (`CpuUartConfig`,
-// `BusTracePositions`).
+// `CpuBackend` reference uses its own agnostic types (`BusTracePositions`).
 //
 // The `size_of` asserts below pin the Rust layout; matching `static_assert`s in
 // the device headers pin the C/Metal layout to the same byte counts. ABI drift
@@ -5162,10 +5161,8 @@ fn run_cosim_generic<B: CosimBackend>(
 // `Vec<u32>`s, and `run_edges` steps the design through
 // `cpu_reference::simulate_block_v1[_xprop]` — the same partition executor the
 // `--check-with-cpu` path uses. It is the cosim oracle: byte-identical to the
-// Metal golden on the logic fixtures (no SRAM-xprop, which is asserted
-// off in `new`). Phase 1 step 5a implements the LOGIC subset; the UART-TX
-// decoder (5b) and bus-trace beat extraction (5c) are stubbed (the `drain_*`
-// methods return empty, `new` returns empty `bus_lanes`).
+// Metal golden on the logic fixtures (no SRAM-xprop, which is asserted off in
+// `new`). `host_peripherals.rs` steps the peripherals.
 //
 // Interior mutability: the trait's `run_edges(&self)` and `vcd_snapshot(&self)`
 // take a shared ref (Metal's buffers are interior-mutable shared memory). The
@@ -5174,33 +5171,6 @@ fn run_cosim_generic<B: CosimBackend>(
 // and `state_mut(&mut self)` keeps the compile-time exclusivity the seam
 // promises for the pre-loop stimulus deposits.
 use std::cell::UnsafeCell;
-
-/// Load `config.sram_init` into a CPU backend's SRAM (issue #80).
-fn preload_sram(
-    config: &TestbenchConfig,
-    script: &FlattenedScriptV1,
-    sram: &mut [u32],
-    sram_xmask: Option<&mut [u32]>,
-) {
-    let Some(sram_init) = config.sram_init.as_ref() else {
-        return;
-    };
-    let elf_path = std::path::Path::new(&sram_init.elf_path);
-    let chunks = crate::sim::sram_preload::parse_elf_chunks(elf_path)
-        .unwrap_or_else(|e| panic!("sram_init: {e}"));
-    let (cellid, storage_offset) =
-        crate::sim::sram_preload::resolve_single_sram(&script.sram_cell_storage_offsets)
-            .unwrap_or_else(|e| panic!("sram_init: {e}"));
-    crate::sim::sram_preload::apply_chunks(sram, storage_offset, &chunks, sram_xmask)
-        .unwrap_or_else(|e| panic!("sram_init: {e}"));
-    clilog::info!(
-        "SRAM preload: {} bytes from {} → cell {} at storage offset {}",
-        chunks.iter().map(|c| c.bytes.len()).sum::<usize>(),
-        elf_path.display(),
-        cellid,
-        storage_offset
-    );
-}
 
 struct CpuBackend {
     /// Full design state `[input_state | output_state]`, `2 × state_size` words.
@@ -5318,7 +5288,7 @@ impl CosimBackend for CpuBackend {
         ];
 
         let xmask = script.xprop_enabled.then_some(sram_xmask.as_mut_slice());
-        preload_sram(config, script, &mut sram, xmask);
+        crate::sim::sram_preload::preload(config, script, &mut sram, xmask);
 
         let (peripherals, bus_lanes) = HostPeripherals::new(
             aig,

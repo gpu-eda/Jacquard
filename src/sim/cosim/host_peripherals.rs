@@ -5,8 +5,8 @@
 //! state as `[input | output]`, with `state_size` words in each half.
 
 use super::{
-    build_bus_trace, checkpoint, BusTraceLane, BusTracePositions, FlashDebug, FlashState,
-    GpioMapping, RasterBuffers, BUS_TRACE_MAX_ADR_BITS, BUS_TRACE_MAX_DAT_BITS,
+    build_bus_trace, checkpoint, clear_bit, set_bit, BusTraceLane, BusTracePositions, FlashDebug,
+    FlashState, GpioMapping, RasterBuffers, BUS_TRACE_MAX_ADR_BITS, BUS_TRACE_MAX_DAT_BITS,
 };
 use crate::aig::AIG;
 use crate::flatten::FlattenedScriptV1;
@@ -50,11 +50,20 @@ impl UartDecoderState {
     }
 }
 
+/// Read an output bit. A position of `u32::MAX`, for a pin that isn't there, reads 0.
+fn read_output(state: &[u32], state_size: usize, pos: u32) -> u32 {
+    if pos == u32::MAX {
+        0
+    } else {
+        (state[state_size + (pos >> 5) as usize] >> (pos & 31)) & 1
+    }
+}
+
 /// One CPU-side QSPI memory instance.
 ///
 /// Each configured memory gets its own `CppSpiFlash` (the host build of
 /// `csrc/peripherals/qspi_memory.h`, so the same state machine the GPU runs)
-/// with its own backing buffer and resolved pin positions. `run_edges` steps
+/// with its own backing buffer and resolved pin positions. `step_models` steps
 /// every instance independently, so two memories with different firmware read
 /// back independent data.
 struct Flash {
@@ -126,16 +135,10 @@ fn apply_flash_din_gated(
         if pos == 0xFFFFFFFF {
             continue;
         }
-        let word_idx = (pos >> 5) as usize;
-        let bit_mask = 1u32 << (pos & 31);
-        if (d_i >> i) & 1 != 0 {
-            state[word_idx] |= bit_mask;
-        } else {
-            state[word_idx] &= !bit_mask;
-        }
+        set_bit(state, pos, (d_i >> i) & 1);
         // Driven ⇒ known: clear the X-mask so a shared MISO bit isn't X-seeded.
         if xmask_off != 0 {
-            state[xmask_off + word_idx] &= !bit_mask;
+            clear_bit(&mut state[xmask_off..], pos);
         }
     }
 }
@@ -279,13 +282,7 @@ impl HostPeripherals {
     /// Step the memories and the raster sinks by one edge, from the outputs.
     pub(super) fn step_models(&mut self, state: &[u32], state_size: usize) {
         for inst in &mut self.flashes {
-            let read_out = |pos: u32| -> u32 {
-                if pos == 0xFFFFFFFF {
-                    0
-                } else {
-                    (state[state_size + (pos >> 5) as usize] >> (pos & 31)) & 1
-                }
-            };
+            let read_out = |pos| read_output(state, state_size, pos);
             let clk = read_out(inst.clk_out_pos);
             let csn = read_out(inst.csn_out_pos);
             let mut d_out = 0u8;
@@ -307,11 +304,7 @@ impl HostPeripherals {
         // states[state_size + (pos>>5)] >> (pos&31) & 1; pos==u32::MAX → 0.
         for (ui, cfg) in self.uart_configs.iter().enumerate() {
             let cycles_per_bit = cfg.cycles_per_bit;
-            let tx = if cfg.tx_out_pos != u32::MAX {
-                (state[state_size + (cfg.tx_out_pos >> 5) as usize] >> (cfg.tx_out_pos & 31)) & 1
-            } else {
-                0
-            };
+            let tx = read_output(state, state_size, cfg.tx_out_pos);
 
             let us = &mut self.uart_states[ui];
             let cycle = us.current_cycle;
@@ -376,13 +369,7 @@ impl HostPeripherals {
             let btick = self.bus_current_tick;
             let prev = self.bus_prev_gate;
             let mut new_gate = 0u32;
-            let read_out = |pos: u32| -> u32 {
-                if pos != u32::MAX {
-                    (state[state_size + (pos >> 5) as usize] >> (pos & 31)) & 1
-                } else {
-                    0
-                }
-            };
+            let read_out = |pos| read_output(state, state_size, pos);
             for (b, bp) in self.bus_positions.iter().enumerate() {
                 let gate = if bp.protocol_apb3 {
                     let sel = read_out(bp.sel_pos);

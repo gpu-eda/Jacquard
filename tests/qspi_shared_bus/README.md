@@ -10,7 +10,7 @@ the shared bus.
 
 The point: a **deselected** flash must present high-Z on the shared MISO. If it
 drives (the pre-fix behaviour), it clobbers the selected flash's read data —
-`gpu_apply_flash_din` / `CpuBackend::apply_flash_din_gated` iterate every
+`gpu_apply_flash_din` / `HostPeripherals::apply_flash_din` iterate every
 instance, so the last-iterated (often deselected) memory wins. The fix gates the
 MISO injection on selection (`prev_csn` low). Flash A holds `0xA1`, flash B
 holds `0xB2`; distinct reads prove no clobbering.

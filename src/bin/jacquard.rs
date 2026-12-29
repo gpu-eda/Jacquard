@@ -143,12 +143,9 @@ enum SimBackend {
 }
 
 impl CosimArgs {
-    /// As [`SimArgs::unsupported_on_cpu`].
-    fn unsupported_on_cpu(
-        &self,
-        config: &jacquard::testbench::TestbenchConfig,
-    ) -> Vec<&'static str> {
-        [
+    /// As [`SimArgs::refuse_unsupported_on_cpu`].
+    fn refuse_unsupported_on_cpu(&self, config: &jacquard::testbench::TestbenchConfig) {
+        refuse_on_cpu(&[
             (self.xprop, "--xprop"),
             (self.timing_ir.is_some(), "--timing-ir"),
             (self.checkpoint_out.is_some(), "--checkpoint-out"),
@@ -157,18 +154,15 @@ impl CosimArgs {
             (self.check_with_cpu, "--check-with-cpu"),
             (self.gpu_profile, "--gpu-profile"),
             (!config.reg_init.is_empty(), "reg_init in the config"),
-        ]
-        .into_iter()
-        .filter_map(|(given, name)| given.then_some(name))
-        .collect()
+        ]);
     }
 }
 
 impl SimArgs {
-    /// Options that the compiled CPU backend can't honour yet. Ignoring one would
-    /// make a run look checked when it wasn't.
-    fn unsupported_on_cpu(&self) -> Vec<&'static str> {
-        [
+    /// Stop if given an option that the compiled CPU backend can't honour yet.
+    /// Ignoring one would make a run look checked when it wasn't.
+    fn refuse_unsupported_on_cpu(&self) {
+        refuse_on_cpu(&[
             (self.xprop, "--xprop"),
             (self.timed, "--timed"),
             (self.sdf.is_some(), "--sdf"),
@@ -181,10 +175,18 @@ impl SimArgs {
                 self.liberty.is_some() && !self.enable_timing,
                 "--liberty without --enable-timing",
             ),
-        ]
-        .into_iter()
-        .filter_map(|(given, name)| given.then_some(name))
-        .collect()
+        ]);
+    }
+}
+
+/// Stop, naming the options that were given, if any were.
+fn refuse_on_cpu(options: &[(bool, &str)]) {
+    let given: Vec<_> = options.iter().filter(|o| o.0).map(|o| o.1).collect();
+    if !given.is_empty() {
+        usage_error(format_args!(
+            "--backend cpu doesn't support {}",
+            given.join(", ")
+        ));
     }
 }
 
@@ -759,13 +761,7 @@ fn cmd_sim(args: SimArgs) {
 
     let on_cpu = args.backend == SimBackend::Cpu;
     if on_cpu {
-        let unsupported = args.unsupported_on_cpu();
-        if !unsupported.is_empty() {
-            usage_error(format_args!(
-                "--backend cpu doesn't support {}",
-                unsupported.join(", ")
-            ));
-        }
+        args.refuse_unsupported_on_cpu();
     } else if !cfg!(any(feature = "metal", feature = "cuda", feature = "hip")) {
         usage_error(format_args!(
             "this binary was built without GPU support. Use --backend cpu, or build with:\n\
@@ -2166,13 +2162,7 @@ fn cmd_cosim(args: CosimArgs) {
 
         let on_cpu = args.backend == SimBackend::Cpu;
         if on_cpu {
-            let unsupported = args.unsupported_on_cpu(&config);
-            if !unsupported.is_empty() {
-                usage_error(format_args!(
-                    "--backend cpu doesn't support {}",
-                    unsupported.join(", ")
-                ));
-            }
+            args.refuse_unsupported_on_cpu(&config);
         }
 
         // The positional netlist argument always wins; config.netlist_path
