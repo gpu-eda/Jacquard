@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-0f247f58.js";
+            window.path_to_searchindex_js = "../searchindex-6bf67ec9.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-09022055.js"></script>
@@ -405,8 +405,7 @@ per-partition control fields at fixed indices, plus the write-out hook table tha
 maps each thread to the boomerang stage+position where it captures its output); a
 <strong>global-read permutation</strong> that gathers each thread’s input bits from the state
 buffer; the <strong>boomerang sections</strong> (per stage, the shuffle permutation plus the
-<code>xora</code>/<code>xorb</code>/<code>orb</code> AND-gate flags, with a padding slot reused to carry per-gate
-gate-delay picoseconds for timing runs); and the <strong>global write-out</strong> that commits
+<code>xora</code>/<code>xorb</code>/<code>orb</code> AND-gate flags and an unused padding slot); and the <strong>global write-out</strong> that commits
 results, SRAM ports, and output duplicates back to the state buffer. The metadata
 index layout is the load-bearing contract between <code>flatten.rs</code> and every kernel.</p>
 <p>The global-read permutation carries one subtle cross-backend detail. A read’s word
@@ -427,18 +426,20 @@ it. A CPU reference kernel (<code>--check-with-cpu</code>) evaluates the same sc
 and is the cross-backend equivalence oracle. Every backend is expected to produce
 identical results on the same design, and that equivalence is checked in CI.</p>
 <h2 id="kernel-variants"><a class="header" href="#kernel-variants">Kernel variants</a></h2>
-<p>The simulation kernel has two compile-time switches
-(<a href="decisions/0029-specialised-kernels-for-timing-and-x.html">Decision 0029</a>). <code>TIMING</code> tracks arrival
-times and checks setup and hold. <code>XPROP</code> carries X-masks. A run gets a kernel with only the work it
-needs:</p>
+<p>The simulation kernel has one compile-time switch, <code>XPROP</code>, which carries X-masks
+(<a href="decisions/0029-specialised-kernels-for-timing-and-x.html">Decision 0029</a>). A run without
+X-propagation gets a kernel without that work:</p>
 <ul>
-<li><strong>CUDA and HIP</strong> build all four combinations from template parameters. The launchers choose one
-with <code>SELECT_KERNEL</code>. <code>TIMING</code> follows from the launch arguments, so no caller can leave it out.</li>
-<li><strong>Metal</strong> uses function constants. <code>src/sim/metal_kernel.rs</code> builds the one pipeline a run needs,
+<li><strong>CUDA and HIP</strong> build both versions from a template parameter. The launchers choose one with
+<code>SELECT_KERNEL</code>.</li>
+<li><strong>Metal</strong> uses a function constant. <code>src/sim/metal_kernel.rs</code> builds the one pipeline a run needs,
 for both <code>sim</code> and <code>cosim</code>.</li>
 </ul>
-<p><code>scripts/ci/kernel_variant_check.sh</code> checks on each GPU that the four agree on values, X and
-violations, and compares arrival times with reference files.</p>
+<p>Timing needs no switch. The host computes arrival times
+(<a href="decisions/0031-arrival-times-computed-once.html">Decision 0031</a>), and the kernel only compares
+changed flops with two bit masks per state word when a run asks for violations.</p>
+<p><code>scripts/ci/kernel_variant_check.sh</code> checks on each GPU that the two versions agree on values, that a
+timing report changes nothing, and that the violations and arrival times are the expected ones.</p>
 <h2 id="selective-x-propagation"><a class="header" href="#selective-x-propagation">Selective X-propagation</a></h2>
 <p>By default the engine is two-state: uninitialised DFF and SRAM outputs resolve to 0,
 which hides init bugs and causes false mismatches against four-state RTL simulators.
@@ -510,6 +511,8 @@ hypergraph partitioning, and the <code>FlattenedScriptV1</code> format.</li>
 X-propagation: partition-level four-state simulation behind <code>--xprop</code>.</li>
 <li><a href="decisions/0029-specialised-kernels-for-timing-and-x.html">Decision 0029</a> — kernels specialised for
 timing and X-propagation.</li>
+<li><a href="decisions/0031-arrival-times-computed-once.html">Decision 0031</a> — arrival times are computed on
+the host, which left X-propagation as the only switch.</li>
 </ul>
 
                     </main>

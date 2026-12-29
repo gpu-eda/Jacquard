@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-0f247f58.js";
+            window.path_to_searchindex_js = "../searchindex-6bf67ec9.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-09022055.js"></script>
@@ -184,12 +184,11 @@ decision records linked from each section; the not-yet-built work is under
 <a href="#implementation-status">Implementation status</a>. Present tense means “true
 today”; if a claim here is stale, the code moved and this doc didn’t.</em></p>
 <p>Jacquard’s timing story has two halves. Getting a number is the <a href="simulation-engine.html">simulation
-engine</a>’s job: per-gate delays ride the boomerang’s
-arrival propagation and come out as setup/hold reports. Trusting that number is
-this doc’s job — where the delays come from, how they’re validated, and what
+engine</a>’s job: it reports a violation when a flop with a
+failing path captures a new value. Trusting that number is this doc’s job — where the delays come from, how they’re validated, and what
 they mean. Static timing analysis (STA) is a solved problem; Jacquard doesn’t
 re-solve it. It treats an existing STA tool as ground truth and builds a
-narrow, auditable pipe from that tool’s output into the GPU kernel. The accuracy
+narrow, auditable pipe from that tool’s output into a run. The accuracy
 tolerances and validation requirements this pipe must meet are the
 <a href="../timing-correctness.html">Timing Correctness Requirements</a> contract.</p>
 <h2 id="opensta-as-the-oracle-and-the-only-sta-path"><a class="header" href="#opensta-as-the-oracle-and-the-only-sta-path">OpenSTA as the oracle and the only STA path</a></h2>
@@ -225,9 +224,8 @@ corpus’s manifest is still empty. <a href="decisions/0005-opensta-vendoring-an
 <p>Everything OpenSTA computes for a design reaches Jacquard through one
 channel: the <strong>timing IR</strong>, a schema-versioned FlatBuffers format with a JSON
 sidecar for CI diffs and human inspection. <code>opensta-to-ir</code> is the producer;
-<code>flatten.rs::load_timing_from_ir</code> is the consumer, turning per-cell arcs into
-the <code>PackedDelay</code> (rise/fall picoseconds) and <code>DFFConstraint</code> (setup/hold)
-structures the simulation engine bakes into its script. The IR is
+<code>PathTiming::from_ir</code> in <code>src/path_timing.rs</code> is the consumer. It uses the cell
+arcs, wire delays, clock arrivals and setup/hold times. The IR is
 multi-corner natively — values are min/typ/max across a declared PVT corner
 set, selectable at sim time via <code>--timing-corner</code> — and every arc carries
 provenance (<code>asserted</code> from the input file, <code>computed</code> by OpenSTA, or
@@ -250,7 +248,7 @@ behind <code>--liberty</code>, for libraries without a descriptor.
 SDF directly now consumes timing IR instead, which is what makes OpenSTA a
 <strong>required runtime dependency</strong> for any timing-aware flow, not just a CI
 concern: <code>jacquard sim --sdf &lt;path&gt;</code> and the standalone <code>opensta-to-ir</code> tool
-both subprocess OpenSTA to produce the IR that <code>flatten.rs</code> then loads.</p>
+both subprocess OpenSTA to produce the IR that <code>src/path_timing.rs</code> then loads.</p>
 <p>OpenSTA’s own <code>read_verilog</code> accepts only structural Verilog — cell
 instantiations and bare-net assigns, no RTL operators or bit-selects. Some
 flows wrap a clean post-P&amp;R netlist in a thin RTL shim (an active-low OEB
@@ -264,18 +262,15 @@ but is missing the hundreds of thousands of P&amp;R-inserted cells the SDF
 actually references, and OpenSTA quietly drops SDF entries whose endpoints
 aren’t in the loaded design. Picking the right netlist stays the caller’s
 job. <a href="decisions/0009-opensta-verilog-reader-inputs.html">Decision 0009</a>.</p>
-<p>Once the IR is loaded, <code>flatten.rs</code> overlays it on the AIG: each cell’s
-delay lands on the AIG pin it drives, and <code>inject_timing_to_script</code> bakes
-that value into the <a href="simulation-engine.html#the-flattened-script">flattened script</a>’s
-per-gate padding slot as picoseconds the kernel reads directly during
-boomerang reduction. <code>DFFConstraint</code> values become the per-word setup/hold
-check the kernel runs at each cycle boundary. See
-<a href="../timing-simulation.html"><code>../timing-simulation.md</code></a> for the full mechanics
-of that propagation, including the three independent sources of conservative
-overestimate in today’s packed-32 model (max-of-rise/fall per cell, max wire
-delay across a cell’s input pins, max arrival across the 32 signals sharing
-a thread) — the model never under-reports a violation, which is what setup
-checking needs, at the cost of some false positives.</p>
+<p>Once the IR is loaded, <code>src/path_timing.rs</code> computes the earliest and latest
+arrival at every pin, and the slack of every flop. It works on the netlist rather
+than the AIG, because the AIG merges buffers and inverters into the gates they
+drive. That would lose which branch a hold buffer is on. The kernel gets only two
+bit masks per state word: the flops that fail setup, and those that fail hold. It
+reports one when its value changes.
+<a href="decisions/0031-arrival-times-computed-once.html">Decision 0031</a>.</p>
+<p><a href="../timing-simulation.html"><code>../timing-simulation.md</code></a> has the formulas, what the model
+leaves out, and a comparison with OpenSTA on two designs.</p>
 <h2 id="structured-output"><a class="header" href="#structured-output">Structured output</a></h2>
 <p>Getting a timing number out of a run used to mean grepping stderr for a
 state-word index. Symbolic violation messages now name the hierarchical
@@ -296,12 +291,12 @@ strips RTL wrapper modules automatically; it cannot detect a
 wrong-design-stage substitution, since a synthesis netlist and a P&amp;R
 netlist can share a module name while differing by orders of magnitude in
 cell count. <a href="decisions/0009-opensta-verilog-reader-inputs.html">Decision 0009</a>.</li>
-<li><strong>The timing model is conservative, not exact.</strong> Rise/fall collapse, max
-wire delay per cell, and max arrival per packed thread all push arrival
-times up, never down. See <a href="../timing-simulation.html"><code>../timing-simulation.md</code></a>.</li>
-<li><strong>Timed (arrival-annotated) cosim runs on Metal only</strong>, and the structured
-<code>--timing-report</code> JSON is <code>sim</code>-only; the <a href="cosim-runtime.html">cosim runtime</a>
-hasn’t wired either through yet.</li>
+<li><strong>The timing model is conservative, with one exception.</strong> Not telling rise
+from fall makes setup slack lower than OpenSTA’s. Paths between rising-edge
+and falling-edge flops are the exception: they get a whole clock period, so
+setup violations on them are missed. See <a href="../timing-simulation.html"><code>../timing-simulation.md</code></a>.</li>
+<li><strong>Violation checks and <code>--timing-report</code> are <code>sim</code>-only.</strong> Timed VCDs work in
+<code>cosim</code> on every backend.</li>
 <li><strong>Synchronous, edge-triggered logic only</strong>, inherited from the
 <a href="simulation-engine.html#constraints">simulation engine</a> — there’s no timing
 model for a level-sensitive latch or asynchronous sequential feedback to
@@ -314,22 +309,21 @@ only sanctioned integration path. <a href="decisions/0006-sdf-preprocessing-mode
 <p>Built and in use: OpenSTA as the sole out-of-process STA oracle; the
 FlatBuffers + JSON timing IR with multi-corner support and provenance
 tagging; the <code>opensta-to-ir</code> subprocess path (both pre-converted <code>--timing-ir</code>
-and live <code>sim --sdf</code>); the structural-Verilog wrapper filter; per-gate delay
-and per-DFF setup/hold injection into the flattened script; GPU-side
-setup/hold violation detection on Metal, CUDA, and HIP for <code>sim</code>; and the
+and live <code>sim --sdf</code>); the structural-Verilog wrapper filter; arrival times
+and slack per flop on the host; setup/hold violation reports on Metal, CUDA, and
+HIP for <code>sim</code>; and the
 structured output surface (symbolic violations, <code>--timing-report</code>,
 <code>--timing-summary</code>, worst-slack ranking) for those same three backends.
-Pillar B (per-DFF clock-tree skew via a <code>ClockArrival</code> IR table, folded into
-the setup/hold check) is also landed, ahead of its own roadmap’s schedule.</p>
+Pillar B (clock-tree skew via a <code>ClockArrival</code> IR table, at both ends of a path)
+and wire delay per receiver, which is half of Pillar C Tier 1, have also landed.</p>
 <p>Decided but not yet built:</p>
 <ul>
 <li><strong>Native Rust SDF→IR converter</strong> (Phase 3), which would remove the
 OpenSTA subprocess from the shipped runtime entirely. No longer
 release-gating; deferred indefinitely until bandwidth or commercial demand
 reopens it. <a href="decisions/0006-sdf-preprocessing-model.html">Decision 0006</a>.</li>
-<li><strong><code>cosim</code>’s structured timing report and timed simulation on
-CPU/CUDA/HIP.</strong> Today only Metal cosim carries arrival annotations, and
-none of the <code>--timing-report</code>/<code>--timing-summary</code> surface reaches <code>cosim</code>
+<li><strong><code>cosim</code>’s violation checks and structured timing report.</strong> None of the
+<code>--timing-report</code>/<code>--timing-summary</code> surface reaches <code>cosim</code>
 (<a href="https://github.com/gpu-eda/Jacquard/issues/247">#247</a>).
 <a href="decisions/0008-structured-timing-output.html">Decision 0008</a>.</li>
 <li><strong>The cell-model IR follow-ups</strong> (Decision 0019). The descriptor path is
@@ -337,9 +331,8 @@ built; the remaining literal and per-PDK code paths are
 <a href="https://github.com/gpu-eda/Jacquard/issues/246">#246</a>.
 <a href="decisions/0019-cell-model-ir.html">Decision 0019</a>.</li>
 <li><strong>The timing-model fidelity roadmap</strong> (Decision 0007) — Accepted, partly
-built. Of its three pillars, only Pillar B (clock-tree skew, above) has
-landed. Still open: Pillar C Tier 1 (per-receiver wire delay,
-<a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>), Pillar A (dynamic per-gate delay, δ(T), gated on per-cell
+built. Pillar B has landed. Still open: the other half of Pillar C Tier 1, separate
+rise and fall delays (<a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>), Pillar A (dynamic per-gate delay, δ(T), gated on per-cell
 SPICE characterisation and explicitly scheduled after Pillars B and C),
 and Pillar C Tiers 2–3 (inter-partition wire delay, NoC-aware partitioning
 hints). Sequencing is in the decision.</li>
@@ -372,6 +365,9 @@ and design-stage responsibilities sit.</li>
 <li><a href="decisions/0019-cell-model-ir.html">Decision 0019</a> — Accepted (partial): a
 generated cell-model IR unifying per-cell-type logic, classification, and L4
 timing characterization, replacing the runtime Liberty parse.</li>
+<li><a href="decisions/0031-arrival-times-computed-once.html">Decision 0031</a> — arrival times
+are computed once on the host, and the kernel reports when a failing flop’s
+value changes.</li>
 <li><a href="decisions/0007-timing-model-fidelity-roadmap.html">Decision 0007</a> —
 Accepted (partial): the three-pillar roadmap (dynamic delay, clock-tree skew, wire
 delay at scale) for closing the accuracy gap with an event-driven

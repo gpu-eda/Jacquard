@@ -633,7 +633,7 @@
 <a href=#633 id=633 data-nosnippet>633</a>                restore: <span class="prelude-val">None</span>,
 <a href=#634 id=634 data-nosnippet>634</a>                edge_skipping,
 <a href=#635 id=635 data-nosnippet>635</a>            };
-<a href=#636 id=636 data-nosnippet>636</a>            run_cosim_cpu(<span class="kw-2">&amp;mut </span>design, <span class="kw-2">&amp;</span>config, <span class="kw-2">&amp;</span>opts, <span class="kw-2">&amp;</span><span class="prelude-val">None</span>);
+<a href=#636 id=636 data-nosnippet>636</a>            run_cosim_cpu(<span class="kw-2">&amp;mut </span>design, <span class="kw-2">&amp;</span>config, <span class="kw-2">&amp;</span>opts);
 <a href=#637 id=637 data-nosnippet>637</a>            std::fs::read(out.join(<span class="string">"design_state.bin"</span>)).unwrap()
 <a href=#638 id=638 data-nosnippet>638</a>        };
 <a href=#639 id=639 data-nosnippet>639</a>        <span class="kw">let </span>full = final_state(EdgeSkipping::Off);

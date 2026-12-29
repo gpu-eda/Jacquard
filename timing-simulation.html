@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-0f247f58.js";
+            window.path_to_searchindex_js = "searchindex-6bf67ec9.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-09022055.js"></script>
@@ -182,7 +182,7 @@
 <blockquote>
 <p><strong>See also:</strong> <a href="timing-correctness.html"><code>timing-correctness.md</code></a> — forward-looking validation contract and timing IR requirements (in progress). The document below describes current behaviour.</p>
 </blockquote>
-<p>This document explains GEM’s boomerang evaluation architecture and how timing simulation with per-gate delays can be implemented efficiently on GPU.</p>
+<p>This document explains the boomerang evaluation that Jacquard inherits from GEM, and how Jacquard adds timing to it.</p>
 <h2 id="current-status-what-ships-today"><a class="header" href="#current-status-what-ships-today">Current status (what ships today)</a></h2>
 <p>Phase 1 closed 2026-05-02; see <a href="plans/archive/post-phase-0-roadmap.html"><code>plans/archive/post-phase-0-roadmap.md</code></a>.</p>
 <div class="table-wrapper">
@@ -193,7 +193,7 @@
 <tbody>
 <tr><td>Liberty parsing</td><td>✅</td></tr>
 <tr><td>SDF back-annotation via <code>opensta-to-ir</code></td><td>✅</td></tr>
-<tr><td>Per-DFF clock-arrival folding (Pillar B Stages 1+2)</td><td>✅</td></tr>
+<tr><td>Clock arrival at each flop, for launch and capture</td><td>✅</td></tr>
 <tr><td>GPU-side setup/hold violation detection</td><td>✅ Metal, CUDA, HIP (<code>sim</code>); the <code>cosim</code> path is a follow-up</td></tr>
 <tr><td><strong>Symbolic violation messages</strong> (<code>top/cpu/regs[7][bit 22] [word=42]</code>)</td><td>✅ Metal, CUDA, HIP (<code>sim</code>)</td></tr>
 <tr><td><strong><code>--timing-report &lt;path.json&gt;</code></strong> structured end-of-run report</td><td>✅ Metal, CUDA, HIP (<code>sim</code>); not yet wired for <code>cosim</code></td></tr>
@@ -201,7 +201,8 @@
 <tr><td>OpenSTA detection + version check</td><td>✅</td></tr>
 <tr><td>Multi-corner timing IR (<code>--timing-corner &lt;name&gt;</code>)</td><td>✅</td></tr>
 <tr><td><code>--sdf-corner</code> (min/typ/max selection from one SDF)</td><td>⚠ One corner at a time</td></tr>
-<tr><td>Per-receiver wire delay (Pillar C Tier 1)</td><td>❌ Phase 2 (blocked on Decision 0007)</td></tr>
+<tr><td>Per-receiver wire delay</td><td>✅</td></tr>
+<tr><td>Separate rise and fall delays (<a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>)</td><td>❌</td></tr>
 </tbody>
 </table>
 </div>
@@ -222,8 +223,8 @@ and the host drives one launch per (cycle, stage) instead. See
 each. The distinction still matters when reading a green tick: it is what hid
 <a href="https://github.com/gpu-eda/Jacquard/issues/203">#203</a> — an out-of-bounds read
 that nvcc silently truncated back into range, so CUDA and HIP-over-CUDA were
-accidentally <em>correct</em> while ROCm faulted. Arrival/violation arithmetic itself
-is host-side Rust (#195) and therefore backend-independent.</p>
+accidentally <em>correct</em> while ROCm faulted. Arrival and slack are
+computed in host-side Rust and don’t depend on the backend.</p>
 <p>See <a href="timing-violations.html"><code>timing-violations.md</code></a> for the full violation-output
 interface and <a href="why-jacquard.html"><code>why-jacquard.md</code></a> for positioning.</p>
 <h2 id="background-the-simulation-challenge"><a class="header" href="#background-the-simulation-challenge">Background: The Simulation Challenge</a></h2>
@@ -360,368 +361,81 @@ After:   [----unused----] [T128][T129]...[T255]
 }
 </code></pre>
 <p>This is the “return” part of the boomerang - results flow back from intermediate levels.</p>
-<h2 id="timing-simulation-approaches"><a class="header" href="#timing-simulation-approaches">Timing Simulation Approaches</a></h2>
-<h3 id="approach-comparison"><a class="header" href="#approach-comparison">Approach Comparison</a></h3>
+<h2 id="how-timing-works"><a class="header" href="#how-timing-works">How timing works</a></h2>
+<p>Delays don’t depend on simulated values in Jacquard’s model, so neither do arrival times.
+<code>src/path_timing.rs</code> therefore computes them once, on the host, when timing is loaded
+(<a href="architecture/decisions/0031-arrival-times-computed-once.html">Decision 0031</a>). The GPU never adds
+up delays. It only has to say when a flop with a failing path captures a new value.</p>
+<h3 id="arrival-times"><a class="header" href="#arrival-times">Arrival times</a></h3>
+<p>For every pin in the netlist, Jacquard finds the earliest and the latest time after the clock edge
+that a change can reach it:</p>
+<ul>
+<li><strong>Launch.</strong> A path starts at a flop or RAM output, at that cell’s own clock arrival plus its
+clock-to-Q or read delay.</li>
+<li><strong>Gates and wires.</strong> Each gate adds the delay from the input pin in question, and each wire adds
+the delay to the pin in question. Buffers and inverters count on the branch they’re on.</li>
+<li><strong>Capture.</strong> A path ends at a flop’s data input, and is measured against that flop’s own clock
+arrival.</li>
+</ul>
+<p>For each flop, with times in picoseconds:</p>
+<pre><code>setup slack = clock period + capture clock (earliest) - latest arrival - setup time
+hold slack  = earliest arrival - capture clock (latest) - hold time
+</code></pre>
+<p><code>--clock-period &lt;ps&gt;</code> sets the period. Without it, Jacquard checks against 25,000 ps and warns.</p>
+<h3 id="violations"><a class="header" href="#violations">Violations</a></h3>
+<p>The flops whose slack is negative are known before the run starts, and Jacquard logs how many there
+are. They go to the kernel as two bit masks per state word. When a flop in a mask captures a value
+that differs from the one it held, the kernel reports the word and the bits. The host adds the flop’s
+name, arrival, constraint and slack from its table.</p>
+<p>So path delays are static, as in any static timing analysis. The stimulus decides which failing paths
+get used, and when. A flop that captures the value it already holds isn’t reported, because the
+failure would make no difference.</p>
+<h3 id="--timed-output"><a class="header" href="#--timed-output"><code>--timed</code> output</a></h3>
+<p>Each output, and each net traced with <code>--trace-signals</code>, changes at its latest arrival after the
+clock edge. An output driven by a flop changes at that flop’s clock-to-Q. Outputs that only depend on
+inputs change on the edge.</p>
+<h2 id="what-the-model-leaves-out"><a class="header" href="#what-the-model-leaves-out">What the model leaves out</a></h2>
+<ul>
+<li><strong>Rise and fall aren’t told apart.</strong> A gate’s latest delay is the slower of the two and its earliest
+is the faster. A long path through inverting gates is therefore reported as slower than it is.</li>
+<li><strong>Glitches aren’t modelled.</strong> If a late signal glitches and settles back to the value the flop
+already held, nothing is reported.</li>
+<li><strong>Every path gets one clock period.</strong> A path from a rising-edge flop to a falling-edge one really
+has half a period. Jacquard misses setup violations on it, and can report hold violations that
+aren’t there. A design with several clocks is checked against one period for all of them.</li>
+<li><strong>Paths from inputs aren’t checked,</strong> because nothing says when an input changes. OpenSTA does the
+same without input delays.</li>
+<li><strong>Reset recovery and removal aren’t checked.</strong></li>
+<li><strong>Common clock path pessimism isn’t removed.</strong></li>
+</ul>
+<h2 id="how-close-it-is-to-opensta"><a class="header" href="#how-close-it-is-to-opensta">How close it is to OpenSTA</a></h2>
+<p>This compares each flop’s slack with OpenSTA’s, from the same delays. Negative differences are on the
+safe side.</p>
 <div class="table-wrapper">
 <table>
 <thead>
-<tr><th>Approach</th><th>Parallelism</th><th>Memory</th><th>Accuracy</th><th>GPU Fit</th></tr>
+<tr><th>Design</th><th>Flops</th><th>Setup, median</th><th>Setup, worst</th><th>Hold, median</th><th>Hold, worst</th></tr>
 </thead>
 <tbody>
-<tr><td>Event-driven</td><td>Poor (serial queue)</td><td>Low</td><td>Exact</td><td>Bad</td></tr>
-<tr><td>Time-wheel</td><td>Medium</td><td>High</td><td>Configurable</td><td>Medium</td></tr>
-<tr><td><strong>Levelized</strong></td><td><strong>Excellent</strong></td><td><strong>Low</strong></td><td><strong>Conservative</strong></td><td><strong>Best</strong></td></tr>
-<tr><td>Oblivious</td><td>Maximum</td><td>Very High</td><td>Exact</td><td>Wasteful</td></tr>
+<tr><td>MCU SoC, SKY130, 25 ns</td><td>3,740</td><td>-1,816 ps</td><td>-3,986 ps</td><td>-2 ps</td><td>-372 ps</td></tr>
+<tr><td>JTAG debug module, GF180, 40 ns</td><td>342</td><td>-265 ps</td><td>-701 ps</td><td>-103 ps</td><td>-321 ps</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="recommended-levelized-with-delay-accumulation"><a class="header" href="#recommended-levelized-with-delay-accumulation">Recommended: Levelized with Delay Accumulation</a></h3>
-<p>This approach piggybacks on the existing boomerang structure with minimal changes.</p>
-<h4 id="data-structure-addition"><a class="header" href="#data-structure-addition">Data Structure Addition</a></h4>
-<pre><code class="language-cpp">// Add to shared memory (256 bytes additional)
-__shared__ u8 shared_arrival[256];  // One arrival time per thread position
-</code></pre>
-<p>Each thread position stores a single 8-bit arrival time representing the <strong>maximum arrival across all 32 bits</strong> in that position.</p>
-<h4 id="modified-and-gate-evaluation"><a class="header" href="#modified-and-gate-evaluation">Modified AND Gate Evaluation</a></h4>
-<pre><code class="language-cpp">// Current (value only):
-u32 ret = (hier_input_a ^ xora) &amp; ((hier_input_b ^ xorb) | orb);
-shared_state[threadIdx.x] = ret;
-
-// With timing (add ~4 instructions):
-u32 ret = (hier_input_a ^ xora) &amp; ((hier_input_b ^ xorb) | orb);
-shared_state[threadIdx.x] = ret;
-
-u8 arr_a = shared_arrival[threadIdx.x - offset_a];
-u8 arr_b = shared_arrival[threadIdx.x - offset_b];
-u8 arr_ret = min(max(arr_a, arr_b) + GATE_DELAY, 255);  // Saturating add
-shared_arrival[threadIdx.x] = arr_ret;
-</code></pre>
-<h4 id="complexity-analysis"><a class="header" href="#complexity-analysis">Complexity Analysis</a></h4>
-<ul>
-<li><strong>Same number of kernel launches</strong> as zero-delay simulation</li>
-<li><strong>O(levels × cycles)</strong> - identical to current</li>
-<li><strong>~256 bytes additional shared memory</strong> per partition</li>
-<li><strong>Estimated 10-20% performance overhead</strong></li>
-</ul>
-<h2 id="the-approximation-trade-off"><a class="header" href="#the-approximation-trade-off">The Approximation Trade-off</a></h2>
-<h3 id="what-we-track"><a class="header" href="#what-we-track">What We Track</a></h3>
-<p>One arrival time per thread position (256 values) instead of per signal (8192 values).</p>
-<h3 id="implications"><a class="header" href="#implications">Implications</a></h3>
-<p>If thread position 50 contains signals A, B, C with different true arrivals:</p>
-<pre><code>Signal A: 15ps (shortest path)
-Signal B: 23ps (longest path)
-Signal C: 8ps  (medium path)
-</code></pre>
-<p>We store only: <code>arrival[50] = 23ps</code> (the maximum).</p>
-<h3 id="why-this-works"><a class="header" href="#why-this-works">Why This Works</a></h3>
-<ol>
-<li><strong>Conservative</strong>: We might report false violations, but never miss real ones</li>
-<li><strong>Correlated signals</strong>: Signals at the same thread position are often topologically nearby with similar timing</li>
-<li><strong>Endpoint focus</strong>: We ultimately only care about arrivals at DFF D inputs</li>
-</ol>
-<h3 id="when-full-accuracy-is-needed"><a class="header" href="#when-full-accuracy-is-needed">When Full Accuracy is Needed</a></h3>
-<p>For bit-accurate timing, you would need:</p>
-<pre><code class="language-cpp">// 8KB additional shared memory (may exceed limits)
-__shared__ u8 shared_arrival[256][32];  // Per-bit arrivals
-</code></pre>
-<p>This is feasible but significantly increases memory pressure and computation.</p>
-<h2 id="implementation-phases"><a class="header" href="#implementation-phases">Implementation Phases</a></h2>
-<h3 id="phase-1-cpu-timing-analysis-completed"><a class="header" href="#phase-1-cpu-timing-analysis-completed">Phase 1: CPU Timing Analysis (Completed)</a></h3>
-<ul>
-<li>Liberty parser for delay extraction</li>
-<li>Static timing analysis on AIG</li>
-<li>CPU reference simulation with delays</li>
-<li>Timing violation detection</li>
-</ul>
-<h3 id="phase-2-hybrid-gpucpu-completed"><a class="header" href="#phase-2-hybrid-gpucpu-completed">Phase 2: Hybrid GPU+CPU (Completed)</a></h3>
-<ul>
-<li>GPU performs zero-delay value simulation</li>
-<li>CPU performs timing analysis on results</li>
-<li>Validates infrastructure without kernel changes</li>
-</ul>
-<h3 id="phase-3-gpu-arrival-tracking-completed"><a class="header" href="#phase-3-gpu-arrival-tracking-completed">Phase 3: GPU Arrival Tracking (Completed)</a></h3>
-<ul>
-<li>Added <code>shared_arrival[256]</code> (u16) to Metal and CUDA kernels</li>
-<li>Arrivals tracked during boomerang reduction at all hierarchy levels</li>
-<li>Per-gate delays injected via script padding slots from SDF data</li>
-<li>DFF timing constraint checking at cycle boundaries (setup/hold)</li>
-<li>Timing-aware VCD output (<code>--timed</code> flag)</li>
-<li>Validated against CVC reference simulator (88ps / 7.1% conservative overestimate)</li>
-</ul>
-<h3 id="phase-4-full-integration-partial"><a class="header" href="#phase-4-full-integration-partial">Phase 4: Full Integration (Partial)</a></h3>
-<ul>
-<li>Timing violation events via event buffer (completed)</li>
-<li>Per-cycle timing reports (completed)</li>
-<li>Integration with output VCD (completed via <code>--timed</code>)</li>
-<li>Timing-aware bit packing for reduced approximation error (future)</li>
-</ul>
-<h2 id="conservative-timing-model-sources-of-overestimation"><a class="header" href="#conservative-timing-model-sources-of-overestimation">Conservative Timing Model: Sources of Overestimation</a></h2>
-<p>Jacquard’s GPU timing is intentionally conservative — it may over-estimate arrival times
-but will never under-estimate them. This is important for setup violation detection:
-false positives are safe, false negatives would miss real bugs.</p>
-<p>There are three independent sources of conservatism, each adding to the overestimate:</p>
-<h3 id="source-1-maxrise-fall-per-cell"><a class="header" href="#source-1-maxrise-fall-per-cell">Source 1: max(rise, fall) per cell</a></h3>
-<p>The GPU kernel tracks a single u16 arrival per thread position. It cannot distinguish
-between rising and falling signal transitions because each thread processes 32 packed
-Boolean signals simultaneously — there’s no per-bit transition direction available.</p>
-<p><strong>How it works</strong>: For each cell, <code>inject_timing_to_script()</code> computes:</p>
-<pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
-</span><span class="boring">fn main() {
-</span>delay = max(gate_delays[pin].rise_ps, gate_delays[pin].fall_ps)
-<span class="boring">}</span></code></pre>
-<p><strong>Impact</strong>: For the SKY130 inv_chain test (16 inverters), rise delays average ~10ps
-larger than fall delays. In a real inverter chain, transitions alternate (rise→fall→rise),
-so half the cells use the smaller fall delay. Jacquard uses the larger rise delay for all.</p>
-<p><strong>Measured</strong>: 80ps overestimate on 1235ps (6.5%) for 16 inverters with ~10ps rise/fall
-asymmetry per cell.</p>
-<h3 id="source-2-max-wire-delay-across-all-input-pins"><a class="header" href="#source-2-max-wire-delay-across-all-input-pins">Source 2: max wire delay across all input pins</a></h3>
-<p>For multi-input cells (AND gates, MUXes), INTERCONNECT delays to different input pins
-may differ significantly. Jacquard takes the maximum across all input pins:</p>
-<pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
-</span><span class="boring">fn main() {
-</span>// wire_delays_per_cell: dest_cellid → max(all input wire delays)
-entry.rise_ps = entry.rise_ps.max(ic.delay.rise_ps);
-entry.fall_ps = entry.fall_ps.max(ic.delay.fall_ps);
-<span class="boring">}</span></code></pre>
-<p><strong>Impact</strong>: If an AND gate has input A arriving via a 10ps wire and input B via a
-200ps wire, Jacquard assigns 200ps to the cell regardless of which input is on the
-critical path. An event-driven simulator would correctly propagate the 10ps arrival
-on input A independently.</p>
-<p><strong>When this matters</strong>: Designs with highly asymmetric routing (e.g., one input is
-local, another crosses the chip). Well-routed designs typically have balanced wire
-delays to multi-input cells.</p>
-<h3 id="source-3-max-arrival-across-32-packed-signals-per-thread"><a class="header" href="#source-3-max-arrival-across-32-packed-signals-per-thread">Source 3: max arrival across 32 packed signals per thread</a></h3>
-<p>Each thread position holds 32 independent Boolean signals. Jacquard tracks one arrival
-per thread position (the maximum across all 32 signals):</p>
-<pre><code>Thread 50: [signal_A: 5ps, signal_B: 23ps, signal_C: 8ps, ...]
-Tracked:   arrival[50] = 23ps (max of all 32)
-</code></pre>
-<p><strong>Impact</strong>: If signals with very different timing are packed into the same thread,
-the fastest signals inherit the slowest signal’s arrival time.</p>
-<p><strong>Mitigation</strong>: The bit-packing algorithm can sort signals by estimated timing before
-assignment (see “Timing-Aware Bit Packing” section). This keeps similar-timing signals
-together, reducing the max approximation error.</p>
-<h3 id="combined-effect"><a class="header" href="#combined-effect">Combined Effect</a></h3>
-<p>These sources are multiplicative in the worst case. For the inv_chain test:</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Source</th><th>Contribution</th><th>Notes</th></tr>
-</thead>
-<tbody>
-<tr><td>max(rise, fall)</td><td>+80ps</td><td>8 inverters × 10ps asymmetry</td></tr>
-<tr><td>max wire delay</td><td>+8ps</td><td>8 wires × 1ps asymmetry</td></tr>
-<tr><td>max per thread</td><td>0ps</td><td>Only 1 signal per thread in this test</td></tr>
-<tr><td><strong>Total overestimate</strong></td><td><strong>88ps / 7.1%</strong></td><td>vs CVC transition-accurate result</td></tr>
-</tbody>
-</table>
-</div>
-<p>For larger designs with more routing asymmetry and denser bit packing, the combined
-overestimate could be larger. The bit-packing sort (Source 3) is the most actionable
-mitigation.</p>
-<h3 id="cvc-reference-validation"><a class="header" href="#cvc-reference-validation">CVC Reference Validation</a></h3>
-<p>The inv_chain design (2 DFFs + 16 SKY130 inverters) was validated against CVC
-(open-src-cvc), an event-driven Verilog simulator with native SDF back-annotation:</p>
-<pre><code>CVC:  clk_to_q=350ps  chain=885ps  total=1235ps  (transition-accurate)
-Jacquard: clk_to_q=350ps  chain=973ps  total=1323ps  (conservative max)
-Difference: 88ps (7.1% overestimate)
-</code></pre>
-<p>Both simulators agree on CLK→Q delay (350ps) because the DFF has a single output
-transition direction per clock edge. The chain delay differs because CVC tracks
-actual rise/fall polarity through each inverter.</p>
-<p><strong>To run the CVC comparison locally</strong>:</p>
-<pre><code class="language-bash">bash tests/timing_test/cvc/run_cvc.sh
-</code></pre>
-<p>Requires Docker (builds CVC from source on first run).</p>
-<h2 id="delay-data-encoding"><a class="header" href="#delay-data-encoding">Delay Data Encoding</a></h2>
-<h3 id="script-format"><a class="header" href="#script-format">Script Format</a></h3>
-<p>The existing boomerang section has padding that can store delay data:</p>
-<pre><code>Current format per thread per stage:
-  [xora: u32]
-  [xorb: u32]
-  [orb:  u32]
-  [padding: u32]  ← Can store delay here
-</code></pre>
-<h3 id="packeddelay-structure"><a class="header" href="#packeddelay-structure">PackedDelay Structure</a></h3>
-<pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
-</span><span class="boring">fn main() {
-</span>#[repr(C)]
-pub struct PackedDelay {
-    pub rise_ps: u16,  // Rising edge delay in picoseconds
-    pub fall_ps: u16,  // Falling edge delay in picoseconds
-}
-<span class="boring">}</span></code></pre>
-<p>For simplified timing, a single uniform delay constant can be used instead of per-gate delays.</p>
-<h2 id="timing-violation-detection"><a class="header" href="#timing-violation-detection">Timing Violation Detection</a></h2>
-<h3 id="at-each-cycle-boundary"><a class="header" href="#at-each-cycle-boundary">At Each Cycle Boundary</a></h3>
-<p>The GPU kernel checks timing constraints per state word (32 signals) after the boomerang evaluation completes. Arrivals and constraints use <strong>u16 picosecond</strong> values (range 0–65535 ps). Arithmetic is performed in <strong>u32</strong> to avoid overflow when summing arrival + setup:</p>
-<pre><code class="language-cpp">// After boomerang completes, before next cycle
-// arrival: u16 max accumulated delay for this 32-signal group
-// constraint_word: packed [setup_ps:16][hold_ps:16]
-u16 setup_ps = constraint_word &gt;&gt; 16;
-u16 hold_ps  = constraint_word &amp; 0xFFFF;
-
-// Setup check: skip when arrival == 0 (no data propagated, e.g. first cycle
-// or DFF with constant inputs)
-if (arrival &gt; 0 &amp;&amp; (u32)arrival + (u32)setup_ps &gt; clock_period_ps) {
-    int slack = (int)clock_period_ps - (int)arrival - (int)setup_ps;
-    write_event(event_buffer, EVENT_TYPE_SETUP_VIOLATION,
-                cycle, io_offset + threadIdx.x,
-                (u32)slack, (u32)arrival, (u32)setup_ps);
-}
-
-// Hold check: no arrival &gt; 0 guard (hold violations matter even at cycle 0)
-if ((u32)arrival &lt; (u32)hold_ps) {
-    int slack = (int)arrival - (int)hold_ps;
-    write_event(event_buffer, EVENT_TYPE_HOLD_VIOLATION,
-                cycle, io_offset + threadIdx.x,
-                (u32)slack, (u32)arrival, (u32)hold_ps);
-}
-</code></pre>
-<h3 id="event-buffer-integration"><a class="header" href="#event-buffer-integration">Event Buffer Integration</a></h3>
-<pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
-</span><span class="boring">fn main() {
-</span>pub enum EventType {
-    Stop = 0,
-    Finish = 1,
-    Display = 2,
-    AssertFail = 3,
-    SetupViolation = 4,   // Timing events
-    HoldViolation = 5,
-}
-<span class="boring">}</span></code></pre>
-<p>For full details on interpreting violation reports and tracing violations to source signals, see <a href="timing-violations.html">docs/timing-violations.md</a>.</p>
-<h2 id="timing-aware-bit-packing"><a class="header" href="#timing-aware-bit-packing">Timing-Aware Bit Packing</a></h2>
-<h3 id="the-problem"><a class="header" href="#the-problem">The Problem</a></h3>
-<p>Each thread position holds 32 signals packed into a u32. When tracking timing with one arrival value per thread position, we approximate all 32 signals as having the same arrival time (the maximum).</p>
-<p>This approximation is accurate when signals in the same thread have similar timing. But the default placement algorithm uses <strong>first-fit</strong> for bit assignment:</p>
-<pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
-</span><span class="boring">fn main() {
-</span>// Default: first available slot
-for i in 0..hier[selected_level].len() {
-    if hier[selected_level][i] == usize::MAX {
-        slot_at_level = i;  // First-fit, not timing-aware
-        break;
-    }
-}
-<span class="boring">}</span></code></pre>
-<p>This can result in signals with very different timing sharing a thread:</p>
-<pre><code>Thread 50 (accidental grouping):
-  bit 0: level 5,  ~5ps arrival
-  bit 1: level 12, ~12ps arrival  ← 7ps difference!
-  bit 2: level 6,  ~6ps arrival
-
-Thread 50 (timing-aware grouping):
-  bit 0: level 5, ~5ps arrival
-  bit 1: level 5, ~5ps arrival    ← similar timing
-  bit 2: level 6, ~6ps arrival
-</code></pre>
-<h3 id="current-timing-correlation"><a class="header" href="#current-timing-correlation">Current Timing Correlation</a></h3>
-<p>The placement algorithm already computes <strong>logic levels</strong>:</p>
-<pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
-</span><span class="boring">fn main() {
-</span>// Level = max(level of inputs) + 1
-level[node] = max(level[input_a], level[input_b]) + 1;
-<span class="boring">}</span></code></pre>
-<p>Logic level correlates with timing (more levels = more gate delays), but signals at the same level can still have different actual delays due to:</p>
-<ul>
-<li>Different gate types (AND2_00_0 vs AND2_11_1)</li>
-<li>Different wire loads</li>
-<li>Path reconvergence</li>
-</ul>
-<h3 id="solution-sort-by-timing-before-packing"><a class="header" href="#solution-sort-by-timing-before-packing">Solution: Sort by Timing Before Packing</a></h3>
-<p>Before assigning bit positions, sort signals by their estimated arrival time:</p>
-<pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
-</span><span class="boring">fn main() {
-</span>// Collect nodes at this level
-let mut nodes_to_place: Vec&lt;_&gt; = candidates
-    .filter(|n| level[n] == selected_level)
-    .collect();
-
-// Sort by arrival time (level as proxy, or actual timing if available)
-nodes_to_place.sort_by_key(|n| arrival_estimate[n]);
-
-// Place in sorted order - similar timing ends up in same thread
-for (slot, node) in nodes_to_place.iter().enumerate() {
-    place_bit(..., slot, *node);
-}
-<span class="boring">}</span></code></pre>
-<h3 id="alternative-approaches"><a class="header" href="#alternative-approaches">Alternative Approaches</a></h3>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Approach</th><th>Complexity</th><th>Effectiveness</th><th>When to Use</th></tr>
-</thead>
-<tbody>
-<tr><td><strong>Sort by timing</strong></td><td>Low</td><td>Good</td><td>Default choice</td></tr>
-<tr><td>Timing-aware partitioning</td><td>High</td><td>Best</td><td>Large designs</td></tr>
-<tr><td>Post-placement swapping</td><td>Medium</td><td>Good</td><td>Fine-tuning</td></tr>
-<tr><td>Timing bands</td><td>Low</td><td>Moderate</td><td>Simple heuristic</td></tr>
-</tbody>
-</table>
-</div>
-<h3 id="timing-bands"><a class="header" href="#timing-bands">Timing Bands</a></h3>
-<p>Group signals into arrival time bands:</p>
-<pre><code>Band 0: 0-10ps   → Threads 0-63
-Band 1: 10-20ps  → Threads 64-127
-Band 2: 20-30ps  → Threads 128-191
-Band 3: 30+ps    → Threads 192-255
-</code></pre>
-<h3 id="measuring-packing-quality"><a class="header" href="#measuring-packing-quality">Measuring Packing Quality</a></h3>
-<p>Diagnostic to measure timing variance per thread:</p>
-<pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
-</span><span class="boring">fn main() {
-</span>fn analyze_timing_packing(hier: &amp;Hierarchy, arrivals: &amp;[u64]) {
-    for thread in 0..256 {
-        let times: Vec&lt;_&gt; = get_bits_in_thread(hier, thread)
-            .map(|b| arrivals[b])
-            .collect();
-
-        let range = times.iter().max() - times.iter().min();
-        let variance = compute_variance(&amp;times);
-
-        if range &gt; threshold {
-            warn!("Thread {} has {}ps timing spread", thread, range);
-        }
-    }
-}
-<span class="boring">}</span></code></pre>
-<h3 id="impact-on-approximation-accuracy"><a class="header" href="#impact-on-approximation-accuracy">Impact on Approximation Accuracy</a></h3>
-<p>With timing-aware packing:</p>
-<ul>
-<li><strong>Reduced false positives</strong>: Fewer spurious timing violations from max approximation</li>
-<li><strong>Tighter bounds</strong>: Per-thread arrival closer to actual signal arrivals</li>
-<li><strong>Better critical path identification</strong>: Max arrival more accurately reflects true critical path</li>
-</ul>
-<h2 id="performance-expectations"><a class="header" href="#performance-expectations">Performance Expectations</a></h2>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Metric</th><th>Zero-Delay</th><th>With Timing</th></tr>
-</thead>
-<tbody>
-<tr><td>Kernel launches</td><td>N</td><td>N</td></tr>
-<tr><td>Shared memory</td><td>3KB</td><td>3.25KB</td></tr>
-<tr><td>Registers</td><td>~32</td><td>~36</td></tr>
-<tr><td>Instructions/gate</td><td>~5</td><td>~9</td></tr>
-<tr><td><strong>Estimated overhead</strong></td><td>-</td><td><strong>15-25%</strong></td></tr>
-</tbody>
-</table>
-</div>
-<p>The overhead is modest because:</p>
-<ol>
-<li>Timing operations are simple (max, add)</li>
-<li>Memory access pattern is identical</li>
-<li>No additional synchronization needed</li>
-<li>Same parallelism structure</li>
-</ol>
+<p>None of these flops has more slack in Jacquard than in OpenSTA, to within 1 ps. The JTAG design’s one
+falling-edge flop is left out, because of the half-period limit above.</p>
+<p>The setup figures show the cost of not telling rise from fall. The SoC’s paths are up to 80 gates
+long. OpenSTA finds 76 flops that fail setup and Jacquard finds 1,278, which include those 76. To
+confirm a failure, check its path in OpenSTA. For hold the two agree: both find 80 failing flops in the
+JTAG design and none in the SoC.</p>
+<p><code>scripts/compare_timing.py</code> compares a 16-inverter chain with CVC, an event-driven simulator, in CI.
+To run CVC locally, use <code>bash tests/timing_test/cvc/run_cvc.sh</code>. It needs Docker.</p>
 <h2 id="references"><a class="header" href="#references">References</a></h2>
 <ul>
-<li><code>src/pe.rs</code> - Partition executor and boomerang stage construction</li>
-<li><code>csrc/kernel_v1_impl.cuh</code> - GPU kernel implementation</li>
-<li><code>src/flatten.rs</code> - Script generation with timing data</li>
-<li><code>src/event_buffer.rs</code> - GPU→CPU event communication</li>
-<li><code>src/liberty_parser.rs</code> - Timing library parsing</li>
+<li><code>src/path_timing.rs</code> — arrival times, checks and violation masks</li>
+<li><code>src/event_buffer.rs</code> — turning the kernel’s reports into named violations</li>
+<li><code>src/liberty_parser.rs</code> — timing from a library</li>
+<li><a href="timing-violations.html"><code>timing-violations.md</code></a> — reading and tracing violation reports</li>
 </ul>
 
                     </main>

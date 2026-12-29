@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-0f247f58.js";
+            window.path_to_searchindex_js = "../searchindex-6bf67ec9.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-09022055.js"></script>
@@ -339,6 +339,20 @@ arrival times included. CI repeats the check on each GPU with <code>scripts/ci/k
 <p>On CUDA the binary grows from 53.3 to 55.2 MB, and a rebuild after a kernel change from 17 to
 19 seconds. HIP’s cost and speed weren’t measured. The launchers take one new argument, whether X
 is on, because the X-mask pointer is never null.</p>
+<p><strong>Arrival times moved to the host the same day</strong>
+(<a href="../architecture/decisions/0031-arrival-times-computed-once.html">Decision 0031</a>), to fix missed
+violations (<a href="https://github.com/gpu-eda/Jacquard/issues/281">#281</a>). <code>TIMING</code> is gone, so there are
+two variants. The decision left these points open:</p>
+<ul>
+<li>Arrivals are computed on the netlist, not the AIG. An AIG node carries the delay of every buffer
+folded into it, whichever branch the buffer is on, and hold checks need the branch.</li>
+<li>Launch and capture both use the flop’s own clock arrival.</li>
+<li>Rise and fall aren’t told apart, so setup is pessimistic on long paths. On the MCU SoC at 25 ns,
+OpenSTA finds 76 failing flops and Jacquard 1,278. Splitting them is
+<a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>.</li>
+<li>Paths between clock edges get a whole period, so setup violations on them are missed.</li>
+<li>Cosim had never reported its violations, so it no longer sends timing data to the GPU.</li>
+</ul>
 </li>
 <li>
 <p><strong>Read less script per stage.</strong> Each boomerang stage reads 20 KB whatever it holds. Leaving
@@ -543,6 +557,7 @@ netlists for depth and major-stage count against post-PnR.</li>
 <tr><td>Peripherals single-sourced in a portable C++ header; restricted Rust generates it later</td><td>3</td><td>Amends <a href="../architecture/decisions/0017-cosim-execution-model.html">Decision 0017</a> Tier 3</td></tr>
 <tr><td>Keep dependent dispatches on Metal; merge the small kernels; no multi-threadgroup persistent kernel</td><td>4</td><td><a href="../architecture/decisions/0026-metal-cosim-dependent-dispatches.html">Decision 0026</a>, Accepted (partial)</td></tr>
 <tr><td>Kernels specialised for timing and X-propagation</td><td>4</td><td><a href="../architecture/decisions/0029-specialised-kernels-for-timing-and-x.html">Decision 0029</a>, Accepted</td></tr>
+<tr><td>Arrival times computed once, on the host</td><td>4</td><td><a href="../architecture/decisions/0031-arrival-times-computed-once.html">Decision 0031</a>, Accepted</td></tr>
 <tr><td>A smaller script format, if the spike supports one</td><td>4</td><td>New record; amends <a href="../architecture/decisions/0015-boomerang-execution-model.html">Decision 0015</a></td></tr>
 <tr><td>Single-threadgroup persistent kernel, if built</td><td>4</td><td>New record</td></tr>
 <tr><td>Traces from checkpoints and replay; live consumers become GPU device models</td><td>5</td><td>New record; narrows <a href="../architecture/decisions/0022-flow-controlled-io.html">Decision 0022</a>’s per-tap projection to a fallback</td></tr>

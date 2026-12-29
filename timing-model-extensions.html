@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-0f247f58.js";
+            window.path_to_searchindex_js = "searchindex-6bf67ec9.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-09022055.js"></script>
@@ -188,7 +188,15 @@
 </ol>
 <p>All three share the same insight: the data the model needs is already in the TimingIR. The work is at the consumer layer (<code>flatten.rs</code>, <code>aig.rs</code>, the kernel arrival math), not the IR or the partitioner.</p>
 <hr>
-<h2 id="background--what-the-timing-pipeline-does-today"><a class="header" href="#background--what-the-timing-pipeline-does-today">Background — what the timing pipeline does today</a></h2>
+<blockquote>
+<p><strong>The pipeline below is the old one.</strong> Since
+<a href="architecture/decisions/0031-arrival-times-computed-once.html">Decision 0031</a> the host computes arrival
+times and the kernel doesn’t add up delays. Per-receiver wire delay and clock arrival at both ends of a
+path come with that. <a href="timing-simulation.html">Timing simulation</a> describes the current model. Dynamic
+delay (Part A) would now need an engine that can hold a value per signal, such as the
+<a href="architecture/decisions/0030-compiled-cpu-backend.html">CPU backend</a>.</p>
+</blockquote>
+<h2 id="background--the-timing-pipeline-when-this-was-written"><a class="header" href="#background--the-timing-pipeline-when-this-was-written">Background — the timing pipeline when this was written</a></h2>
 <pre><code>.sdf  ─┬─► opensta-to-ir ──► TimingIR (.jtir, FlatBuffers)
 .jtir ─┘                          │
                                   ▼

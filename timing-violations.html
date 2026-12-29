@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-0f247f58.js";
+            window.path_to_searchindex_js = "searchindex-6bf67ec9.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-09022055.js"></script>
@@ -182,10 +182,13 @@
 <blockquote>
 <p><strong>See also:</strong> <a href="timing-correctness.html"><code>timing-correctness.md</code></a> — forward-looking validation contract and timing IR requirements (in progress). The document below describes current behaviour.</p>
 </blockquote>
-<p>Guide to enabling, reading, and debugging setup/hold timing violations in GEM.</p>
+<p>Guide to enabling, reading, and debugging setup/hold timing violations in Jacquard.</p>
 <h2 id="overview"><a class="header" href="#overview">Overview</a></h2>
-<p>Setup and hold violations occur when data arrives too late (setup) or too early (hold) relative to the clock edge at a flip-flop. GEM checks for these violations during GPU simulation by tracking <strong>arrival times</strong> — the accumulated gate delay from primary inputs or DFF outputs through combinational logic to the next DFF data input.</p>
-<p><strong>Approximation model</strong>: GEM tracks one arrival time per 32-signal group (one GPU thread position). The arrival is the <strong>maximum</strong> across all 32 signals in the group. This is conservative: it may over-report violations but will never miss a real one. See <a href="#the-approximation-caveat">Reducing False Positives</a> for details.</p>
+<p>A setup violation is data that reaches a flop too late for the clock edge, and a hold violation is
+data that changes too soon after it. Jacquard works out before the run which flops have a path that
+fails either check. During the run it reports each time one of them captures a new value.</p>
+<p>Path delays are static. The stimulus only decides which failing flops capture something new, and in
+which cycle. <a href="timing-simulation.html">Timing simulation</a> describes the model and what it leaves out.</p>
 <h2 id="enabling-timing-checks"><a class="header" href="#enabling-timing-checks">Enabling Timing Checks</a></h2>
 <h3 id="prerequisites"><a class="header" href="#prerequisites">Prerequisites</a></h3>
 <ol>
@@ -201,28 +204,15 @@ ls my_build/6_final.sdf
 </code></pre>
 </li>
 <li>
-<p><strong>Run the simulator</strong> with <code>--sdf</code> and a clock period:</p>
-<p><strong>Metal (macOS)</strong>:</p>
+<p><strong>Run the simulator</strong> with <code>--sdf</code> and a clock period in picoseconds:</p>
 <pre><code class="language-bash">cargo run -r --features metal --bin jacquard -- sim \
     design.gv input.vcd output.vcd 1 \
     --sdf design.sdf \
-    --sdf-corner typ
+    --clock-period 1200 \
+    --timing-summary
 </code></pre>
-<p><strong>CUDA (NVIDIA)</strong>:</p>
-<pre><code class="language-bash">cargo run -r --features cuda --bin jacquard -- sim \
-    design.gv input.vcd output.vcd 8 \
-    --sdf design.sdf \
-    --sdf-corner typ \
-    --enable-timing \
-    --timing-clock-period 1200
-</code></pre>
-<p><strong>cosim (co-simulation)</strong>:</p>
-<pre><code class="language-bash">cargo run -r --features metal --bin jacquard -- cosim \
-    design.gv \
-    --config testbench.json \
-    --sdf design.sdf \
-    --sdf-corner typ
-</code></pre>
+<p>For NVIDIA use <code>--features cuda</code>, and for AMD <code>--features hip</code>. <code>cosim</code> doesn’t check for
+violations.</p>
 </li>
 </ol>
 <h3 id="cli-flags-reference"><a class="header" href="#cli-flags-reference">CLI Flags Reference</a></h3>
@@ -232,12 +222,11 @@ ls my_build/6_final.sdf
 <tr><th>Flag</th><th>Binary</th><th>Description</th></tr>
 </thead>
 <tbody>
-<tr><td><code>--sdf &lt;path&gt;</code></td><td>all</td><td>Path to SDF file with back-annotated delays</td></tr>
+<tr><td><code>--sdf &lt;path&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Path to SDF file with back-annotated delays</td></tr>
 <tr><td><code>--sdf-corner &lt;min|typ|max&gt;</code></td><td>all</td><td>Which SDF corner to use (default: <code>typ</code>)</td></tr>
 <tr><td><code>--sdf-debug</code></td><td>all</td><td>Print unmatched SDF instances for debugging</td></tr>
-<tr><td><code>--enable-timing</code></td><td><code>jacquard sim</code></td><td>Enable timing analysis (arrival + violation checks)</td></tr>
-<tr><td><code>--timing-clock-period &lt;ps&gt;</code></td><td><code>jacquard sim</code></td><td>Clock period in picoseconds (default: 1000)</td></tr>
-<tr><td><code>--timing-report-violations</code></td><td><code>jacquard sim</code></td><td>Report all violations, not just summary</td></tr>
+<tr><td><code>--clock-period &lt;ps&gt;</code></td><td><code>jacquard sim</code></td><td>Clock period that setup is checked against. Without it, Jacquard uses 25,000 ps and warns.</td></tr>
+<tr><td><code>--enable-timing</code></td><td><code>jacquard sim</code></td><td>Print a separate critical-path summary after the run, from library delays only. It doesn’t affect violation checks. <code>--timing-clock-period &lt;ps&gt;</code> and <code>--timing-report-violations</code> belong to it.</td></tr>
 <tr><td><code>--timing-report &lt;path.json&gt;</code></td><td><code>jacquard sim</code></td><td>Write a structured end-of-run JSON report (schema in <code>src/timing_report.rs</code>, Decision 0008).</td></tr>
 <tr><td><code>--timing-summary</code></td><td><code>jacquard sim</code></td><td>Print a human-readable text summary at end of run. Independent of <code>--timing-report</code>; both can be combined.</td></tr>
 <tr><td><code>--timing-report-max-violations &lt;N&gt;</code></td><td><code>jacquard sim</code></td><td>Cap on the per-cycle violations list in <code>--timing-report</code>. Default 100k. <code>0</code> = unbounded. Totals + worst-slack always reflect every event.</td></tr>
@@ -257,43 +246,27 @@ cargo run -r --features metal --bin jacquard -- sim \
 <h3 id="setup-violation-format"><a class="header" href="#setup-violation-format">Setup Violation Format</a></h3>
 <pre><code>[cycle 42] SETUP VIOLATION at top/cpu/regs[7][bit 22] [word=5]: arrival=900ps setup=200ps slack=-100ps
 </code></pre>
-<p>(WS-P1.1.a, 2026-05-02: state-word indices are now resolved to symbolic
-hierarchical signal names. The bare <code>[word=N]</code> suffix is preserved for
-grep compatibility. Words packing more than 4 DFFs truncate with a
-<code>+N more</code> suffix.)</p>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Field</th><th>Meaning</th></tr>
 </thead>
 <tbody>
-<tr><td><strong>cycle</strong></td><td>Simulation cycle where the violation occurred</td></tr>
-<tr><td><strong>word</strong></td><td>State word index — identifies a group of 32 DFF data inputs</td></tr>
-<tr><td><strong>arrival</strong></td><td>Maximum accumulated gate delay to this word’s signals (picoseconds)</td></tr>
-<tr><td><strong>setup</strong></td><td>DFF setup time constraint from SDF/Liberty (picoseconds)</td></tr>
-<tr><td><strong>slack</strong></td><td><code>clock_period - arrival - setup</code>. Negative = violation amount</td></tr>
+<tr><td><strong>cycle</strong></td><td>Simulation cycle where the flop captured</td></tr>
+<tr><td><strong>name</strong></td><td>The flop, then its bit and word in the simulation state</td></tr>
+<tr><td><strong>arrival</strong></td><td>Latest arrival at the flop’s data input, after its own clock edge (ps)</td></tr>
+<tr><td><strong>setup</strong></td><td>The flop’s setup time (ps)</td></tr>
+<tr><td><strong>slack</strong></td><td><code>clock period - arrival - setup</code>. Negative is the size of the violation</td></tr>
 </tbody>
 </table>
 </div>
 <h3 id="hold-violation-format"><a class="header" href="#hold-violation-format">Hold Violation Format</a></h3>
 <pre><code>[cycle 11] HOLD VIOLATION at top/cpu/state[bit 3] [word=3]: arrival=10ps hold=50ps slack=-40ps
 </code></pre>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Field</th><th>Meaning</th></tr>
-</thead>
-<tbody>
-<tr><td><strong>cycle</strong></td><td>Simulation cycle where the violation occurred</td></tr>
-<tr><td><strong>word</strong></td><td>State word index</td></tr>
-<tr><td><strong>arrival</strong></td><td>Accumulated gate delay to this word’s signals (picoseconds)</td></tr>
-<tr><td><strong>hold</strong></td><td>DFF hold time constraint from SDF/Liberty (picoseconds)</td></tr>
-<tr><td><strong>slack</strong></td><td><code>arrival - hold</code>. Negative = violation amount</td></tr>
-</tbody>
-</table>
-</div>
+<p>Here <strong>arrival</strong> is the earliest arrival, <strong>hold</strong> is the flop’s hold time, and <strong>slack</strong> is
+<code>arrival - hold</code>.</p>
 <h3 id="summary-statistics"><a class="header" href="#summary-statistics">Summary Statistics</a></h3>
-<p>At the end of simulation, GEM prints totals:</p>
+<p>At the end of simulation, Jacquard prints totals:</p>
 <pre><code>Simulation complete: 1000 cycles, 5 setup violations, 0 hold violations
 </code></pre>
 <h3 id="text-summary---timing-summary"><a class="header" href="#text-summary---timing-summary">Text Summary (<code>--timing-summary</code>)</a></h3>
@@ -317,7 +290,7 @@ Worst slack:
   Hold:   -40ps  at top/cpu/state[bit 3] [word=12]  (cycle 91)
   Total negative: setup (TNS)=-620ps  hold (THS)=-80ps
 
-Top 2 by violation count (of 2 total words with violations):
+Top 2 by violation count (of 2 total flops with violations):
   top/cpu/regs[7][bit 22] [word=5] (5 violations): worst setup=-150ps hold=- arrival=950ps
   top/cpu/state[bit 3] [word=12] (2 violations): worst setup=- hold=-40ps arrival=10ps
 </code></pre>
@@ -349,7 +322,7 @@ the major). Sample at <code>tests/timing_ir/sample_reports/two_violations.json</
 authoritative type definitions in <code>src/timing_report.rs</code>.</p>
 <p>Top-level shape:</p>
 <pre><code class="language-json">{
-  "schema_version": "1.0.0",
+  "schema_version": "1.3.0",
   "metadata": { "design": "...", "cycles_run": 1000, "clock_period_ps": 1000, "...": "..." },
   "stats": { "setup_violations": 5, "hold_violations": 0, "events_dropped": 0 },
   "violations": [
@@ -366,15 +339,15 @@ authoritative type definitions in <code>src/timing_report.rs</code>.</p>
   }
 }
 </code></pre>
-<p><code>per_word</code> is sorted by total violation count desc, then by word_id.
+<p><code>per_word</code> has a row for each flop that failed, sorted by total violation count desc,
+then by word_id. Flops that share a state word have a row each, told apart by <code>site</code>.
 <code>worst_slack.setup</code> / <code>.hold</code> are top-10 by closest-to-violation slack
 (most negative first). Caveats:</p>
 <ul>
-<li>The “even when no violation occurred” half of WS-P1.1.d (per-DFF
-closest-to-violation tracking when the design never tripped a
-violation) needs GPU-side near-miss instrumentation and is not in
-v1.0.0; for now, <code>worst_slack</code> is populated only from actual violation
-events.</li>
+<li><code>worst_slack</code> only covers violations that happened. A failing flop that never
+captured a new value isn’t in it.</li>
+<li>CUDA and HIP keep at most 1,024 events per run, and each event is one state
+word in one cycle. <code>stats.events_dropped</code> counts the rest.</li>
 <li><code>--timing-report</code> is wired on all three <code>sim</code> backends (Metal, CUDA,
 HIP). The <code>cosim</code> path does not yet route runtime violations through
 <code>process_events</code> — bringing it in is independent plumbing.</li>
@@ -387,24 +360,9 @@ every observed event; only the per-cycle list is bounded.
 because the cap was reached.</li>
 </ul>
 <h2 id="tracing-violations-to-source-signals"><a class="header" href="#tracing-violations-to-source-signals">Tracing Violations to Source Signals</a></h2>
-<p>When you see a violation on a specific word, follow this workflow to identify the offending signals and their logic cone.</p>
-<h3 id="1-get-the-word-index"><a class="header" href="#1-get-the-word-index">1. Get the Word Index</a></h3>
-<p>From the log: <code>word 5</code> means state word index 5.</p>
-<h3 id="2-map-word-to-dff-signals"><a class="header" href="#2-map-word-to-dff-signals">2. Map Word to DFF Signals</a></h3>
-<p>Each word covers 32 bits of state. The DFFs in that word have <code>data_state_pos / 32 == word_index</code>. To find which DFFs:</p>
-<ul>
-<li>
-<p>Look at the <code>dff_constraints</code> entries in the <code>FlattenedScriptV1</code>:</p>
-<pre><code>dff_constraints entries where data_state_pos / 32 == 5
-→ cell_id values → netlist cell names
-</code></pre>
-</li>
-<li>
-<p>In <code>gpu_sim</code>, violations are logged with word IDs that map directly to the <code>output_map</code> positions. Each word covers bit positions <code>word * 32</code> through <code>word * 32 + 31</code>.</p>
-</li>
-</ul>
-<h3 id="3-trace-backwards-with-netlist_graph"><a class="header" href="#3-trace-backwards-with-netlist_graph">3. Trace Backwards with netlist_graph</a></h3>
-<p>Use the <a href="../scripts/netlist_graph/">netlist_graph tool</a> to trace the combinational logic cone feeding the DFF. After <code>uv sync --group dev</code>, the <code>netlist-graph</code> console script is on the workspace’s <code>uv run</code> path — no <code>cd</code> required:</p>
+<p>The message names the flop, so start from its data pin. Use the
+<a href="../scripts/netlist_graph/">netlist_graph tool</a> to see the logic that feeds it. After
+<code>uv sync --group dev</code>, <code>uv run netlist-graph</code> works from anywhere in the repo.</p>
 <pre><code class="language-bash"># Find the DFF data input driver chain
 uv run netlist-graph drivers design.v "dff_name.D" -d 10
 
@@ -412,30 +370,20 @@ uv run netlist-graph drivers design.v "dff_name.D" -d 10
 uv run netlist-graph search design.v "dff_out*"
 </code></pre>
 <p>Discovered signal names can be passed directly into <code>jacquard sim --trace-signals &lt;file&gt;</code> / <code>jacquard cosim --trace-signals &lt;file&gt;</code> (one name per line) to surface them in the output VCD alongside top-level IO.</p>
-<h3 id="4-detailed-timing-analysis-with-cvc"><a class="header" href="#4-detailed-timing-analysis-with-cvc">4. Detailed Timing Analysis with CVC</a></h3>
-<p>For per-signal accuracy (no 32-signal approximation), use CVC (open-src-cvc) with SDF back-annotation:</p>
-<pre><code class="language-bash"># Run CVC with SDF timing
-cvc64 +typdelays tb.v design.v
-./cvcsim
+<p>To see the failing path gate by gate, ask OpenSTA for it with the same netlist, SDF and constraints:</p>
+<pre><code class="language-tcl">report_checks -path_delay max -to dff_name/D -format full_clock_expanded
 </code></pre>
-<p>CVC provides event-driven simulation with full SDF support (IOPATH + INTERCONNECT delays), allowing you to pinpoint exactly which path is critical.</p>
-<h2 id="the-approximation-caveat"><a class="header" href="#the-approximation-caveat">The Approximation Caveat</a></h2>
-<p>GEM tracks <strong>one arrival time per 32-signal group</strong> (one GPU thread position). The tracked value is the maximum arrival across all 32 signals in that thread. This means:</p>
-<ul>
-<li><strong>Conservative</strong>: If any signal in the group has a long path, the arrival for the entire group reflects that worst case. Violations may be reported for signals that individually meet timing.</li>
-<li><strong>Never misses real violations</strong>: A real violation always results in a reported violation (the max is &gt;= any individual signal’s arrival).</li>
-</ul>
-<h3 id="reducing-false-positives"><a class="header" href="#reducing-false-positives">Reducing False Positives</a></h3>
-<p>If a violation is reported but you suspect it’s a false positive from the approximation:</p>
-<ol>
-<li><strong>Use CVC</strong> for per-signal accuracy (see <a href="#4-detailed-timing-analysis-with-cvc">Detailed Timing Analysis with CVC</a> above).</li>
-<li><strong>Timing-aware bit packing</strong> groups signals with similar arrival times into the same thread, reducing the approximation error. See <code>docs/timing-simulation.md</code> § “Timing-Aware Bit Packing” for details.</li>
-</ol>
+<p>Use <code>-path_delay min</code> for hold. Jacquard’s setup slack can be lower than OpenSTA’s, because Jacquard
+doesn’t tell rising delays from falling ones. OpenSTA’s is the one to trust.</p>
 <h2 id="common-scenarios"><a class="header" href="#common-scenarios">Common Scenarios</a></h2>
-<p><strong>Setup violations on many words, same cycle</strong>: The clock period is likely too tight for the design. The combinational logic depth exceeds what can settle in one clock period. Try increasing the clock period.</p>
-<p><strong>Setup violation on a single word</strong>: A critical path through one specific logic cone. Use <code>netlist_graph drivers</code> to trace the path and identify the bottleneck.</p>
-<p><strong>Hold violation</strong>: Rare with SKY130 process (negative hold times clamp to 0 in the SDF). If seen, the design likely has minimum-delay paths that are too short. Check for direct connections between DFF outputs and nearby DFF inputs with minimal combinational logic.</p>
-<p><strong>Violations only on first cycle</strong>: The <code>arrival &gt; 0</code> guard in the GPU kernel skips setup checks when arrival is zero (meaning no data has propagated through combinational logic yet). If you see violations on cycle 0, they are hold violations — setup violations on cycle 0 are suppressed by design.</p>
+<p><strong>Setup violations on many flops</strong>: The clock period is probably too short. Check that
+<code>--clock-period</code> matches your design.</p>
+<p><strong>Setup violation on one flop</strong>: One long path. Find it with OpenSTA as above.</p>
+<p><strong>Hold violations everywhere</strong>: Check that the timing data has the clock arrival at each flop. An SDF
+converted without an SDC that defines the clock has none, and Jacquard then assumes that every flop
+sees the clock at the same moment.</p>
+<p><strong>A path that OpenSTA fails isn’t reported</strong>: The stimulus may never have made that flop capture a new
+value. Jacquard logs the number of failing flops when it loads the timing.</p>
 
                     </main>
 
