@@ -225,9 +225,24 @@ in the three small kernels, and about 8 µs in the rest of the stage kernels. St
   took the C64 from 33.5 to 32.0 µs/edge, with identical output
   ([Results](#dispatch-cost-on-the-c64-2026-12-27)). It should use Phase 3's shared
   peripheral code.
+
+  **Built 2026-12-29**, UART and bus trace included. µs per edge, on the C64 with edge skipping
+  and on the small `dual_uart` fixture, which evaluates every edge:
+
+  | | Separate kernels | Merged, all peripherals compiled in | Merged, only those in use |
+  |---|---|---|---|
+  | C64, M4 Pro, raster sink | 20.0–20.3 | 19.7–20.0 | 18.7–18.8 |
+  | C64, M2, raster sink | 35.9 | not measured | 34.7 |
+  | C64, M2, no raster sink | 33.9 | 34.6 | 32.9 |
+  | `dual_uart`, M4 Pro | 14.6–14.9 | not measured | 11.3–11.5 |
+
+  On the C64 the saving is smaller than the prototype's 1.6–1.8 µs because skipping has since halved the
+  edges that have dispatches to merge.
 - **Cut the small kernels' own work.** About 5 µs/edge remains after merging.
   `state_prep` copies the whole output state into the input state on every edge, so
-  that copy is the first thing to examine.
+  that copy is the first thing to examine. **Examined 2026-12-29:** the copy isn't worth pursuing.
+  Leaving it out altogether saves 0.8 µs per edge on the M2, and copying four words at a time
+  saves nothing.
 - **Cut the stage kernels' fixed cost.** The 8 µs outside the stage loop covers launch,
   global reads, SRAM access and writeout. It needs its own breakdown.
 - **Cut the per-stage latency.** Fewer barriers per stage, and a gather that
@@ -402,7 +417,7 @@ Each lands as a Proposed record before the code that implements it.
 | Decision | Phase | Form |
 |---|---|---|
 | Peripherals single-sourced in a portable C++ header; restricted Rust generates it later | 3 | Amends [Decision 0017](../architecture/decisions/0017-cosim-execution-model.md) Tier 3 |
-| Keep dependent dispatches on Metal; merge the small kernels; no multi-threadgroup persistent kernel | 4 | [Decision 0026](../architecture/decisions/0026-metal-cosim-dependent-dispatches.md), Accepted (partial) |
+| Keep dependent dispatches on Metal; merge the small kernels; no multi-threadgroup persistent kernel | 4 | [Decision 0026](../architecture/decisions/0026-metal-cosim-dependent-dispatches.md), Accepted |
 | Kernels specialised for timing and X-propagation | 4 | [Decision 0029](../architecture/decisions/0029-specialised-kernels-for-timing-and-x.md), Accepted |
 | Arrival times computed once, on the host | 4 | [Decision 0031](../architecture/decisions/0031-arrival-times-computed-once.md), Accepted |
 | A smaller script format, if the spike supports one | 4 | New record; amends [Decision 0015](../architecture/decisions/0015-boomerang-execution-model.md) |

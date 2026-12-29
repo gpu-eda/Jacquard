@@ -1,6 +1,6 @@
 # Decision 0026 — Metal cosim keeps per-stage dispatches
 
-**Status:** Accepted (partial)
+**Status:** Accepted
 
 **Current architecture:** [Cosim runtime](../cosim-runtime.md#batch-dispatch).
 
@@ -86,5 +86,10 @@ details are in the [throughput plan](../../plans/small-design-cosim-throughput.m
 
 - **Implemented:** the dependent dispatches, in `encode_and_commit_gpu_batch`
   (`src/sim/cosim/metal.rs`).
-- **Not built:** merging the small kernels, which is Phase 4 of the
-  [throughput plan](../../plans/small-design-cosim-throughput.md).
+- **Implemented 2026-12-29:** the merged kernel, `gpu_between_edges` in `csrc/kernel_v1.metal`,
+  UART and bus trace included. The last edge of a batch keeps the separate kernels, because
+  the CPU can change the state before the next one.
+- **Learned in building it:** merged with the UART, bus-trace and raster code always present, it was
+  0.6 µs per edge slower than the separate kernels on an M2. So it is compiled for each run
+  without the peripherals that the run doesn't use. The
+  [throughput plan](../../plans/small-design-cosim-throughput.md) has the measurements.

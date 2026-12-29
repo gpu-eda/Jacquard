@@ -48,6 +48,9 @@ inline VectorRead4 read_vec4(device const u32* base, uint idx) {
 // through the partitions that need them, and that work is compiled out without it.
 // The host sets it, in src/sim/metal_kernel.rs.
 constant bool XPROP [[function_constant(0)]];
+// What gpu_between_edges has to do. Code that a run doesn't use slows it down.
+constant bool HAS_IO_STEP [[function_constant(1)]];  // a UART or bus trace
+constant bool HAS_RASTER [[function_constant(2)]];
 
 // Core simulation block function
 // This is called by each threadgroup to simulate one block
@@ -617,11 +620,11 @@ struct StatePrepParams {
 
 // ── state_prep: copy output→input and apply bit ops ──────────────────────
 
-kernel void state_prep(
-    device u32* states [[buffer(0)]],
-    constant StatePrepParams& params [[buffer(1)]],
-    constant BitOp* ops [[buffer(2)]],
-    uint tid [[thread_position_in_threadgroup]]
+static inline void prepare_edge(
+    device u32* states,
+    constant StatePrepParams& params,
+    constant BitOp* ops,
+    uint tid
 ) {
     u32 state_size = params.state_size;
 
@@ -655,20 +658,28 @@ kernel void state_prep(
     }
 }
 
+kernel void state_prep(
+    device u32* states [[buffer(0)]],
+    constant StatePrepParams& params [[buffer(1)]],
+    constant BitOp* ops [[buffer(2)]],
+    uint tid [[thread_position_in_threadgroup]]
+) {
+    prepare_edge(states, params, ops, tid);
+}
+
 // ── GPU-side Flash + UART IO Models ──────────────────────────────────────────
 //
 // These kernels move SPI flash and UART decoding entirely to the GPU,
 // eliminating the per-tick CPU round-trip that was the simulation bottleneck.
 //
-// Per-tick pipeline (all GPU, no CPU interaction):
-//   state_prep(fall) -> gpu_apply_flash_din -> simulate×N (fall)
-//   -> gpu_model_step (sees SPI CLK after falling edge)
-//   -> state_prep(rise) -> gpu_apply_flash_din -> simulate×N (rise)
-//   -> gpu_model_step (sees SPI CLK after rising edge)
-//   -> gpu_io_step (UART + bus trace)
-//   [repeat × K ticks]
+// Per-batch pipeline (all GPU, no CPU interaction):
+//   state_prep -> gpu_apply_flash_din                    (first edge's inputs)
+//   -> simulate×N -> gpu_between_edges                   (every edge but the last)
+//   -> simulate×N -> gpu_model_step -> gpu_io_step       (last edge)
 //   -> signal(batch_done)
 //   CPU: drain UART channel + bus trace
+// gpu_between_edges does the model and I/O steps of the edge that has just run,
+// then prepares the next edge's inputs, in one dispatch (Decision 0026).
 //
 // Flash runs TWICE per tick: the SPI CLK
 // passes through clock gating (Q = sys_CLK & EN_latch), so the flash sees
@@ -683,7 +694,7 @@ kernel void state_prep(
 #include "peripherals/model_step.h"
 
 // gpu_apply_flash_din: drive each selected memory's MISO nibble (FlashState.d_i)
-// into the input state. Runs after each state_prep, before simulate.
+// into the input state. Runs after state_prep, for the first edge of a batch.
 kernel void gpu_apply_flash_din(
     device u32* states [[buffer(0)]],
     device const FlashState* flash_state [[buffer(1)]],
@@ -696,7 +707,7 @@ kernel void gpu_apply_flash_din(
 
 // gpu_model_step: step the memories and the raster sinks for this edge and the
 // `n_skipped` edges after it, which change no flop and aren't simulated
-// (Decision 0028). Runs after each simulated edge. Dispatched with one thread.
+// (Decision 0028). Runs after the last edge of a batch. Dispatched with one thread.
 kernel void gpu_model_step(
     device u32* states [[buffer(0)]],
     device FlashState* flash_state [[buffer(1)]],
@@ -709,7 +720,7 @@ kernel void gpu_model_step(
     device uchar* raster_pixels [[buffer(8)]]
 ) {
     jq_model_step(states, flash_state, &params, flash_data, cone, n_skipped,
-                  raster_state, &raster_params, raster_pixels);
+                  raster_state, &raster_params, raster_pixels, true);
 }
 
 // ── UART Decoder State + Channel (ADR 0013: multi-instance) ─────────────────
@@ -846,19 +857,16 @@ struct BusTraceChannel {
 // Runs once per tick. Decodes UART TX bytes, captures bus transactions.
 // Single dispatch replaces both gpu_uart_step and gpu_wb_trace.
 
-kernel void gpu_io_step(
-    device u32* states [[buffer(0)]],
-    device UartDecoderState* uart_state [[buffer(1)]],
-    constant UartParams& uart_params [[buffer(2)]],
-    device UartChannel* uart_channel [[buffer(3)]],
-    device WbTraceChannel* wb_channel [[buffer(4)]],
-    constant WbTraceParams& wb_params [[buffer(5)]],
-    device BusTraceChannel* bus_channel [[buffer(6)]],
-    constant BusTraceParamsAll& bus_params [[buffer(7)]],
-    uint tid [[thread_position_in_threadgroup]]
+static inline void io_step(
+    device const u32* states,
+    device UartDecoderState* uart_state,
+    constant UartParams& uart_params,
+    device UartChannel* uart_channel,
+    device WbTraceChannel* wb_channel,
+    constant WbTraceParams& wb_params,
+    device BusTraceChannel* bus_channel,
+    constant BusTraceParamsAll& bus_params
 ) {
-    if (tid != 0) return;
-
     u32 state_size = uart_params.state_size;
 
     // Helper: read bit from output state
@@ -1031,6 +1039,68 @@ kernel void gpu_io_step(
     }
 
     #undef READ_OUT_BIT
+}
+
+kernel void gpu_io_step(
+    device const u32* states [[buffer(0)]],
+    device UartDecoderState* uart_state [[buffer(1)]],
+    constant UartParams& uart_params [[buffer(2)]],
+    device UartChannel* uart_channel [[buffer(3)]],
+    device WbTraceChannel* wb_channel [[buffer(4)]],
+    constant WbTraceParams& wb_params [[buffer(5)]],
+    device BusTraceChannel* bus_channel [[buffer(6)]],
+    constant BusTraceParamsAll& bus_params [[buffer(7)]],
+    uint tid [[thread_position_in_threadgroup]]
+) {
+    if (tid != 0) return;
+    io_step(states, uart_state, uart_params, uart_channel, wb_channel, wb_params,
+            bus_channel, bus_params);
+}
+
+// ── gpu_between_edges: everything between two edges, in one dispatch ─────────
+//
+// Steps the models and the I/O for the edge that has just been simulated, then
+// writes the next edge's inputs. A dependent dispatch costs about 1 us, so one
+// is cheaper than four (Decision 0026). It overwrites the edge's inputs, so a
+// snapshot of the edge has to be taken first.
+//
+// Buffers start at 9, clear of the other kernels' slots, so that a batch binds
+// them once. Only 25 to 27 change from edge to edge.
+
+kernel void gpu_between_edges(
+    device u32* states [[buffer(9)]],
+    device FlashState* flash_state [[buffer(10)]],
+    constant FlashDinParamsAll& flash_din_params [[buffer(11)]],
+    constant FlashModelParamsAll& flash_model_params [[buffer(12)]],
+    device uchar* flash_data [[buffer(13)]],
+    constant u32* cone [[buffer(14)]],
+    device RasterSinkState* raster_state [[buffer(15)]],
+    constant RasterSinkParamsAll& raster_params [[buffer(16)]],
+    device uchar* raster_pixels [[buffer(17)]],
+    device UartDecoderState* uart_state [[buffer(18)]],
+    constant UartParams& uart_params [[buffer(19)]],
+    device UartChannel* uart_channel [[buffer(20)]],
+    device WbTraceChannel* wb_channel [[buffer(21)]],
+    constant WbTraceParams& wb_params [[buffer(22)]],
+    device BusTraceChannel* bus_channel [[buffer(23)]],
+    constant BusTraceParamsAll& bus_params [[buffer(24)]],
+    constant StatePrepParams& next_prep [[buffer(25)]],
+    constant BitOp* next_ops [[buffer(26)]],
+    constant u32& n_skipped [[buffer(27)]],
+    uint tid [[thread_position_in_threadgroup]]
+) {
+    if (tid == 0) {
+        jq_model_step(states, flash_state, &flash_model_params, flash_data, cone,
+                      n_skipped, raster_state, &raster_params, raster_pixels, HAS_RASTER);
+        if (HAS_IO_STEP) {
+            io_step(states, uart_state, uart_params, uart_channel, wb_channel, wb_params,
+                    bus_channel, bus_params);
+        }
+    }
+    // Every thread copies output words, which the model step can write.
+    threadgroup_barrier(mem_flags::mem_device);
+    prepare_edge(states, next_prep, next_ops, tid);
+    if (tid == 0) jq_qspi_apply_din_all(states, flash_state, &flash_din_params);
 }
 
 // ── snapshot_copy: per-edge [input | output] state → VCD ring slot ──────────

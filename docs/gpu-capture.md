@@ -46,16 +46,19 @@ open /tmp/cosim.gputrace   # opens in Xcode's GPU debugger
 ## How it works
 
 The Metal backend commits **one command buffer per edge batch**
-(`MetalSimulator::encode_and_commit_gpu_batch`). Each batch encodes, for
-every edge in it, the full per-edge dispatch chain, all in one serial compute
-encoder:
+(`MetalSimulator::encode_and_commit_gpu_batch`). Each batch encodes its whole
+dispatch chain in one serial compute encoder:
 
 ```
-state_prep → apply_flash_din → simulate_v1_stage × N → flash_model_step → io_step → snapshot_copy
+first edge's inputs:     state_prep → gpu_apply_flash_din
+every edge but the last: simulate_v1_stage × N → snapshot_copy → gpu_between_edges
+last edge:               simulate_v1_stage × N → snapshot_copy → gpu_model_step → gpu_io_step
 ```
 
-`io_step` is left out when no UART, Wishbone trace or bus trace is configured,
-and `snapshot_copy` when no consumer reads the per-edge snapshot ring.
+`gpu_between_edges` steps the peripheral models for the edge that has just run
+and writes the next edge's inputs. `gpu_io_step` is left out when no UART,
+Wishbone trace or bus trace is configured, and `snapshot_copy` when no consumer
+reads the per-edge snapshot ring.
 
 Capture brackets an `MTLCaptureManager` scope (destination
 `GpuTraceDocument`, scoped to the simulator's command queue) around the

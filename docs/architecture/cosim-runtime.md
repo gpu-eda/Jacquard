@@ -86,12 +86,20 @@ per-edge coupling. This is the `force_single_edge` path; it is correct but slow,
 and it is the exception, not the norm. The why, and the measured batch-utilisation
 that justifies the fixed size, are in [Decision 0017](decisions/0017-cosim-execution-model.md).
 
+On Metal, one kernel does everything between two edges of a batch, because each dependent
+dispatch costs about 1 µs. `gpu_between_edges` steps the memories, raster sinks, UARTs and bus
+trace for the edge that has just run, then writes the next edge's inputs. It is compiled for each run
+without the peripherals that the run doesn't have. The first edge of a batch gets its inputs from
+separate kernels, and the last one leaves the state for the CPU
+([Decision 0026](decisions/0026-metal-cosim-dependent-dispatches.md)). CUDA and HIP launch the small
+kernels separately.
+
 ## Skipped edges
 
 In a design whose flops all use the rising edge, half of the scheduler edges change no
 flop. Cosim finds those edges at startup and doesn't evaluate the design for them. The
-memory models and raster sinks still need the pins that settle on such an edge. The kernel
-`gpu_model_step` of the edge before evaluates the logic behind those pins from the new flop
+memory models and raster sinks still need the pins that settle on such an edge. The model
+step of the edge before evaluates the logic behind those pins from the new flop
 values, then steps each model once more. On the C64 that logic is 57 AND gates out of 26,423.
 
 `src/sim/cosim/edge_skip.rs` holds the rules and builds the logic as a flat list of gates.
@@ -162,8 +170,7 @@ approach is [Decision 0023](decisions/0023-single-source-peripherals.md).
 [Raster sinks](../raster-sinks.md) follow the same pattern. `csrc/peripherals/raster_sink.h`
 assembles frames from a design's pixel outputs into a ring of eight buffers per sink, and
 `src/sim/cosim/raster_sink.rs` hands finished frames to a socket and a log between batches.
-`gpu_model_step` runs the memories and the sinks in one dispatch, from
-`csrc/peripherals/model_step.h`.
+`csrc/peripherals/model_step.h` steps the memories and the sinks together.
 
 With one source, cross-backend equivalence can't catch a bug in the QSPI model.
 `src/testbench/qspi_differential.rs` checks it instead: it drives the host build
@@ -288,9 +295,6 @@ Decided but not yet built:
   adaptive commit window replacing the fixed `BATCH_SIZE`, per-tap projection, a
   socket reactor, and a CPU→GPU input pipe. Proposed in
   [Decision 0022](decisions/0022-flow-controlled-io.md); nothing built.
-- **Merging the small Metal kernels into one dispatch**, so each edge has fewer
-  dependent dispatches.
-  [Decision 0026](decisions/0026-metal-cosim-dependent-dispatches.md).
 - **Tier 3 single-source peripherals** — one peripheral definition compiled to
   CPU and every GPU backend. [Decision 0017](decisions/0017-cosim-execution-model.md).
 - **Bus trace beyond APB3** — AHB-Lite/AHB5 decode and annotated-VCD output;
@@ -321,6 +325,6 @@ Scheduling for the larger items lives in
 - [Decision 0022](decisions/0022-flow-controlled-io.md) — flow-controlled I/O (proposed;
   the future of the batch boundary).
 - [Decision 0026](decisions/0026-metal-cosim-dependent-dispatches.md) — Metal keeps
-  dependent dispatches rather than a persistent kernel.
+  dependent dispatches rather than a persistent kernel, and merges the small ones.
 - [Decision 0028](decisions/0028-skip-edges-that-change-no-flop.md) — when cosim may skip
   an edge.

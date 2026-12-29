@@ -28,6 +28,10 @@ the public contracts in `docs/release-process.md` follow stricter rules).
   compiled without that work when a run doesn't use it. Per cycle, Rocket goes from 17.4 to 11.7 µs
   and NVDLA from 17.8 to 13.1 on an RTX 5060 Ti. The C64 tapeout's cosim goes from 24.6 to 19.7 µs
   per edge on an M4 Pro. Results are the same. See Decision 0029.
+- **Metal cosim runs its peripheral models and edge setup in one dispatch.** On the C64 tapeout this
+  takes a run with a raster sink from about 20.1 to 18.7 µs per edge on an M4 Pro, and from 35.9 to
+  34.7 on an M2. A small design with two UARTs goes from 14.6 to 11.3 on the M4 Pro. Results are the
+  same. See Decision 0026.
 - **Cosim skips edges that change no flop.** In a design whose flops all use one clock
   edge, cosim now evaluates only the logic behind the memory pins on the other one. It
   works this out from the netlist, logs what it skips or why it can't, and gives the same
