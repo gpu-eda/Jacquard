@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-c6be3196.js";
+            window.path_to_searchindex_js = "searchindex-0f247f58.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-09022055.js"></script>
@@ -6216,7 +6216,7 @@ current-state doc and the decisions behind it.</p>
 </thead>
 <tbody>
 <tr><td>Timing correctness</td><td><a href="#timing-correctness">timing-correctness</a></td><td>0001, 0002, 0005, 0006, 0008, 0009, 0019; roadmap 0007</td></tr>
-<tr><td>Simulation engine</td><td><a href="#simulation-engine">simulation-engine</a></td><td>0014, 0015, 0016</td></tr>
+<tr><td>Simulation engine</td><td><a href="#simulation-engine">simulation-engine</a></td><td>0014, 0015, 0016, 0029</td></tr>
 <tr><td>Cosim runtime</td><td><a href="#cosim-runtime">cosim-runtime</a></td><td>0012, 0013, 0017, 0022</td></tr>
 <tr><td>RTL on-ramp</td><td><a href="#rtl-on-ramp">rtl-onramp</a></td><td>0021</td></tr>
 <tr><td>PDK enablement</td><td><a href="#pdk-enablement">pdk-enablement</a></td><td>0004, 0010, 0011, 0019</td></tr>
@@ -6677,13 +6677,26 @@ a grid-wide barrier between stages, which needs cooperative launch; the
 it. A CPU reference kernel (<code>--check-with-cpu</code>) evaluates the same script bit-for-bit
 and is the cross-backend equivalence oracle. Every backend is expected to produce
 identical results on the same design, and that equivalence is checked in CI.</p>
+<h2 id="kernel-variants"><a class="header" href="#kernel-variants">Kernel variants</a></h2>
+<p>The simulation kernel has two compile-time switches
+(<a href="#decision-0029--kernels-are-specialised-for-timing-and-x-propagation">Decision 0029</a>). <code>TIMING</code> tracks arrival
+times and checks setup and hold. <code>XPROP</code> carries X-masks. A run gets a kernel with only the work it
+needs:</p>
+<ul>
+<li><strong>CUDA and HIP</strong> build all four combinations from template parameters. The launchers choose one
+with <code>SELECT_KERNEL</code>. <code>TIMING</code> follows from the launch arguments, so no caller can leave it out.</li>
+<li><strong>Metal</strong> uses function constants. <code>src/sim/metal_kernel.rs</code> builds the one pipeline a run needs,
+for both <code>sim</code> and <code>cosim</code>.</li>
+</ul>
+<p><code>scripts/ci/kernel_variant_check.sh</code> checks on each GPU that the four agree on values, X and
+violations, and compares arrival times with reference files.</p>
 <h2 id="selective-x-propagation"><a class="header" href="#selective-x-propagation">Selective X-propagation</a></h2>
 <p>By default the engine is two-state: uninitialised DFF and SRAM outputs resolve to 0,
 which hides init bugs and causes false mismatches against four-state RTL simulators.
 <code>--xprop</code> turns on <strong>selective</strong> four-state simulation. Static analysis identifies
 X-source signals (uninitialised DFFs, SRAM reads), and forward-cone analysis marks
-each partition X-capable or X-free. Only X-capable partitions run the X-aware kernel
-variant and pay its ~2× storage and ALU cost, held in X-mask words appended to the
+each partition X-capable or X-free. Only X-capable partitions run the X-aware code
+and pay its ~2× storage and ALU cost, held in X-mask words appended to the
 state buffer; the rest keep the fast two-state path. In a typical SoC after reset,
 under ~5% of partitions are X-capable. Output VCD then carries <code>x</code> values, and
 <code>--check-with-cpu</code> has an X-aware reference. Design choices and the seven-phase
@@ -6746,6 +6759,8 @@ execution model: the 13-level reduction tree, the GPU resource limits, RepCut
 hypergraph partitioning, and the <code>FlattenedScriptV1</code> format.</li>
 <li><a href="#decision-0016--selective-x-propagation">Decision 0016</a> — selective
 X-propagation: partition-level four-state simulation behind <code>--xprop</code>.</li>
+<li><a href="#decision-0029--kernels-are-specialised-for-timing-and-x-propagation">Decision 0029</a> — kernels specialised for
+timing and X-propagation.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="cosim-runtime"><a class="header" href="#cosim-runtime">Cosim runtime</a></h1>
@@ -13707,6 +13722,8 @@ Rocket is at 21.5 µs against 14 for 8 threads. NVDLA is at 30.5 against 27–28
 173 against 76–80.</p>
 <p>HIP wasn’t measured.</p>
 <h2 id="reproducing"><a class="header" href="#reproducing">Reproducing</a></h2>
+<p>Use commit <code>1860898d</code> or an earlier one as the repo. Later kernels have the switches built in, so
+these scripts no longer apply to them.</p>
 <p>The harness is in <code>kernel-cost/</code>. The script dump (<code>JQ_DUMP=&lt;file&gt;</code>) and GEM’s original kernel
 (<code>csrc/gem_original.cuh</code>, from commit <code>46f97235</code>) are on the local branch <code>spike/size-crossover</code>
 (not pushed).</p>
@@ -15096,24 +15113,46 @@ is 79–87% of block runs on Rocket, NVDLA and Gemmini.</p>
 least risk. The <a href="#spike-where-the-simulation-kernels-time-goes">kernel cost spike</a> shows where
 the time goes on four designs:</p>
 <ol>
-<li><strong>Compile timing and X out of runs that don’t use them.</strong>
+<li>
+<p><strong>Compile timing and X out of runs that don’t use them.</strong>
 <a href="#decision-0029--kernels-are-specialised-for-timing-and-x-propagation">Decision 0029</a>
 (Accepted). It takes 36% off the C64’s stage kernels, 31% off Rocket, 14% off NVDLA and 12%
-off Gemmini on the M4 Pro. Both features stay.
+off Gemmini on the M4 Pro. Both features stay.</p>
 <ul>
 <li>Add <code>TIMING</code> and <code>XPROP</code> to <code>csrc/kernel_v1_impl.cuh</code> as template parameters, and to
 <code>csrc/kernel_v1.metal</code> as function constants.</li>
 <li>Choose the variant in one place per backend, for <code>sim</code> and <code>cosim</code>.</li>
 <li>Test each of the four combinations against today’s kernel with the feature really on: X-masks,
 arrivals and violation events must be identical.</li>
-<li>Record CUDA and HIP build time and binary size before and after.</li>
+<li>Record CUDA and HIP build time and binary size before and after.
+<strong>Built 2026-12-29.</strong> All four variants match the old kernel on Metal and CUDA, violations and
+arrival times included. CI repeats the check on each GPU with <code>scripts/ci/kernel_variant_check.sh</code>.</li>
 </ul>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Timing and X off</th><th>Before</th><th>After</th></tr>
+</thead>
+<tbody>
+<tr><td>C64 cosim, M4 Pro, µs per edge</td><td>24.6</td><td>19.7</td></tr>
+<tr><td>Rocket, RTX 5060 Ti, µs per cycle</td><td>17.4</td><td>11.7</td></tr>
+<tr><td>NVDLA, RTX 5060 Ti, µs per cycle</td><td>17.8</td><td>13.1</td></tr>
+</tbody>
+</table>
+</div>
+<p>On CUDA the binary grows from 53.3 to 55.2 MB, and a rebuild after a kernel change from 17 to
+19 seconds. HIP’s cost and speed weren’t measured. The launchers take one new argument, whether X
+is on, because the X-mask pointer is never null.</p>
 </li>
-<li><strong>Read less script per stage.</strong> Each boomerang stage reads 20 KB whatever it holds. Leaving
+<li>
+<p><strong>Read less script per stage.</strong> Each boomerang stage reads 20 KB whatever it holds. Leaving
 those reads out halves Rocket and NVDLA on the M4 Pro and takes three quarters off Gemmini.
 35–60% of the shuffle entries are zero. Start with a spike on a smaller format, and on reading
-two stages ahead. A format change needs its own decision.</li>
-<li><strong>The steps below</strong>, which mostly help the C64.</li>
+two stages ahead. A format change needs its own decision.</p>
+</li>
+<li>
+<p><strong>The steps below</strong>, which mostly help the C64.</p>
+</li>
 </ol>
 <p>These steps don’t catch Verilator on the M4 Pro by themselves. See
 <a href="#against-verilator-2026-12-28">Against Verilator</a>.</p>

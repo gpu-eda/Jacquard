@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-c6be3196.js";
+            window.path_to_searchindex_js = "../searchindex-0f247f58.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-09022055.js"></script>
@@ -426,13 +426,26 @@ a grid-wide barrier between stages, which needs cooperative launch; the
 it. A CPU reference kernel (<code>--check-with-cpu</code>) evaluates the same script bit-for-bit
 and is the cross-backend equivalence oracle. Every backend is expected to produce
 identical results on the same design, and that equivalence is checked in CI.</p>
+<h2 id="kernel-variants"><a class="header" href="#kernel-variants">Kernel variants</a></h2>
+<p>The simulation kernel has two compile-time switches
+(<a href="decisions/0029-specialised-kernels-for-timing-and-x.html">Decision 0029</a>). <code>TIMING</code> tracks arrival
+times and checks setup and hold. <code>XPROP</code> carries X-masks. A run gets a kernel with only the work it
+needs:</p>
+<ul>
+<li><strong>CUDA and HIP</strong> build all four combinations from template parameters. The launchers choose one
+with <code>SELECT_KERNEL</code>. <code>TIMING</code> follows from the launch arguments, so no caller can leave it out.</li>
+<li><strong>Metal</strong> uses function constants. <code>src/sim/metal_kernel.rs</code> builds the one pipeline a run needs,
+for both <code>sim</code> and <code>cosim</code>.</li>
+</ul>
+<p><code>scripts/ci/kernel_variant_check.sh</code> checks on each GPU that the four agree on values, X and
+violations, and compares arrival times with reference files.</p>
 <h2 id="selective-x-propagation"><a class="header" href="#selective-x-propagation">Selective X-propagation</a></h2>
 <p>By default the engine is two-state: uninitialised DFF and SRAM outputs resolve to 0,
 which hides init bugs and causes false mismatches against four-state RTL simulators.
 <code>--xprop</code> turns on <strong>selective</strong> four-state simulation. Static analysis identifies
 X-source signals (uninitialised DFFs, SRAM reads), and forward-cone analysis marks
-each partition X-capable or X-free. Only X-capable partitions run the X-aware kernel
-variant and pay its ~2× storage and ALU cost, held in X-mask words appended to the
+each partition X-capable or X-free. Only X-capable partitions run the X-aware code
+and pay its ~2× storage and ALU cost, held in X-mask words appended to the
 state buffer; the rest keep the fast two-state path. In a typical SoC after reset,
 under ~5% of partitions are X-capable. Output VCD then carries <code>x</code> values, and
 <code>--check-with-cpu</code> has an X-aware reference. Design choices and the seven-phase
@@ -495,6 +508,8 @@ execution model: the 13-level reduction tree, the GPU resource limits, RepCut
 hypergraph partitioning, and the <code>FlattenedScriptV1</code> format.</li>
 <li><a href="decisions/0016-selective-x-propagation.html">Decision 0016</a> — selective
 X-propagation: partition-level four-state simulation behind <code>--xprop</code>.</li>
+<li><a href="decisions/0029-specialised-kernels-for-timing-and-x.html">Decision 0029</a> — kernels specialised for
+timing and X-propagation.</li>
 </ul>
 
                     </main>

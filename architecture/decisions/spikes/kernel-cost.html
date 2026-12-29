@@ -36,7 +36,7 @@
             const path_to_root = "../../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../../searchindex-c6be3196.js";
+            window.path_to_searchindex_js = "../../../searchindex-0f247f58.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../../toc-09022055.js"></script>
@@ -355,6 +355,8 @@ Rocket is at 21.5 µs against 14 for 8 threads. NVDLA is at 30.5 against 27–28
 173 against 76–80.</p>
 <p>HIP wasn’t measured.</p>
 <h2 id="reproducing"><a class="header" href="#reproducing">Reproducing</a></h2>
+<p>Use commit <code>1860898d</code> or an earlier one as the repo. Later kernels have the switches built in, so
+these scripts no longer apply to them.</p>
 <p>The harness is in <code>kernel-cost/</code>. The script dump (<code>JQ_DUMP=&lt;file&gt;</code>) and GEM’s original kernel
 (<code>csrc/gem_original.cuh</code>, from commit <code>46f97235</code>) are on the local branch <code>spike/size-crossover</code>
 (not pushed).</p>

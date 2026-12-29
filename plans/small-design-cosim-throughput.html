@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-c6be3196.js";
+            window.path_to_searchindex_js = "../searchindex-0f247f58.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-09022055.js"></script>
@@ -309,24 +309,46 @@ is 79–87% of block runs on Rocket, NVDLA and Gemmini.</p>
 least risk. The <a href="../architecture/decisions/spikes/kernel-cost.html">kernel cost spike</a> shows where
 the time goes on four designs:</p>
 <ol>
-<li><strong>Compile timing and X out of runs that don’t use them.</strong>
+<li>
+<p><strong>Compile timing and X out of runs that don’t use them.</strong>
 <a href="../architecture/decisions/0029-specialised-kernels-for-timing-and-x.html">Decision 0029</a>
 (Accepted). It takes 36% off the C64’s stage kernels, 31% off Rocket, 14% off NVDLA and 12%
-off Gemmini on the M4 Pro. Both features stay.
+off Gemmini on the M4 Pro. Both features stay.</p>
 <ul>
 <li>Add <code>TIMING</code> and <code>XPROP</code> to <code>csrc/kernel_v1_impl.cuh</code> as template parameters, and to
 <code>csrc/kernel_v1.metal</code> as function constants.</li>
 <li>Choose the variant in one place per backend, for <code>sim</code> and <code>cosim</code>.</li>
 <li>Test each of the four combinations against today’s kernel with the feature really on: X-masks,
 arrivals and violation events must be identical.</li>
-<li>Record CUDA and HIP build time and binary size before and after.</li>
+<li>Record CUDA and HIP build time and binary size before and after.
+<strong>Built 2026-12-29.</strong> All four variants match the old kernel on Metal and CUDA, violations and
+arrival times included. CI repeats the check on each GPU with <code>scripts/ci/kernel_variant_check.sh</code>.</li>
 </ul>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Timing and X off</th><th>Before</th><th>After</th></tr>
+</thead>
+<tbody>
+<tr><td>C64 cosim, M4 Pro, µs per edge</td><td>24.6</td><td>19.7</td></tr>
+<tr><td>Rocket, RTX 5060 Ti, µs per cycle</td><td>17.4</td><td>11.7</td></tr>
+<tr><td>NVDLA, RTX 5060 Ti, µs per cycle</td><td>17.8</td><td>13.1</td></tr>
+</tbody>
+</table>
+</div>
+<p>On CUDA the binary grows from 53.3 to 55.2 MB, and a rebuild after a kernel change from 17 to
+19 seconds. HIP’s cost and speed weren’t measured. The launchers take one new argument, whether X
+is on, because the X-mask pointer is never null.</p>
 </li>
-<li><strong>Read less script per stage.</strong> Each boomerang stage reads 20 KB whatever it holds. Leaving
+<li>
+<p><strong>Read less script per stage.</strong> Each boomerang stage reads 20 KB whatever it holds. Leaving
 those reads out halves Rocket and NVDLA on the M4 Pro and takes three quarters off Gemmini.
 35–60% of the shuffle entries are zero. Start with a spike on a smaller format, and on reading
-two stages ahead. A format change needs its own decision.</li>
-<li><strong>The steps below</strong>, which mostly help the C64.</li>
+two stages ahead. A format change needs its own decision.</p>
+</li>
+<li>
+<p><strong>The steps below</strong>, which mostly help the C64.</p>
+</li>
 </ol>
 <p>These steps don’t catch Verilator on the M4 Pro by themselves. See
 <a href="#against-verilator-2026-12-28">Against Verilator</a>.</p>
