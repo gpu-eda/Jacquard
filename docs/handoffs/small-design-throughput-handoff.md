@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2026-12-29
-**Branch:** `feat/compiled-cpu-cosim`, in `.claude/worktrees/cpu`. Stacked on #285, no PR yet.
+**Branch:** `feat/compiled-cpu-cosim`, in `.claude/worktrees/cpu`. Its PR is based on #285's branch.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md).
@@ -18,13 +18,10 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 | Verilator 5.054, 1 / 2 threads | 2.4–2.5 / 1.1 |
 | **`cosim --backend cpu`** | **0.7** |
 
-**Next session should pick up:** finish Phase 2 of the CPU backend. It's built, committed and meets
-its exit test. What's left:
+**Next session should pick up:** rebase #289 onto `main` and point it at `main`, then rebase
+`docs/sdf-simulation-open-questions` and open its PR. After that, read the two spikes' results.
 
-1. Read the cleanup review and the `/code-review` of the tip commit. Both were still running when this
-   was written. Fix what they find, or run them again if the results are lost.
-2. Re-run `scripts/check.sh` and `scripts/ci/cosim_backend_check.sh`, push, and open a PR against
-   `feat/compiled-cpu-sim` (#285).
+Phase 2 of the CPU backend is built, meets its exit test, and has been through both reviews.
 
 **Verification command:**
 
@@ -53,7 +50,7 @@ $J cosim --backend cpu --config $K/c64_raster.json \
 | [#289](https://github.com/gpu-eda/Jacquard/pull/289) | Metal's small kernels in one dispatch (Decision 0026) | CI green, waits for Rob. Based on #288's branch |
 | [#285](https://github.com/gpu-eda/Jacquard/pull/285) | CPU backend Phase 1, `sim --backend cpu` | CI green, waits for Rob |
 | none yet | Open questions on SDF simulation: `docs/sdf-simulation-open-questions` (`683aac6d`) in `.claude/worktrees/handoff` | Pushed. Ready to rebase and open |
-| none yet | `feat/compiled-cpu-cosim` | See above |
+| [the PR for `feat/compiled-cpu-cosim`](https://github.com/gpu-eda/Jacquard/pulls?q=head%3Afeat%2Fcompiled-cpu-cosim) | CPU backend Phase 2, `cosim --backend cpu` | Based on #285's branch. Waits for Rob |
 
 #288 has merged, so rebase #289 and `docs/sdf-simulation-open-questions` onto `main`. Point #289 at
 `main`, and open a PR for the other.
@@ -89,6 +86,11 @@ with SDF and run a short window. Report the results to Rob before planning any c
 7. Throughput plan: Phase 7 (`clk_pad` logic), the rest of Phases 3 and 5, and batching in Metal's
    `sim`, which takes 140 µs of wall time per NVDLA cycle for 37 µs of GPU time.
 8. Decision 0022 still says readback is the main cost. Correct that before Rob decides on it.
+
+9. **Cleanups left out of the CPU cosim PR.** The CUDA, HIP and Metal backends still each write out what
+   `sram_preload::preload` does. `CosimBackend::run_edges` could take `&mut self`, which would remove most
+   of the `unsafe` in the CPU backends. The GPU kernels still count edges in 32 bits for the UART and bus
+   trace, which wraps after about 22 hours at the C64's speed on Metal.
 
 ## Critical context
 
