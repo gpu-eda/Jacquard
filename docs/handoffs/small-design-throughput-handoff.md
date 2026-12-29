@@ -28,7 +28,8 @@ C64 at 0.67 µs per edge without X and 2.7 with it.
   evidence, and [#281](https://github.com/gpu-eda/Jacquard/issues/281) a reproduction.
 - **Find a busy workload.** Every benchmark here is nearly idle, and the CPU's lead depends on that.
 - **[Decision 0029](../architecture/decisions/0029-specialised-kernels-for-timing-and-x.md)**
-  (specialised GPU kernels) is still Proposed, and now comes after the CPU backend.
+  (specialised GPU kernels) was accepted on 2026-12-29. Rob asked for it ahead of the rest of the CPU
+  work, so that what it teaches can be reused there.
 - **Fault simulation is answered:** the CPU beat both GPUs.
 
 **Why the CPU.** Two earlier measurements went against the GPU; see
