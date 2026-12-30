@@ -1,7 +1,8 @@
 # Rise and fall timing, then a value check
 
-**Status:** Proposed. It needs [Decision 0032](../architecture/decisions/0032-rise-and-fall-times.md) for
-Phase 1 and [Decision 0033](../architecture/decisions/0033-value-check-for-timing-reports.md) for Phase 2.
+**Status:** Active. [Decision 0032](../architecture/decisions/0032-rise-and-fall-times.md), for Phase 1, and
+[Decision 0033](../architecture/decisions/0033-value-check-for-timing-reports.md), for Phase 2, were accepted on
+2026-12-30. Neither phase is built yet.
 
 **Goal:** a timing report that means something is late. Phase 1 makes static slack match OpenSTA's and
 closes [#256](https://github.com/gpu-eda/Jacquard/issues/256). Phase 2 drops reports that the cycle's
