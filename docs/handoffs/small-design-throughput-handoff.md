@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2026-12-30
-**Branch:** `ci/rocket-noise` in `.claude/worktrees/rocket-bench`, pushed. Start new work from `main`.
+**Branch:** `fix/short-vcd-vectors` in `.claude/worktrees/rocket-bench`. Start new work from `main`.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -18,9 +18,31 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 | Verilator 5.054, 1 / 2 threads | 2.4–2.5 / 1.1 |
 | **`cosim --backend cpu`** | **0.7** |
 
-**Next session should pick up:** a busy design for the CI benchmark, because Rocket is nearly idle and flatters
-the CPU backend. Start with a small LogikBench trial (`sha256` or `fft`). Merge the `ci/rocket-noise` pull request
-first, if it's still open: it warns at 20% instead of 10%, because runs vary so much on GitHub's Macs.
+**Next session should pick up:** these, in order.
+
+1. Merge #302 (`fix/short-vcd-vectors`), once green. #301 (the benchmark warns at 20%) is merged. #302 is
+   for wrong results: `sim` misread VCD vectors written without their leading zeros, as Icarus Verilog writes
+   them, and drove only one of several ports that share a VCD code.
+2. Add LogikBench's `fft` to the CI benchmark, next to Rocket. It takes a sample on every cycle, so it's fully busy.
+3. Read netlists with `signed` ports, which Yosys writes for `fft`. The parser is in `vendor/eda-infra-rs`
+   (`sverilogparse`), our fork. Until then, strip the word from the netlist.
+
+The LogikBench trial, from 2026-12-30: random data for 20,000 cycles, on a busy M4 Pro, so rough. Every output bit
+matched the RTL on every simulator. All in µs per cycle:
+
+| | `fft`, 61,000 cells | `sha256`, 19,000 cells |
+|---|---|---|
+| Verilator on the RTL, 1 thread | 0.08 | 0.06 |
+| Verilator on gates, 4 threads | 14 to 25 | 3 to 5 |
+| Verilator on gates, 1 thread | 26 to 27 | 1.4 to 2.0 |
+| Metal | 25 | 21 to 26 |
+| CPU backend | 46 to 63 | 6 to 7 |
+
+So the CPU backend loses to Verilator on busy designs, and Phase 3's plan should cover that. The method: Icarus
+Verilog runs the RTL with a streaming testbench that changes inputs on the falling edge, and records the ports. Yosys
+makes the netlist with the script in `docs/synthesis-flow.md`. When comparing, `sim`'s combinational outputs at one
+edge are the RTL's values just before the next. LogikBench is MIT-licensed, at commit `58539b81`. The testbenches are
+only in this session's scratch folder (`lb/fft/tb.v`), so rewrite them if it's gone.
 
 - The Rocket benchmark (#299) works on `main`, and <https://gpu-eda.github.io/Jacquard/benchmarks.html> shows its
   results.
@@ -29,6 +51,7 @@ first, if it's still open: it warns at 20% instead of 10%, because runs vary so 
 - Rob asked on 2026-12-30 whether it's time for Decision 0022. The answer was not yet. Its cost argument is out
   of date, and Decision 0024 and the CPU backend cover part of it. Offered: a docs pull request that narrows it
   to live transactions into `cosim` and choosing the batch size.
+- Speed-up to measure: `parse_input_vcd` does two hash lookups per bit that depend only on the pin.
 - Follow-ups from the review: a run that ends early leaves different output on each backend, because `sim_*`
   don't return where it ended (nothing can end one early today), and `sim` holds three or four copies of the
   state history.
