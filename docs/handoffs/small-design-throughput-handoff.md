@@ -1,8 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2026-12-30
-**Branches:** `feat/compiled-cpu-cosim` in `.claude/worktrees/cpu`, `feat/rise-fall-timing` in
-`.claude/worktrees/rise-fall`.
+**Branch:** `feat/recheck-timing-reports` in `.claude/worktrees/rise-fall`.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -19,18 +18,9 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 | Verilator 5.054, 1 / 2 threads | 2.4–2.5 / 1.1 |
 | **`cosim --backend cpu`** | **0.7** |
 
-**Next session should pick up:** Phase 2 of the rise and fall plan (Decision 0033), in its own PR once
-#294 has merged. `sim` rechecks each reported cycle against its values.
-
-Phase 2 of the CPU backend is built, meets its exit test, and has been through both reviews.
-
-**Verification command:**
-
-```sh
-cd .claude/worktrees/cpu
-cargo build -r --features metal --bin jacquard && bash scripts/ci/cosim_backend_check.sh
-# Expect: nine lines of "same on both backends"
-```
+**Next session should pick up:** merge the pull request for `feat/recheck-timing-reports` once its CI is green, and
+remove the `rise-fall` worktree. It's the last phase of the rise and fall plan (Decision 0033), and the results are
+in the plan. Then ask Rob which of the open follow-ups below comes next.
 
 The C64, from power-up to READY:
 
@@ -47,13 +37,10 @@ $J cosim --backend cpu --config $K/c64_raster.json \
 
 | PR | What | State |
 |---|---|---|
-| [#290](https://github.com/gpu-eda/Jacquard/pull/290) | CPU backend Phase 2, `cosim --backend cpu` | Approved by Rob. Rebased onto `main` |
-| [#294](https://github.com/gpu-eda/Jacquard/pull/294) | Rise and fall in the timing checks (Decision 0032) | Waits for Rob's review |
-| [#295](https://github.com/gpu-eda/Jacquard/pull/295) | Load timing IRs with over a million tables | In the merge queue |
 | [#291](https://github.com/gpu-eda/Jacquard/pull/291) | Open questions on SDF simulation | Don't merge. Rob has asked outside reviewers |
-| [c64-tapeout #1](https://github.com/robtaylor/c64-tapeout/pull/1) | A flop on each chip select | Waits for Rob. Needs a new layout to confirm |
+| [c64-tapeout #4](https://github.com/robtaylor/c64-tapeout/pull/4) | Synchronize the release of the reset pin | CI is green. Rob was asked whether to merge it |
 
-#285, #288, #289, #292 and #293 have merged.
+Merged: #285, #288 to #290, #292 to #296, and c64-tapeout #1 to #3.
 
 ## Spikes
 
@@ -61,11 +48,12 @@ All three merged in #292.
 
 - **False setup reports:** on the MCU SoC every report at 25 ns is false. Rise and fall with unateness removes
   94% and matches OpenSTA's 76 flops. A value check on the host, for reported cycles only, removes the rest.
-  Rise and fall is #294, and the value check is Decision 0033.
+  Rise and fall is #294, and the value check is the branch above.
 - **Glitch cones:** our designs have almost no logic on clocks or resets. None has a clock gate, and Jacquard
   rejects PDK ones.
 - **C64 chip selects:** both pulse inside the chip on every access. The pad absorbs the repeated pulses, with
-  little margin, and one start-up pulse can reach the pin. The fix is in c64-tapeout #1.
+  little margin, and one start-up pulse can reach the pin. c64-tapeout #1 fixed it, and a new
+  layout confirms that both meet slow-corner setup by over 4 ns (its ADR 0005).
 
 ## Open follow-ups
 
@@ -82,7 +70,8 @@ All three merged in #292.
 6. Bugs filed and not fixed: [#284](https://github.com/gpu-eda/Jacquard/issues/284) (stale output that
    also feeds a gated flop), [#287](https://github.com/gpu-eda/Jacquard/issues/287) (the CI
    runner's AMD GPU loses writes when the host's CPUs are all busy. It isn't a Jacquard bug: see
-   `ci/amd-runner/README.md`. Rerun the HIP job if only the `skip_qspi_psram` fixtures fail).
+   `ci/amd-runner/README.md`. Since 2026-12-30 `nvidia1` keeps a core free for that runner, which makes it rarer.
+   Rerun the HIP job if only the `skip_qspi_psram` fixtures fail).
 7. Throughput plan: Phase 7 (`clk_pad` logic), the rest of Phases 3 and 5, and batching in Metal's
    `sim`, which takes 140 µs of wall time per NVDLA cycle for 37 µs of GPU time.
 8. `tests/timing_test/cvc/Dockerfile` no longer builds, because upstream removed its makefile. Pinning
@@ -94,8 +83,19 @@ All three merged in #292.
    trace, which wraps after about 22 hours at the C64's speed on Metal.
 11. **The HIP runner's software, 2.338.0, stops running jobs on 2027-01-04.** Rob has been told.
 
+12. **c64-tapeout: delay cells used as buffers.** Every slow-corner reset path that fails goes through `dlyd_1`
+   cells, about 4.4 ns each. Keeping them out of fanout buffering should fix it. Not tried.
+13. **Cleanups left out of #294:** split `PathTiming::new`, and share CI's SKY130 PDK steps.
+14. **Memory for the value check.** `cosim` builds its tables too and never uses them, and they could be packed
+   tighter. Measure on a design with many failing flops first.
+
 ## Critical context
 
+- **c64-tapeout has another Claude session working in it.** Use the worktrees in
+  `~/Code/Retro/c64-tapeout-wt/`, not Rob's checkout. `before-chip-selects` and `register-chip-selects` hold
+  the layouts behind #3 and #4, about 5 GB each run. Remove them once #4 is merged.
+- **GHDL from c64-tapeout's nix shell writes different Verilog** from Homebrew's, so layouts from before and
+  after that change can't be compared.
 - **This Mac was overloaded** when the CPU backend was built, with a load average near 190. Use
   `macos-runner-1` (M2, `~/jacquard-bench/`) for timings, and check for `Runner.Worker` first.
   `boot.json` there has the real ROM; the other configs use the bring-up ROM, whose frames have
