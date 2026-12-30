@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-7baffcb5.js";
+            window.path_to_searchindex_js = "searchindex-e637d609.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-4e122a58.js"></script>
@@ -4934,6 +4934,25 @@ if __name__ == '__main__':
 <pre><code class="language-vcd">$timescale 1ps $end
 </code></pre>
 <p>Clock periods in testbench should use same time unit.</p>
+<h3 id="5-check-when-inputs-change"><a class="header" href="#5-check-when-inputs-change">5. Check When Inputs Change</a></h3>
+<p>A VCD often has inputs that change at the same time as a clock edge, and it doesn’t say whether the
+edge should see the old value or the new one. That depends on the testbench:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>The testbench</th><th>Edges should see</th><th>Option</th></tr>
+</thead>
+<tbody>
+<tr><td>Sets an input with <code>=</code>, then raises the clock</td><td>the new value</td><td><code>--inputs-at-edge new</code>, the default</td></tr>
+<tr><td>Drives inputs from flops, or with <code>&lt;=</code> at the clock edge</td><td>the old value</td><td><code>--inputs-at-edge old</code></td></tr>
+<tr><td>Is a <code>cosim</code> run saved with <code>--stimulus-vcd</code></td><td>the new value</td><td><code>--inputs-at-edge new</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>With the wrong choice, the design sees those inputs a cycle early or late. Outputs can look right for
+thousands of cycles before they differ. <code>jacquard sim</code> warns if a recording has such changes and you
+haven’t chosen. The first values in the file are always taken as the starting values.</p>
+<p>If a testbench does both, make it change its inputs away from the clock edge.</p>
 <h2 id="validation-steps"><a class="header" href="#validation-steps">Validation Steps</a></h2>
 <p>After fixing VCD issues, validate GEM is reading inputs correctly:</p>
 <h3 id="1-run-with-cpu-verification"><a class="header" href="#1-run-with-cpu-verification">1. Run with CPU Verification</a></h3>
