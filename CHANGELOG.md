@@ -59,6 +59,11 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Fixed
 
+- **`sim` misread vector inputs that were written without their leading zeros.** VCD writers may drop them, and
+  Icarus Verilog does, so `b101` for a 16-bit input set its top three bits and left the rest as they were.
+  Results could be wrong, with no warning. Rerun anything that used a VCD like that.
+- **`sim` drove only one of several inputs that share a code in the VCD.** Writers can give ports one code when
+  they carry the same signal.
 - **`sim --inputs-at-edge old` replays recordings whose inputs change with the clock.** `sim` takes an
   input's new value when it changes at the same time as a clock edge. If the recorded inputs came from
   flops, the design then sees them a cycle early: Rocket's outputs in `benchmarks/dataset` went wrong late
