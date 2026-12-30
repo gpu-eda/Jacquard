@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2026-12-30
-**Branch:** `ci/fft-benchmark` in `.claude/worktrees/rocket-bench`, on top of #302's branch. Not pushed.
+**Branch:** `ci/fft-benchmark` in `.claude/worktrees/rocket-bench`. Start new work from `main`.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -20,15 +20,11 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 **Next session should pick up:** these, in order.
 
-1. Merge [#302](https://github.com/gpu-eda/Jacquard/pull/302), once green. It fixes wrong results: `sim` misread VCD
-   vectors written without their leading zeros, as Icarus Verilog writes them, and drove only one of several
-   ports that share a VCD code.
-2. Open a pull request for the netlist parser accepting `signed`, which Yosys writes for `fft`. It's a commit on the
-   branch above that moves `vendor/eda-infra-rs` to `1be00b7`, already on our fork's `jacquard-integration`.
-3. Merge the `fft` benchmark, on the same branch. The scripts moved from `benchmarks/rocket/` to `benchmarks/ci/`, and
-   `designs.py` lists what differs between designs. After the merge, check that
+1. Merge the `fft` benchmark, from the branch above. The scripts are in `benchmarks/ci/`, and `designs.py` lists what
+   differs between designs. After the merge, check that
    [the page](https://gpu-eda.github.io/Jacquard/benchmarks.html) shows both.
-4. Plan CPU backend Phase 3 with busy designs in mind, and take the choice to Rob before writing code.
+2. [#304](https://github.com/gpu-eda/Jacquard/pull/304) changes the CPU backend plan: fit the chunk size to how busy
+   the design is, before X and timing. **It waits for Rob's approval.** Don't start the code before that.
 
 The LogikBench trial, from 2026-12-30: random data for 20,000 cycles, on a busy M4 Pro, so rough. Every output bit
 matched the RTL on every simulator. All in µs per cycle:
@@ -41,7 +37,7 @@ matched the RTL on every simulator. All in µs per cycle:
 | Metal | 25 | 21 to 26 |
 | CPU backend | 46 to 63 | 6 to 7 |
 
-So the CPU backend loses to Verilator on busy designs, and Phase 3's plan should cover that. The method: Icarus
+So the CPU backend loses to Verilator on busy designs. Larger chunks fix most of that for `fft`, as #304 measures. The method: Icarus
 Verilog runs the RTL with a streaming testbench that changes inputs on the falling edge, and records the ports. Yosys
 makes the netlist with the script in `docs/synthesis-flow.md`. When comparing, `sim`'s combinational outputs at one
 edge are the RTL's values just before the next. LogikBench is MIT-licensed, at commit `58539b81`. `benchmarks/ci/fft_expected.py`
