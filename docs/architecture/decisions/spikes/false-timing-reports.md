@@ -12,7 +12,7 @@ the SoC boots, and no reported signal arrives late.
   55,554 changes compared.
 
 Decision [0031](../0031-arrival-times-computed-once.md) describes the model tested here. The question
-is Q1 of the [multi-clock plan](../../../plans/multi-clock-and-stimulus-architecture.md#open-questions-what-gate-level-simulation-with-sdf-finds).
+is Q1 of the [open questions about SDF simulation](https://github.com/gpu-eda/Jacquard/pull/291).
 
 ## Method
 

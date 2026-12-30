@@ -9,7 +9,7 @@ The scripts are in `glitch-cones/` next to this doc.
 
 ## Question
 
-Q4 of the [multi-clock plan](../../../plans/multi-clock-and-stimulus-architecture.md) asks whether a
+Q4 of the [open questions about SDF simulation](https://github.com/gpu-eda/Jacquard/pull/291) asks whether a
 glitch can reach a clock or a reset, and whether an event-driven simulation of only the cones and
 cycles at risk is practical. That depends on three numbers: how many such cones there are, how big
 they are, and how often their inputs change together.
