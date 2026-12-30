@@ -60,6 +60,8 @@ the public contracts in `docs/release-process.md` follow stricter rules).
   slack for every flop, once, from cell arcs, wire delays and clock arrivals. On two real designs no
   flop gets more slack than OpenSTA gives it, except on paths between rising-edge and falling-edge
   flops. See Decision 0031 and `docs/timing-simulation.md`.
+- **Timing IR files for large designs load.** A file with more than a million tables, about 2.6 times
+  the MCU SoC's, was rejected as invalid.
 - **Hold checks use the earliest arrival.** They used the latest one, which hid violations. Paths
   that start at an input are no longer checked, because nothing says when the input changes.
 - **`opensta-to-ir` writes true minimum delays and clock arrivals.** It took the largest of the

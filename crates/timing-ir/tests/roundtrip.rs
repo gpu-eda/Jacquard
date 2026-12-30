@@ -145,3 +145,21 @@ fn file_identifier_constant_matches_schema() {
         "FlatBuffers file identifiers must be 4 bytes"
     );
 }
+
+#[test]
+fn a_file_with_over_a_million_tables_is_read() {
+    let mut b = FlatBufferBuilder::new();
+    let arc = TimingArc::create(&mut b, &TimingArcArgs::default());
+    // Each entry counts as a table, though they share one.
+    let arcs = b.create_vector(&vec![arc; 1_000_001]);
+    let ir = TimingIR::create(
+        &mut b,
+        &TimingIRArgs {
+            timing_arcs: Some(arcs),
+            ..Default::default()
+        },
+    );
+    finish_timing_ir_buffer(&mut b, ir);
+    let ir = root_as_timing_ir(b.finished_data()).unwrap();
+    assert_eq!(ir.timing_arcs().unwrap().len(), 1_000_001);
+}

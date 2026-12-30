@@ -28,6 +28,17 @@ pub use schema::jacquard::timing_ir::*;
 // directly.
 pub use flatbuffers::Vector;
 
+/// Check a buffer and read its root. Hides the generated function of this name,
+/// whose verifier stops at a million tables. The MCU SoC's file has 381,117.
+pub fn root_as_timing_ir(buf: &[u8]) -> Result<TimingIR<'_>, flatbuffers::InvalidFlatbuffer> {
+    // The limit on the size of the contents, 2 GB, still applies.
+    let options = flatbuffers::VerifierOptions {
+        max_tables: usize::MAX,
+        ..Default::default()
+    };
+    root_as_timing_ir_with_opts(&options, buf)
+}
+
 /// Structured diff between two IR documents. Used by the `timing-ir-diff`
 /// binary and by integration tests.
 pub mod diff;
