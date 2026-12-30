@@ -100,6 +100,8 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Changed
 
+- **`jacquard sim` is faster on Metal.** Up to 8 cycles are now in flight at once, so the CPU and GPU no
+  longer wait for each other on every cycle. On an M4 Pro, Rocket went from 123 to 25 µs per cycle.
 - **Violations name the flop that failed.** Each failing flop gets its own message and its own
   `per_word` row in `--timing-report`, whose schema is now 1.3.0. A flop is reported when it captures
   a value that differs from the one it held. Expect different counts from before.
