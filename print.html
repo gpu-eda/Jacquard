@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-21ffb978.js";
+            window.path_to_searchindex_js = "searchindex-83ae99de.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-d3b280dc.js"></script>
+        <script src="toc-4e122a58.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -7574,6 +7574,8 @@ retired as the records are reframed to the immutable model.</em></p>
 <tr><td><a href="#decision-0029--kernels-are-specialised-for-timing-and-x-propagation">0029</a></td><td>Kernels are specialised for timing and X-propagation</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0030--a-cpu-backend-compiled-from-the-aig">0030</a></td><td>A CPU backend compiled from the AIG</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0031--arrival-times-are-computed-once-on-the-host">0031</a></td><td>Arrival times are computed once, on the host</td><td>Accepted</td></tr>
+<tr><td><a href="#decision-0032--path-timing-keeps-rise-and-fall-apart-with-each-arcs-sense">0032</a></td><td>Path timing keeps rise and fall apart, with each arc’s sense</td><td>Accepted</td></tr>
+<tr><td><a href="#decision-0033--a-timing-report-is-checked-against-the-cycles-values">0033</a></td><td>A timing report is checked against the cycle’s values</td><td>Accepted</td></tr>
 </tbody>
 </table>
 </div>
@@ -12099,9 +12101,121 @@ fill the report.</li>
 one.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="decision-0032--path-timing-keeps-rise-and-fall-apart-with-each-arcs-sense"><a class="header" href="#decision-0032--path-timing-keeps-rise-and-fall-apart-with-each-arcs-sense">Decision 0032 — Path timing keeps rise and fall apart, with each arc’s sense</a></h1>
+<p><strong>Status:</strong> Accepted</p>
+<p><strong>Current architecture:</strong> <a href="#timing-correctness">Timing correctness</a>.</p>
+<p><strong>Relates to:</strong> <a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>,
+<a href="#decision-0002--timing-intermediate-representation">Decision 0002</a> (the timing IR, which gains fields),
+<a href="#decision-0007--timing-model-fidelity-roadmap">Decision 0007</a> (this is the rest of Pillar C Tier 1),
+<a href="#decision-0031--arrival-times-are-computed-once-on-the-host">Decision 0031</a> (the walk this refines) and the
+<a href="#rise-and-fall-timing-then-a-value-check">rise and fall plan</a>.</p>
+<h2 id="context-29"><a class="header" href="#context-29">Context</a></h2>
+<p>The host walk keeps one arrival range per pin and adds the slower of each gate’s two delays. A signal
+changes direction at every inverting gate, so it can’t take the slower delay at each one, and long paths
+come out too slow. On the SKY130 MCU
+SoC at 25 ns, Jacquard fails 1,278 flops and OpenSTA fails 76.</p>
+<p>The <a href="#spike-which-setup-reports-are-false-and-what-removes-them">false-reports spike</a> tried two fixes. Two delays per arc alone
+left 1,275 failing flops. Adding each arc’s sense, which says whether a rising input makes the output
+rise or fall, left exactly OpenSTA’s 76, within 4 ps of its slack.</p>
+<p>The timing IR has both delays but no sense. OpenSTA gives the input and output edge of every arc. For
+all 508 kinds of arc in the SoC, those edges agree with the Liberty file’s <code>timing_sense</code>.</p>
+<h2 id="decision-28"><a class="header" href="#decision-28">Decision</a></h2>
+<ul>
+<li>The walk keeps an earliest and a latest time for a rising and for a falling edge at each pin.</li>
+<li>Each arc has a sense: positive, negative or either. A missing sense counts as “either”, which can
+only make a check stricter.</li>
+<li><code>TimingArc</code> in the timing IR gains a <code>sense</code> field. Its default is <code>Unknown</code>. <code>opensta-to-ir</code> fills it
+from the edges of OpenSTA’s arcs.</li>
+<li><code>InterconnectDelay</code> gains <code>rise_delay</code> and <code>fall_delay</code>, written only where the two differ. <code>delay</code>
+still covers both edges, so older readers stay correct.</li>
+<li>Setup and hold times are matched to the data edge they belong to. The IR already separates them:
+<code>SetupHoldCheck.edge</code> is the data edge in what <code>opensta-to-ir</code> writes. The schema comment will say so.</li>
+<li>This is a minor version of the IR. Old files still load, and give today’s results or slightly less
+pessimistic ones.</li>
+<li>The IR also records how it was made: the top module, each input file with its role and corner, and a
+SHA-256 hash of each input. <code>opensta-to-ir --refresh &lt;file&gt;</code> rebuilds a file from that record. It stops if
+an input is missing or has changed.</li>
+<li><code>sim</code> and <code>cosim</code> warn about an IR without senses, and name the command that fixes it. They don’t
+refresh the file themselves.</li>
+<li>Library timing without an IR gets the sense from Liberty’s <code>timing_sense</code>, through the cell-model IR
+as well.</li>
+<li>The kernels, their masks and the report format don’t change.</li>
+</ul>
+<h2 id="consequences-29"><a class="header" href="#consequences-29">Consequences</a></h2>
+<ul>
+<li>Most false setup reports go. On the SoC’s boot, 27,989 become 1,819.</li>
+<li>Users have to regenerate their IR files to gain anything. Files made before this version have no record
+of how they were made, so they need one conversion by hand. <code>sim --sdf</code> converts on every load and needs
+nothing.</li>
+<li><code>--timed</code> outputs change earlier on designs with long paths, because they use the same arrivals.</li>
+<li>An arc whose sense depends on another input, such as an XOR’s, still counts as “either”.</li>
+<li>Memory for arrivals doubles. It’s per netlist pin and on the host.</li>
+</ul>
+<h2 id="alternatives-rejected-9"><a class="header" href="#alternatives-rejected-9">Alternatives rejected</a></h2>
+<ul>
+<li><strong>Work out the sense from the cell’s logic function.</strong> It needs no schema change. But it would need a
+function for every cell, and could disagree with the arcs that the delays came from.</li>
+<li><strong>Read <code>timing_sense</code> from Liberty next to the IR.</strong> Users would have to pass a second file that
+matches the first.</li>
+<li><strong>Refresh an old IR file during <code>sim</code> or <code>cosim</code>.</strong> A run would then need OpenSTA installed, and its timing
+results could change without anyone asking.</li>
+<li><strong>Store a delay for each pair of input and output edges.</strong> It would separate the two cases of an
+XOR. The 4 ps left on the SoC doesn’t justify doubling the delays in the file.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="decision-0033--a-timing-report-is-checked-against-the-cycles-values"><a class="header" href="#decision-0033--a-timing-report-is-checked-against-the-cycles-values">Decision 0033 — A timing report is checked against the cycle’s values</a></h1>
+<p><strong>Status:</strong> Accepted</p>
+<p><strong>Current architecture:</strong> <a href="#timing-correctness">Timing correctness</a>.</p>
+<p><strong>Relates to:</strong> <a href="#decision-0031--arrival-times-are-computed-once-on-the-host">Decision 0031</a> (which reports a failing flop when
+its value changes), <a href="#decision-0032--path-timing-keeps-rise-and-fall-apart-with-each-arcs-sense">Decision 0032</a> (which comes first),
+<a href="#decision-0008--structured-timing-output-as-first-class-deliverable">Decision 0008</a> (the report format, which gains two counts) and the
+<a href="#rise-and-fall-timing-then-a-value-check">rise and fall plan</a>.</p>
+<h2 id="context-30"><a class="header" href="#context-30">Context</a></h2>
+<p>A report means that a flop has a failing path and captured a new value. It doesn’t mean that the
+new value came down that path. With rise and fall kept apart, the MCU SoC’s boot still gives 1,819
+setup reports at 25 ns. The <a href="#spike-which-setup-reports-are-false-and-what-removes-them">false-reports spike</a> found that none of
+those signals is late.</p>
+<p>The spike recomputed arrivals for each reported cycle from the values before and after the launch edge.
+A pin counts only if it can move in that cycle, and a gate input that holds its controlling value blocks
+the path. CVC, an event-driven simulator with SDF delays, agreed on all 55,554 changes compared.</p>
+<h2 id="decision-29"><a class="header" href="#decision-29">Decision</a></h2>
+<ul>
+<li><code>sim</code> runs this check on the host for each reported flop and cycle, before it writes the report.</li>
+<li>A report is dropped only if the check shows that the signal can’t have been late. The check allows
+for glitches.</li>
+<li>The report stays wherever the check doesn’t apply: a path longer than two periods, an asynchronous set
+or reset in the cone that is active or changes, a flop on the falling edge, or an X in the values.</li>
+<li><code>--timing-report</code> counts what was dropped, in <code>setup_ruled_out</code> and <code>hold_ruled_out</code>. The existing
+counts and lists no longer include dropped reports. No field goes away, so this is a minor version of the
+format.</li>
+<li>There’s no option to turn it off. The counts show what it dropped, and the log still says how many
+flops fail statically.</li>
+</ul>
+<h2 id="consequences-30"><a class="header" href="#consequences-30">Consequences</a></h2>
+<ul>
+<li>A report means that a late signal is possible in that cycle, not only that a slow path exists.</li>
+<li>Time grows with the number of distinct cycles that have a report. The prototype took about 0.5 ms for
+each on the SoC, so a run with a report in all 125,000 cycles would take about a minute more.</li>
+<li>Late glitches that settle back to the old value are still not reported. The spike found none that were
+possible at 25 ns and 27,435 at 15 ns. Finding them means running the check on cycles without a report,
+which needs its own decision.</li>
+<li><code>cosim</code> has no violation reports to check yet
+(<a href="https://github.com/gpu-eda/Jacquard/issues/247">#247</a>).</li>
+</ul>
+<h2 id="alternatives-rejected-10"><a class="header" href="#alternatives-rejected-10">Alternatives rejected</a></h2>
+<ul>
+<li><strong>Only ask whether a launching flop changed.</strong> It’s cheaper, but leaves 506 false reports of the
+1,819.</li>
+<li><strong>Ignore glitches.</strong> It gives fewer reports, but CVC saw changes up to 9.7 ns later than it predicts.</li>
+<li><strong>Track a time per signal in the engine.</strong> Every cycle would pay for it, and only reported cycles need
+it.</li>
+<li><strong>Keep every report and mark the ones ruled out.</strong> Scripts that count violations would still count
+false ones.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0003--opentimer-as-in-process-reference-sta"><a class="header" href="#decision-0003--opentimer-as-in-process-reference-sta">Decision 0003 — OpenTimer as in-process reference STA</a></h1>
 <p><strong>Status:</strong> Superseded (2026-05-01). Spike (<code>../spikes/opentimer-sky130.md</code>) failed Q2 — OpenTimer’s input pipeline cannot handle real OpenROAD-flow <code>.v</code>/<code>.spef</code> for SKY130 designs with bus ports. Fallback is OpenSTA subprocess validation only (Decision 0001); a future ADR may revisit libreda-sta or an in-house walker if an in-process reference is wanted later.</p>
-<h2 id="context-29"><a class="header" href="#context-29">Context</a></h2>
+<h2 id="context-31"><a class="header" href="#context-31">Context</a></h2>
 <p>Jacquard needs an in-process reference STA path to:</p>
 <ul>
 <li>Validate SDF-derived timing against an independent computation at load time and on demand (requirement R2 in <code>timing-correctness.md</code>).</li>
@@ -12115,7 +12229,7 @@ one.</li>
 <li><strong>Tatum</strong> (MIT, C++). Analysis engine only; does not parse Liberty/SDF/Verilog. Using Tatum would require supplying our own parsers, so it does not solve the problem directly.</li>
 <li><strong>In-house Rust walker.</strong> Author-shared blind spots with Jacquard’s main pipeline reduce the independence benefit.</li>
 </ul>
-<h2 id="decision-28"><a class="header" href="#decision-28">Decision</a></h2>
+<h2 id="decision-30"><a class="header" href="#decision-30">Decision</a></h2>
 <p><strong>Subject to the spike’s success</strong>, OpenTimer becomes Jacquard’s in-process reference STA, integrated via C++ FFI (<code>bindgen</code> or equivalent).</p>
 <ul>
 <li>Linked directly; MIT licence satisfies <code>project-scope.md</code>.</li>
@@ -12123,7 +12237,7 @@ one.</li>
 <li>Emits timing IR (per Decision 0002) so its output is directly diffable against Jacquard’s SDF-derived IR.</li>
 </ul>
 <p>Spike criteria in <code>../spikes/opentimer-sky130.md</code>. On spike failure, fallback is to drop the in-process reference entirely and rely on OpenSTA subprocess validation (Decision 0001). This weakens per-PR feedback on timing correctness but is not fatal.</p>
-<h2 id="consequences-29"><a class="header" href="#consequences-29">Consequences</a></h2>
+<h2 id="consequences-31"><a class="header" href="#consequences-31">Consequences</a></h2>
 <ul>
 <li>C++ FFI dependency; <code>bindgen</code>-generated bindings; build complexity rises modestly.</li>
 <li>Direct linking preserves permissive licensing (MIT).</li>
@@ -12297,7 +12411,7 @@ it’s the surrounding ecosystem that doesn’t.</p>
 <p>Q3 (cross-check vs OpenSTA) and Q4 (correlation with Jacquard’s
 <code>timing-analysis</code>) both depend on OpenTimer producing arrivals. With Q2
 unable to produce a single path, they’re moot for this spike.</p>
-<h3 id="decision-29"><a class="header" href="#decision-29">Decision</a></h3>
+<h3 id="decision-31"><a class="header" href="#decision-31">Decision</a></h3>
 <p><strong>Decision 0003 → Superseded.</strong> Per the spike’s decision matrix
 (“Fail on any → Decision 0003 → Superseded. Fall back to OpenSTA-subprocess-only
 validation”), the right move is to retire the in-process-OpenTimer plan
@@ -14534,6 +14648,7 @@ persistent plans here.</p>
 <tr><td><a href="#multi-clock-and-stimulus-architecture--exploratory-roadmap">Multi-clock and stimulus architecture</a></td><td>Exploratory — demand-driven; MC.1 and MC.2 are <a href="https://github.com/gpu-eda/Jacquard/issues/250">#250</a></td></tr>
 <tr><td><a href="#small-design-cosim-throughput">Small-design cosim throughput</a></td><td>Active — C64 tapeout is the benchmark</td></tr>
 <tr><td><a href="#compiled-cpu-backend">Compiled CPU backend</a></td><td>Active — Phase 1</td></tr>
+<tr><td><a href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></td><td>Active — Phase 1, <a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a></td></tr>
 <tr><td><a href="#plan--python-engine-as-a-bundled-binary-wheel">Python engine as a bundled binary wheel</a></td><td>Deferred — packaging decision is <a href="https://github.com/gpu-eda/Jacquard/issues/161">#161</a></td></tr>
 </tbody>
 </table>
@@ -15831,6 +15946,96 @@ GPUs at it.</li>
 decides how much Phase 4 matters.</li>
 <li><strong>Cranelift is unproven here beyond two-state on Apple silicon.</strong> Check X, 128-bit words and x86 early.</li>
 <li><strong>Two engines.</strong> Each feature needs an equivalence test, or they will drift apart.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="rise-and-fall-timing-then-a-value-check"><a class="header" href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></h1>
+<p><strong>Status:</strong> Active. <a href="#decision-0032--path-timing-keeps-rise-and-fall-apart-with-each-arcs-sense">Decision 0032</a>, for Phase 1, and
+<a href="#decision-0033--a-timing-report-is-checked-against-the-cycles-values">Decision 0033</a>, for Phase 2, were accepted on
+2026-12-30. Neither phase is built yet.</p>
+<p><strong>Goal:</strong> a timing report that means something is late. Phase 1 makes static slack match OpenSTA’s and
+closes <a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>. Phase 2 drops reports that the cycle’s
+values rule out. The evidence for both is in the
+<a href="#spike-which-setup-reports-are-false-and-what-removes-them">false-reports spike</a>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>MCU SoC boot, setup at 25 ns</th><th>Flops failing</th><th>Reports</th></tr>
+</thead>
+<tbody>
+<tr><td>Today</td><td>1,278</td><td>27,989</td></tr>
+<tr><td>After Phase 1</td><td>76, the same as OpenSTA</td><td>1,819</td></tr>
+<tr><td>After Phase 2</td><td>76</td><td>0</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="what-256-still-needs"><a class="header" href="#what-256-still-needs">What #256 still needs</a></h2>
+<p>The issue asks for wire delay per receiver, with rise and fall separate, in <code>src/flatten.rs</code>.
+<a href="#decision-0031--arrival-times-are-computed-once-on-the-host">Decision 0031</a> moved that code to
+<code>src/path_timing.rs</code>, which already has a delay per receiver. Rise and fall are what’s left.</p>
+<p>For wires they matter little. On the SoC, 5,729 of 91,728 wires have different delays in OpenSTA. The
+difference is above 8 ps only on wires from input ports, whose paths aren’t checked. For gates they
+matter a lot, and there the sense of each arc is what’s missing.</p>
+<h2 id="phase-1--rise-and-fall"><a class="header" href="#phase-1--rise-and-fall">Phase 1 — rise and fall</a></h2>
+<ol>
+<li><strong>Timing IR.</strong> Add <code>sense</code> to <code>TimingArc</code>, and <code>rise_delay</code> and <code>fall_delay</code> to <code>InterconnectDelay</code>, at
+the end of each table. Bump the minor version. <code>timing-ir-diff</code> compares the new fields.</li>
+<li><strong><code>opensta-to-ir</code>.</strong> Take the sense from each arc’s <code>from_edge_name</code> and <code>to_edge_name</code>. If conditional
+arcs between the same pins disagree, write “either”. Write wire delays per edge where they differ. The
+dump format between the Tcl script and the parser goes to version 2.</li>
+<li><strong>Refreshing old files.</strong> Record the top module and each input’s role, corner and SHA-256 hash in the IR.
+Relative input paths are stored relative to the IR file. Add <code>opensta-to-ir --refresh &lt;file&gt;</code>, which
+replaces the file only once the new one is complete. The version warning in <code>src/sim/setup.rs</code> covers files
+without senses. It gives the refresh command if the file has a record, and asks for a new conversion if not.</li>
+<li><strong>Library timing.</strong> Read <code>timing_sense</code> in <code>src/liberty_parser.rs</code>, and carry it through the cell-model
+IR, which gets a minor version too.</li>
+<li><strong>The walk.</strong> In <code>src/path_timing.rs</code>, keep a rising and a falling range per pin. Match setup and hold
+times to the data edge. Gates without delays count as “either”. <code>latest_at</code>, which <code>--timed</code> uses, takes
+the later edge.</li>
+<li><strong>Docs.</strong> Describe <code>--refresh</code> where <code>docs/synthesis-flow.md</code> explains <code>--timing-ir</code>. Update the comparison and the limits in <code>docs/timing-simulation.md</code>, and the area doc.</li>
+</ol>
+<p><strong>Exit:</strong></p>
+<ul>
+<li>Setup on the SoC: the same failing flops as OpenSTA at 25, 20 and 15 ns, and slack within 5 ps on every
+flop.</li>
+<li>Setup and hold on the SoC and on the GF180 JTAG module: no flop has more slack than in OpenSTA, to within
+1 ps. Today’s worst differences, in <code>docs/timing-simulation.md</code>, shrink or stay the same. The spike
+didn’t measure hold.</li>
+<li>An IR file without the new fields fails the same flops as today, or fewer.</li>
+<li><code>--refresh</code> on an unchanged file gives the same bytes. With an input missing or changed, or no record, it
+fails and leaves the file alone.</li>
+<li>The corpus goldens change only in the new fields and the version. The inverter chain stays within CI’s
+tolerance of CVC.</li>
+<li>Unit tests cover a chain of inverters, an XOR, a missing sense, and setup times that differ by data edge.</li>
+<li>Planted faults are caught: a NAND marked positive, and rise swapped with fall at a check.</li>
+</ul>
+<p>CI compares the SoC with OpenSTA from then on. The job that makes the SoC’s timing IR already runs OpenSTA,
+but without a clock constraint, so the comparison has to add one.</p>
+<h2 id="phase-2--the-value-check"><a class="header" href="#phase-2--the-value-check">Phase 2 — the value check</a></h2>
+<ol>
+<li><strong>Cone evaluation.</strong> For a reported flop and cycle, take the values of flops, SRAM outputs and inputs before
+and after the launch edge from the state that <code>sim</code> already keeps for every edge. Work out which pins can
+move and when, over netlist pins. Compute a cycle once, however many flops it reports.</li>
+<li><strong>Reports.</strong> Run it before <code>process_events</code> passes a violation on, for all three GPU backends. Count what it
+drops.</li>
+<li><strong>Cases it can’t judge.</strong> Keep the report, as Decision 0033 lists.</li>
+</ol>
+<p><strong>Exit:</strong></p>
+<ul>
+<li>The SoC’s boot gives 0 setup reports at 25 ns, 2 at 20 ns and 1,521 at 15 ns, as in the spike.</li>
+<li>The comparison with CVC is repeated on the shipped code, for hold as well as setup, with no change
+later or earlier than the check allows.</li>
+<li>Real violations still show. The designs in <code>tests/kernel_variants/</code> have made-up delays that fail often,
+and each report dropped there is confirmed by CVC or by hand.</li>
+<li>The added time per reported cycle on the SoC is recorded here, at 1 ms or less.</li>
+</ul>
+<h2 id="not-in-this-plan"><a class="header" href="#not-in-this-plan">Not in this plan</a></h2>
+<ul>
+<li>Late glitches at flops that keep their value.</li>
+<li>A clock period per pair of clocks, and falling-edge flops
+(<a href="https://github.com/gpu-eda/Jacquard/issues/250">#250</a>).</li>
+<li>Violation reports in <code>cosim</code> (<a href="https://github.com/gpu-eda/Jacquard/issues/247">#247</a>).</li>
+<li>The compiled CPU backend. It takes its arrivals from the same table, so it gains from Phase 1 without
+changes.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="plan-config-driven-ahbapb-bus-transaction-tracing"><a class="header" href="#plan-config-driven-ahbapb-bus-transaction-tracing">Plan: Config-driven AHB/APB bus transaction tracing</a></h1>
