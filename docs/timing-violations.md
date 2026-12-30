@@ -8,10 +8,16 @@ Guide to enabling, reading, and debugging setup/hold timing violations in Jacqua
 
 A setup violation is data that reaches a flop too late for the clock edge, and a hold violation is
 data that changes too soon after it. Jacquard works out before the run which flops have a path that
-fails either check. During the run it reports each time one of them captures a new value.
+fails either check. During the run it looks at each time one of them captures a new value.
 
-Path delays are static. The stimulus only decides which failing flops capture something new, and in
-which cycle. [Timing simulation](timing-simulation.md) describes the model and what it leaves out.
+The new value may not have come down the slow path. So before reporting, Jacquard works out the arrivals
+again from the values around that clock edge, through only the signals that can move in it. If the flop
+then passes, there's no report, and the run counts it as ruled out. A report therefore means that a late
+signal was possible in that cycle, glitches included.
+
+A report always stays where that check has no answer: a path longer than two periods, a set or reset that
+is active, an X, a flop on the falling edge, or a flop that another clock edge changed. A hold report also stays
+if the flop fails setup. [Timing simulation](timing-simulation.md) describes the model and what it leaves out.
 
 ## Enabling Timing Checks
 
@@ -158,9 +164,10 @@ Top-level shape:
 
 ```json
 {
-  "schema_version": "1.3.0",
+  "schema_version": "1.4.0",
   "metadata": { "design": "...", "cycles_run": 1000, "clock_period_ps": 1000, "...": "..." },
-  "stats": { "setup_violations": 5, "hold_violations": 0, "events_dropped": 0 },
+  "stats": { "setup_violations": 5, "hold_violations": 0,
+             "setup_ruled_out": 120, "hold_ruled_out": 0, "events_dropped": 0 },
   "violations": [
     { "cycle": 42, "kind": "setup", "word_id": 5, "site": "top/cpu/regs[7][bit 22] [word=5]",
       "arrival_ps": 900, "constraint_ps": 200, "slack_ps": -100 }
@@ -181,6 +188,8 @@ then by word_id. Flops that share a state word have a row each, told apart by `s
 `worst_slack.setup` / `.hold` are top-10 by closest-to-violation slack
 (most negative first). Caveats:
 
+- `setup_ruled_out` and `hold_ruled_out` count the reports that the cycle's values ruled out. Nothing else
+  in the file includes them. `RUST_LOG=debug` logs each one.
 - `worst_slack` only covers violations that happened. A failing flop that never
   captured a new value isn't in it.
 - CUDA and HIP keep at most 1,024 events per run, and each event is one state
@@ -233,4 +242,8 @@ converted without an SDC that defines the clock has none, and Jacquard then assu
 sees the clock at the same moment.
 
 **A path that OpenSTA fails isn't reported**: The stimulus may never have made that flop capture a new
-value. Jacquard logs the number of failing flops when it loads the timing.
+value, or never have sent a change down the slow path. Jacquard logs the number of failing flops when it
+loads the timing, and the number of reports it ruled out when it ends.
+
+**A late glitch isn't reported**: If the flop ends up with the value it had, there's no report, even if a
+glitch could have reached it late.

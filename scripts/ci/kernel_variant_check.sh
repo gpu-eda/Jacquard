@@ -24,7 +24,8 @@ fail() {
 
 # check <design> <netlist> <stimulus> <violations> [sim options]
 # <violations>: setup and hold, then setup and hold with --xprop. A flop is reported
-# when its value changes, and X isn't a change if it was X before.
+# when its value changes, and X isn't a change if it was X before. Reports that the
+# cycle's values rule out don't count (Decision 0033): multi_mem has 2, then 3, for hold.
 check() {
   local design="$1" netlist="$2" stimulus="$3" expected="$4"
   shift 4
@@ -89,4 +90,4 @@ check xprop_demo tests/xprop_cosim/xprop_demo_synth.gv tests/xprop_cosim/xprop_d
 # Two RAMs, 90 flops and two major stages. The run is short because CUDA and HIP
 # keep at most 1,024 violation events per run.
 check multi_mem tests/multi_mem_cosim/multi_mem_dut_synth.gv \
-  tests/multi_mem_cosim/sim_stimulus.vcd "411 415 496 501" --level-split 6 --max-clock-edges 50
+  tests/multi_mem_cosim/sim_stimulus.vcd "411 413 496 498" --level-split 6 --max-clock-edges 50

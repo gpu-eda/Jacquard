@@ -6,7 +6,7 @@
 //! (e.g., $stop, $finish, $display, assertion failures) and the CPU processes
 //! them between simulation stages.
 
-use crate::path_timing::PathTiming;
+use crate::path_timing::{PathTiming, States, ValueCheck};
 use crate::timing_report::{ViolationKind, ViolationRecord};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -230,15 +230,26 @@ pub struct SimStats {
     pub setup_violations: u32,
     /// Number of hold timing violations (Experiment 4)
     pub hold_violations: u32,
+    /// Setup and hold reports that the cycle's values ruled out (Decision 0033).
+    pub setup_ruled_out: u32,
+    pub hold_ruled_out: u32,
+}
+
+/// What it takes to report a timing violation: which flops fail, and the values of the
+/// run, which can rule a report out (Decision 0033).
+pub struct TimingChecks<'a, 'c> {
+    pub timing: &'a PathTiming,
+    pub value_check: &'a mut ValueCheck<'c>,
+    pub states: States<'a>,
 }
 
 /// Optional reporting context for `process_events`. Bundles the
 /// caller-supplied callbacks that opt the run into structured output:
 /// symbolic violation messages and the `--timing-report` JSON writer.
-/// Both fields are `None` when no structured reporting is requested.
+/// The fields are `None` when no structured reporting is requested.
 #[derive(Default)]
-pub struct ReportingCtx<'a> {
-    pub path_timing: Option<&'a PathTiming>,
+pub struct ReportingCtx<'a, 'c> {
+    pub timing: Option<TimingChecks<'a, 'c>>,
     pub violation_observer: Option<&'a mut dyn FnMut(crate::timing_report::ViolationRecord)>,
 }
 
@@ -257,7 +268,7 @@ pub fn process_events<F>(
     buffer: &EventBuffer,
     assert_config: &AssertConfig,
     stats: &mut SimStats,
-    mut reporting: ReportingCtx<'_>,
+    mut reporting: ReportingCtx<'_, '_>,
     mut message_handler: F,
 ) -> SimControl
 where
@@ -319,18 +330,33 @@ where
             EventType::SetupViolation | EventType::HoldViolation => {
                 // data[0] = state word, data[1] = the failing flops in it that
                 // changed. Their arrivals were worked out before the run.
-                let Some(timing) = reporting.path_timing else {
+                let Some(checks) = &mut reporting.timing else {
                     continue;
                 };
                 let (word_id, bits) = (event.data[0], event.data[1]);
-                let (kind, label, name, count) = if event_type == EventType::SetupViolation {
-                    let count = &mut stats.setup_violations;
-                    (ViolationKind::Setup, "SETUP", "setup", count)
-                } else {
-                    let count = &mut stats.hold_violations;
-                    (ViolationKind::Hold, "HOLD", "hold", count)
-                };
-                for (flop, check) in timing.failures(kind, word_id, bits) {
+                let (kind, label, name, count, ruled_out) =
+                    if event_type == EventType::SetupViolation {
+                        let count = &mut stats.setup_violations;
+                        let ruled_out = &mut stats.setup_ruled_out;
+                        (ViolationKind::Setup, "SETUP", "setup", count, ruled_out)
+                    } else {
+                        let count = &mut stats.hold_violations;
+                        let ruled_out = &mut stats.hold_ruled_out;
+                        (ViolationKind::Hold, "HOLD", "hold", count, ruled_out)
+                    };
+                for (flop, check) in checks.timing.failures(kind, word_id, bits) {
+                    let edge = event.cycle as usize;
+                    if checks
+                        .value_check
+                        .rules_out(&checks.states, edge, flop, kind)
+                    {
+                        *ruled_out += 1;
+                        clilog::trace!(
+                            "[cycle {edge}] {name} report at {} ruled out by the values",
+                            flop.site()
+                        );
+                        continue;
+                    }
                     *count += 1;
                     let site = flop.site();
                     clilog::warn!(
@@ -612,12 +638,14 @@ mod tests {
             1000,
             vec![
                 FlopTiming {
+                    cell: 1,
                     name: "a".to_string(),
                     state_pos: 7 * 32,
                     setup: check(900, 200, -100),
                     hold: check(300, 50, 250),
                 },
                 FlopTiming {
+                    cell: 2,
                     name: "b".to_string(),
                     state_pos: 7 * 32 + 3,
                     setup: check(950, 200, -150),
@@ -636,6 +664,16 @@ mod tests {
         add_event(&mut buf, EventType::Stop, 13);
 
         let timing = two_flops();
+        // Both flops change in every cycle, and neither can be checked.
+        let (slot, edges) = (8, 14);
+        let words: Vec<u32> = (0..edges * slot)
+            .map(|word| if word / slot % 2 == 0 { 0 } else { 0b1001 })
+            .collect();
+        let states = States {
+            words: &words,
+            slot,
+            xmask: None,
+        };
         let mut stats = SimStats::default();
         let mut records: Vec<ViolationRecord> = Vec::new();
         let mut observe = |v: ViolationRecord| records.push(v);
@@ -644,7 +682,11 @@ mod tests {
             &AssertConfig::default(),
             &mut stats,
             ReportingCtx {
-                path_timing: Some(&timing),
+                timing: Some(TimingChecks {
+                    timing: &timing,
+                    value_check: &mut timing.value_check(),
+                    states,
+                }),
                 violation_observer: Some(&mut observe),
             },
             |_, _, _| {},

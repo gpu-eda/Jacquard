@@ -2,7 +2,7 @@
 
 **Status:** Active. [Decision 0032](../architecture/decisions/0032-rise-and-fall-times.md), for Phase 1, and
 [Decision 0033](../architecture/decisions/0033-value-check-for-timing-reports.md), for Phase 2, were accepted on
-2026-12-30. Phase 1 is built. Phase 2 isn't started.
+2026-12-30. Both phases are built.
 
 **Goal:** a timing report that means something is late. Phase 1 makes static slack match OpenSTA's and
 closes [#256](https://github.com/gpu-eda/Jacquard/issues/256). Phase 2 drops reports that the cycle's
@@ -102,6 +102,34 @@ but without a clock constraint, so the comparison has to add one.
 - Real violations still show. The designs in `tests/kernel_variants/` have made-up delays that fail often,
   and each report dropped there is confirmed by CVC or by hand.
 - The added time per reported cycle on the SoC is recorded here, at 1 ms or less.
+
+**Measured (2026-12-30).** The SoC's boot, 125,000 cycles, at three clock periods:
+
+| | Reports | Ruled out |
+|---|---|---|
+| 25 ns | 0 | 1,819 |
+| 20 ns | 2 | 37,351 |
+| 15 ns | 1,522 | 615,579 |
+
+- At 15 ns the reports are the spike's 1,521, flop for flop, and one at the first clock edge, which the spike
+  skipped. The output VCD is the same at every period.
+- **CVC:** in cycles 15 to 8,748, 1,852 flops' inputs changed in 55,447 cycles. None changed in a cycle that
+  the check calls steady, before its earliest time or after its latest. Hold uses the earliest time. As in the
+  spike, both sides leave out wire delays.
+- **Designs that fail often:** `xprop_demo` keeps every report. `multi_mem` loses 2 of its 415 hold reports, and
+  3 of 501 with X. All five are direct flop-to-flop paths whose source doesn't change at that edge.
+- **Time:** about 0.65 ms per reported cycle on an M4 Pro, at 15 ns, where 1,852 flops fail.
+
+**Where Phase 2 departed from the plan:**
+
+- A hold report is only ruled out if the flop meets setup. Otherwise the logic could still be moving when the
+  clock edge comes.
+- A flop that changed at any other time than the launching edge also keeps the report. That covers other clocks
+  and flops on the falling edge.
+- An X or an active reset doesn't matter behind a gate that another input holds shut.
+- A flop behind a combinational loop keeps its reports.
+- An input that changes at the launching edge counts as moving, so it doesn't hold a gate shut.
+- A clock used as data, or as a set or reset, counts as unknown. The state only has its value at each edge.
 
 ## Not in this plan
 

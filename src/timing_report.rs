@@ -25,7 +25,9 @@ use serde::{Deserialize, Serialize};
 ///         still reflect every event).
 /// 1.3.0 — `per_word` has a row for each flop that failed. A state word with
 ///         several failing flops has several rows, told apart by `site`.
-pub const SCHEMA_VERSION: &str = "1.3.0";
+/// 1.4.0 — additive: `stats.setup_ruled_out` and `stats.hold_ruled_out`. The
+///         other counts and lists leave those reports out (Decision 0033).
+pub const SCHEMA_VERSION: &str = "1.4.0";
 
 /// One setup or hold violation at one flop. `site` names the flop, and `word_id`
 /// is the state word that holds its value.
@@ -66,6 +68,12 @@ pub struct RunMetadata {
 pub struct ReportStats {
     pub setup_violations: u32,
     pub hold_violations: u32,
+    /// Reports dropped because the values of their cycle show that the flop
+    /// can't have failed. Nothing else in the report includes them.
+    #[serde(default)]
+    pub setup_ruled_out: u32,
+    #[serde(default)]
+    pub hold_ruled_out: u32,
     pub events_dropped: u32,
     /// Count of violation events observed but not retained in the
     /// per-cycle `violations` array because the cap was reached. The
@@ -190,6 +198,14 @@ impl TimingReport {
         writeln!(out, "  Hold:  {}", self.stats.hold_violations).unwrap();
         let total = self.stats.setup_violations + self.stats.hold_violations;
         writeln!(out, "  Total: {total}").unwrap();
+        let (setup, hold) = (self.stats.setup_ruled_out, self.stats.hold_ruled_out);
+        if setup + hold > 0 {
+            writeln!(
+                out,
+                "  Ruled out by the values of their cycle: {setup} setup, {hold} hold"
+            )
+            .unwrap();
+        }
         if self.stats.events_dropped > 0 {
             writeln!(
                 out,

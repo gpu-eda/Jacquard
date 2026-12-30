@@ -17,12 +17,12 @@ fn place_flops(aig: &AIG) -> IndexMap<usize, u32> {
     aig.dffs.values().map(&mut place).collect()
 }
 
-fn flop<'a>(timing: &'a PathTiming, name: &str) -> &'a FlopTiming {
+pub(super) fn flop<'a>(timing: &'a PathTiming, name: &str) -> &'a FlopTiming {
     timing.flops().find(|f| f.name == name).expect("flop")
 }
 
 /// Setup 100 ps, hold 500 ps, clock-to-Q 200 to 300 ps, buffers 800 to 1000 ps.
-fn test_library() -> TimingLibrary {
+pub(super) fn test_library() -> TimingLibrary {
     let delay = |from: &str, kind: Option<&str>, rise, fall| LibraryArc {
         related_pin: from.to_string(),
         timing_type: kind.map(String::from),
