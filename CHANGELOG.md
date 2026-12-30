@@ -59,6 +59,7 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Fixed
 
+- **Netlists with `signed` ports or wires are accepted.** Yosys writes them for designs that use signed ports.
 - **`sim` misread vector inputs that were written without their leading zeros.** VCD writers may drop them, and
   Icarus Verilog does, so `b101` for a 16-bit input set its top three bits and left the rest as they were.
   Results could be wrong, with no warning. Rerun anything that used a VCD like that.
