@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2026-12-30
-**Branch:** `ci/rocket-benchmark-job` in `.claude/worktrees/rocket-bench`, on top of #298's branch. Not pushed.
+**Branch:** `perf/metal-sim-overlap` in `.claude/worktrees/rocket-bench`, pushed.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -18,18 +18,19 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 | Verilator 5.054, 1 / 2 threads | 2.4–2.5 / 1.1 |
 | **`cosim --backend cpu`** | **0.7** |
 
-**Next session should pick up:** the Rocket benchmark in CI. Rob approved it on 2026-12-30 as two pull requests:
+**Next session should pick up:** the pull request for `perf/metal-sim-overlap`, which keeps 8 cycles in flight
+in `sim_metal`. Rocket went from 123 to 25 µs per cycle on the M4 Pro. Merge it when CI is green.
 
-1. [#298](https://github.com/gpu-eda/Jacquard/pull/298), `sim --inputs-at-edge`: merged.
-2. The benchmark job, on the branch above: written, and its pull request is open. Check how long the `Rocket
-   Benchmark` job takes on GitHub's Macs. After the merge, check that the publishing job works and that
-   `docs/benchmarks.md` shows the results, because no pull request runs those parts.
-
-**Then:** let cycles overlap in `sim_metal`. Rob asked for the profile on 2026-12-30. Rocket takes 120 µs per
-cycle, and the GPU works for 25 of them. The rest is waiting: 41 µs for the GPU to start and 46 for the CPU to
-wake. With 8 command buffers in flight it takes 26 µs, with the same outputs. Give each cycle its own event
-buffer, and discard the cycles that ran after a `$finish`. The measuring code is on the local branch
-`spike/metal-sim-latency` (`JQ_SPIKE=256`).
+- Look at its `Rocket Benchmark` job. Two Metal runs of one build differed by 29% on GitHub's Mac (467 and 603
+  µs) before this change, so the 10% warning needs a higher limit there if they still vary.
+- The benchmark job itself is #299, merged. Check on `main` that Verilator ran, that `Publish the Rocket
+  Benchmark` passed, and that <https://gpu-eda.github.io/Jacquard/benchmarks.html> shows the results.
+- Rob asked on 2026-12-30 whether it's time for Decision 0022. The answer was not yet. Its cost argument is out
+  of date, and Decision 0024 and the CPU backend cover part of it. Offered: a docs pull request that narrows it
+  to live transactions into `cosim` and choosing the batch size.
+- Follow-ups from the review: a run that ends early leaves different output on each backend, because `sim_*`
+  don't return where it ended (nothing can end one early today), and `sim` holds three or four copies of the
+  state history.
 
 **After that:** a busy design, from LogikBench (`fft`, `sha256`, `picorv32` and `tpu` were the candidates), then
 Phase 3 of the CPU backend.
@@ -55,7 +56,7 @@ $J cosim --backend cpu --config $K/c64_raster.json \
 |---|---|---|
 | [#291](https://github.com/gpu-eda/Jacquard/pull/291) | Open questions on SDF simulation | Don't merge. Rob has asked outside reviewers |
 
-Merged: #285, #288 to #290, #292 to #298, and c64-tapeout #1 to #4.
+Merged: #285, #288 to #290, #292 to #299, and c64-tapeout #1 to #4.
 
 ## Spikes
 
