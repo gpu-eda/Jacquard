@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-da3bfed0.js";
+            window.path_to_searchindex_js = "searchindex-4f9d653d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-4e122a58.js"></script>
@@ -202,7 +202,7 @@
 <tr><td>Multi-corner timing IR (<code>--timing-corner &lt;name&gt;</code>)</td><td>✅</td></tr>
 <tr><td><code>--sdf-corner</code> (min/typ/max selection from one SDF)</td><td>⚠ One corner at a time</td></tr>
 <tr><td>Per-receiver wire delay</td><td>✅</td></tr>
-<tr><td>Separate rise and fall delays (<a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>)</td><td>❌</td></tr>
+<tr><td>Separate rise and fall delays</td><td>✅</td></tr>
 </tbody>
 </table>
 </div>
@@ -374,6 +374,9 @@ that a change can reach it:</p>
 clock-to-Q or read delay.</li>
 <li><strong>Gates and wires.</strong> Each gate adds the delay from the input pin in question, and each wire adds
 the delay to the pin in question. Buffers and inverters count on the branch they’re on.</li>
+<li><strong>Rise and fall.</strong> Rising and falling changes have separate times. The library says which input edge
+causes which output edge: through an inverter, a rising output starts from the falling input.
+<a href="architecture/decisions/0032-rise-and-fall-times.html">Decision 0032</a>.</li>
 <li><strong>Capture.</strong> A path ends at a flop’s data input, and is measured against that flop’s own clock
 arrival.</li>
 </ul>
@@ -381,6 +384,8 @@ arrival.</li>
 <pre><code>setup slack = clock period + capture clock (earliest) - latest arrival - setup time
 hold slack  = earliest arrival - capture clock (latest) - hold time
 </code></pre>
+<p>Rising and falling data each have their own arrival, setup time and hold time. The flop’s slack is the
+worse of the two, rounded down to a picosecond.</p>
 <p><code>--clock-period &lt;ps&gt;</code> sets the period. Without it, Jacquard checks against 25,000 ps and warns.</p>
 <h3 id="violations"><a class="header" href="#violations">Violations</a></h3>
 <p>The flops whose slack is negative are known before the run starts, and Jacquard logs how many there
@@ -396,8 +401,10 @@ clock edge. An output driven by a flop changes at that flop’s clock-to-Q. Outp
 inputs change on the edge.</p>
 <h2 id="what-the-model-leaves-out"><a class="header" href="#what-the-model-leaves-out">What the model leaves out</a></h2>
 <ul>
-<li><strong>Rise and fall aren’t told apart.</strong> A gate’s latest delay is the slower of the two and its earliest
-is the faster. A long path through inverting gates is therefore reported as slower than it is.</li>
+<li><strong>Some gates have one delay where the library has two.</strong> Either edge on a mux select or an XOR input
+can raise the output, each with its own delay. The timing IR keeps one range for both, so the check
+uses the worse. An IR file from before 0.3.0 doesn’t say which input edge causes which output edge.
+Every gate is then treated this way, which reports many paths as slower than they are.</li>
 <li><strong>Glitches aren’t modelled.</strong> If a late signal glitches and settles back to the value the flop
 already held, nothing is reported.</li>
 <li><strong>Every path gets one clock period.</strong> A path from a rising-edge flop to a falling-edge one really
@@ -417,18 +424,20 @@ safe side.</p>
 <tr><th>Design</th><th>Flops</th><th>Setup, median</th><th>Setup, worst</th><th>Hold, median</th><th>Hold, worst</th></tr>
 </thead>
 <tbody>
-<tr><td>MCU SoC, SKY130, 25 ns</td><td>3,740</td><td>-1,816 ps</td><td>-3,986 ps</td><td>-2 ps</td><td>-372 ps</td></tr>
-<tr><td>JTAG debug module, GF180, 40 ns</td><td>342</td><td>-265 ps</td><td>-701 ps</td><td>-103 ps</td><td>-321 ps</td></tr>
+<tr><td>MCU SoC, SKY130, 25 ns</td><td>3,740</td><td>0 ps</td><td>-1 ps</td><td>0 ps</td><td>0 ps</td></tr>
+<tr><td>JTAG debug module, GF180, 40 ns</td><td>342</td><td>-0.5 ps</td><td>-124 ps</td><td>-0.5 ps</td><td>-24 ps</td></tr>
 </tbody>
 </table>
 </div>
-<p>None of these flops has more slack in Jacquard than in OpenSTA, to within 1 ps. The JTAG design’s one
-falling-edge flop is left out, because of the half-period limit above.</p>
-<p>The setup figures show the cost of not telling rise from fall. The SoC’s paths are up to 80 gates
-long. OpenSTA finds 76 flops that fail setup and Jacquard finds 1,278, which include those 76. To
-confirm a failure, check its path in OpenSTA. For hold the two agree: both find 80 failing flops in the
-JTAG design and none in the SoC.</p>
+<p>None of these flops has more slack in Jacquard than in OpenSTA, and both tools fail the same ones: 75
+for setup in the SoC, and 80 for hold in the JTAG design. The JTAG design’s one falling-edge flop is
+left out, because of the half-period limit above. Its larger differences come from muxes and XORs with
+one delay for two edges.</p>
+<p>CI repeats the SoC comparison with <code>scripts/ci/opensta_slack_check.sh</code>. To compare your own design, use
+the three parts of that script: <code>examples/flop_slack.rs</code>, <code>scripts/opensta_slack.tcl</code> and
+<code>scripts/compare_slack.py</code>.</p>
 <p><code>scripts/compare_timing.py</code> compares a 16-inverter chain with CVC, an event-driven simulator, in CI.
+With the SDF’s maximum delays, both give 1,542 ps.
 To run CVC locally, use <code>bash tests/timing_test/cvc/run_cvc.sh</code>. It needs Docker.</p>
 <h2 id="references"><a class="header" href="#references">References</a></h2>
 <ul>

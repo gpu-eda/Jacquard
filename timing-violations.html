@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-da3bfed0.js";
+            window.path_to_searchindex_js = "searchindex-4f9d653d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-4e122a58.js"></script>
@@ -373,8 +373,8 @@ uv run netlist-graph search design.v "dff_out*"
 <p>To see the failing path gate by gate, ask OpenSTA for it with the same netlist, SDF and constraints:</p>
 <pre><code class="language-tcl">report_checks -path_delay max -to dff_name/D -format full_clock_expanded
 </code></pre>
-<p>Use <code>-path_delay min</code> for hold. Jacquard’s setup slack can be lower than OpenSTA’s, because Jacquard
-doesn’t tell rising delays from falling ones. OpenSTA’s is the one to trust.</p>
+<p>Use <code>-path_delay min</code> for hold. Jacquard’s slack can be lower than OpenSTA’s on paths through muxes and
+XORs, and on any path if the timing IR is out of date. OpenSTA’s is the one to trust.</p>
 <h2 id="common-scenarios"><a class="header" href="#common-scenarios">Common Scenarios</a></h2>
 <p><strong>Setup violations on many flops</strong>: The clock period is probably too short. Check that
 <code>--clock-period</code> matches your design.</p>

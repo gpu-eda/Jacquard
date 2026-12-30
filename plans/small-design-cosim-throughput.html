@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-da3bfed0.js";
+            window.path_to_searchindex_js = "../searchindex-4f9d653d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-4e122a58.js"></script>
@@ -347,9 +347,8 @@ two variants. The decision left these points open:</p>
 <li>Arrivals are computed on the netlist, not the AIG. An AIG node carries the delay of every buffer
 folded into it, whichever branch the buffer is on, and hold checks need the branch.</li>
 <li>Launch and capture both use the flop’s own clock arrival.</li>
-<li>Rise and fall aren’t told apart, so setup is pessimistic on long paths. On the MCU SoC at 25 ns,
-OpenSTA finds 76 failing flops and Jacquard 1,278. Splitting them is
-<a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>.</li>
+<li>Rise and fall weren’t told apart, so setup was pessimistic on long paths. The
+<a href="rise-fall-timing.html">rise and fall plan</a> fixed that.</li>
 <li>Paths between clock edges get a whole period, so setup violations on them are missed.</li>
 <li>Cosim had never reported its violations, so it no longer sends timing data to the GPU.</li>
 </ul>

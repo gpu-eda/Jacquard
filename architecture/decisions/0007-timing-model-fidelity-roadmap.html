@@ -36,7 +36,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-da3bfed0.js";
+            window.path_to_searchindex_js = "../../searchindex-4f9d653d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-4e122a58.js"></script>
@@ -252,11 +252,10 @@ Treat the file:line citations as approximate; verify against current
 The design is accepted in full; the pillars are built in the order the
 sequencing constraint above sets.</p>
 <p><strong>Implemented:</strong> Pillar B Stages 1+2, per-DFF clock arrival from OpenSTA
-(<code>c403cc8</code> producer, <code>6767c3e</code> consumer).</p>
+(<code>c403cc8</code> producer, <code>6767c3e</code> consumer). Pillar C Tier 1, per-receiver wire delay
+with rise/fall (<a href="0032-rise-and-fall-times.html">Decision 0032</a>).</p>
 <p><strong>Not yet built:</strong></p>
 <ul>
-<li>Pillar C Tier 1, per-receiver wire delay with rise/fall:
-<a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>. This is next.</li>
 <li>Pillar B Stage 3 (bucketed packing, CRPR): only if measurement shows the
 per-DFF baseline is too pessimistic.</li>
 <li>Pillar C Tiers 2–3 and Pillar A Stages 1–2: demand-driven, as sequenced above.

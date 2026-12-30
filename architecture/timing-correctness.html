@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-da3bfed0.js";
+            window.path_to_searchindex_js = "../searchindex-4f9d653d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-4e122a58.js"></script>
@@ -263,12 +263,17 @@ actually references, and OpenSTA quietly drops SDF entries whose endpoints
 aren’t in the loaded design. Picking the right netlist stays the caller’s
 job. <a href="decisions/0009-opensta-verilog-reader-inputs.html">Decision 0009</a>.</p>
 <p>Once the IR is loaded, <code>src/path_timing.rs</code> computes the earliest and latest
-arrival at every pin, and the slack of every flop. It works on the netlist rather
+arrival at every pin, for rising and falling changes separately, and the slack of
+every flop. It works on the netlist rather
 than the AIG, because the AIG merges buffers and inverters into the gates they
 drive. That would lose which branch a hold buffer is on. The kernel gets only two
 bit masks per state word: the flops that fail setup, and those that fail hold. It
 reports one when its value changes.
-<a href="decisions/0031-arrival-times-computed-once.html">Decision 0031</a>.</p>
+<a href="decisions/0031-arrival-times-computed-once.html">Decision 0031</a>,
+<a href="decisions/0032-rise-and-fall-times.html">Decision 0032</a>.</p>
+<p>The IR records the inputs it was converted from. <code>opensta-to-ir --refresh</code> uses that
+to convert an out-of-date file again. <code>sim</code> and <code>cosim</code> only warn, because a refresh
+needs OpenSTA.</p>
 <p><a href="../timing-simulation.html"><code>../timing-simulation.md</code></a> has the formulas, what the model
 leaves out, and a comparison with OpenSTA on two designs.</p>
 <h2 id="structured-output"><a class="header" href="#structured-output">Structured output</a></h2>
@@ -291,10 +296,10 @@ strips RTL wrapper modules automatically; it cannot detect a
 wrong-design-stage substitution, since a synthesis netlist and a P&amp;R
 netlist can share a module name while differing by orders of magnitude in
 cell count. <a href="decisions/0009-opensta-verilog-reader-inputs.html">Decision 0009</a>.</li>
-<li><strong>The timing model is conservative, with one exception.</strong> Not telling rise
-from fall makes setup slack lower than OpenSTA’s. Paths between rising-edge
-and falling-edge flops are the exception: they get a whole clock period, so
-setup violations on them are missed. See <a href="../timing-simulation.html"><code>../timing-simulation.md</code></a>.</li>
+<li><strong>The timing model is conservative, with one exception.</strong> Slack is the same as
+OpenSTA’s or lower, and CI checks this on the MCU SoC. Paths between
+rising-edge and falling-edge flops are the exception: they get a whole clock
+period, so setup violations on them are missed. See <a href="../timing-simulation.html"><code>../timing-simulation.md</code></a>.</li>
 <li><strong>Violation checks and <code>--timing-report</code> are <code>sim</code>-only.</strong> Timed VCDs work in
 <code>cosim</code> on every backend.</li>
 <li><strong>Synchronous, edge-triggered logic only</strong>, inherited from the
@@ -331,8 +336,7 @@ built; the remaining literal and per-PDK code paths are
 <a href="https://github.com/gpu-eda/Jacquard/issues/246">#246</a>.
 <a href="decisions/0019-cell-model-ir.html">Decision 0019</a>.</li>
 <li><strong>The timing-model fidelity roadmap</strong> (Decision 0007) — Accepted, partly
-built. Pillar B has landed. Still open: the other half of Pillar C Tier 1, separate
-rise and fall delays (<a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>), Pillar A (dynamic per-gate delay, δ(T), gated on per-cell
+built. Pillar B and Pillar C Tier 1 have landed. Still open: Pillar A (dynamic per-gate delay, δ(T), gated on per-cell
 SPICE characterisation and explicitly scheduled after Pillars B and C),
 and Pillar C Tiers 2–3 (inter-partition wire delay, NoC-aware partitioning
 hints). Sequencing is in the decision.</li>
@@ -368,6 +372,8 @@ timing characterization, replacing the runtime Liberty parse.</li>
 <li><a href="decisions/0031-arrival-times-computed-once.html">Decision 0031</a> — arrival times
 are computed once on the host, and the kernel reports when a failing flop’s
 value changes.</li>
+<li><a href="decisions/0032-rise-and-fall-times.html">Decision 0032</a> — rising and falling
+changes have separate arrival times, and an IR file records how it was made.</li>
 <li><a href="decisions/0007-timing-model-fidelity-roadmap.html">Decision 0007</a> —
 Accepted (partial): the three-pillar roadmap (dynamic delay, clock-tree skew, wire
 delay at scale) for closing the accuracy gap with an event-driven

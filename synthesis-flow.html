@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-da3bfed0.js";
+            window.path_to_searchindex_js = "searchindex-4f9d653d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-4e122a58.js"></script>
@@ -323,8 +323,13 @@ cargo run -r --features cuda --bin jacquard -- sim path/to/gatelevel.gv path/to/
 <h2 id="timing-aware-simulation"><a class="header" href="#timing-aware-simulation">Timing-Aware Simulation</a></h2>
 <p>Jacquard supports two ways to feed timing data into the simulator:</p>
 <ol>
-<li><strong><code>--timing-ir &lt;path.jtir&gt;</code></strong> — pre-converted Jacquard timing IR. This is the canonical path and requires no external tools at run time. Generate the IR ahead of time with the standalone <code>opensta-to-ir</code> tool (see <code>crates/opensta-to-ir/</code>).</li>
-<li><strong><code>--sdf &lt;path.sdf&gt; --liberty &lt;path.lib&gt;</code></strong> — raw SDF, converted to IR on the fly. This subprocesses <a href="https://github.com/parallaxsw/OpenSTA">OpenSTA</a>, which must be installed on the user’s machine.</li>
+<li>
+<p><strong><code>--timing-ir &lt;path.jtir&gt;</code></strong> — pre-converted Jacquard timing IR. This is the canonical path and requires no external tools at run time. Generate the IR ahead of time with the standalone <code>opensta-to-ir</code> tool (see <code>crates/opensta-to-ir/</code>).</p>
+<p>The file records what it was converted from. When a newer Jacquard warns that a file is out of date, <code>opensta-to-ir --refresh &lt;path.jtir&gt;</code> converts it again from the same inputs. It stops without touching the file if an input is missing or has changed. Files from before IR 0.3.0 have no record, so convert those again by hand.</p>
+</li>
+<li>
+<p><strong><code>--sdf &lt;path.sdf&gt; --liberty &lt;path.lib&gt;</code></strong> — raw SDF, converted to IR on the fly. This subprocesses <a href="https://github.com/parallaxsw/OpenSTA">OpenSTA</a>, which must be installed on the user’s machine.</p>
+</li>
 </ol>
 <h3 id="opensta-dependency"><a class="header" href="#opensta-dependency">OpenSTA dependency</a></h3>
 <p>When using <code>--sdf</code>, Jacquard locates OpenSTA in this order:</p>

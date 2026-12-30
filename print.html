@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-da3bfed0.js";
+            window.path_to_searchindex_js = "searchindex-4f9d653d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-4e122a58.js"></script>
@@ -1119,8 +1119,13 @@ cargo run -r --features cuda --bin jacquard -- sim path/to/gatelevel.gv path/to/
 <h2 id="timing-aware-simulation"><a class="header" href="#timing-aware-simulation">Timing-Aware Simulation</a></h2>
 <p>Jacquard supports two ways to feed timing data into the simulator:</p>
 <ol>
-<li><strong><code>--timing-ir &lt;path.jtir&gt;</code></strong> — pre-converted Jacquard timing IR. This is the canonical path and requires no external tools at run time. Generate the IR ahead of time with the standalone <code>opensta-to-ir</code> tool (see <code>crates/opensta-to-ir/</code>).</li>
-<li><strong><code>--sdf &lt;path.sdf&gt; --liberty &lt;path.lib&gt;</code></strong> — raw SDF, converted to IR on the fly. This subprocesses <a href="https://github.com/parallaxsw/OpenSTA">OpenSTA</a>, which must be installed on the user’s machine.</li>
+<li>
+<p><strong><code>--timing-ir &lt;path.jtir&gt;</code></strong> — pre-converted Jacquard timing IR. This is the canonical path and requires no external tools at run time. Generate the IR ahead of time with the standalone <code>opensta-to-ir</code> tool (see <code>crates/opensta-to-ir/</code>).</p>
+<p>The file records what it was converted from. When a newer Jacquard warns that a file is out of date, <code>opensta-to-ir --refresh &lt;path.jtir&gt;</code> converts it again from the same inputs. It stops without touching the file if an input is missing or has changed. Files from before IR 0.3.0 have no record, so convert those again by hand.</p>
+</li>
+<li>
+<p><strong><code>--sdf &lt;path.sdf&gt; --liberty &lt;path.lib&gt;</code></strong> — raw SDF, converted to IR on the fly. This subprocesses <a href="https://github.com/parallaxsw/OpenSTA">OpenSTA</a>, which must be installed on the user’s machine.</p>
+</li>
 </ol>
 <h3 id="opensta-dependency"><a class="header" href="#opensta-dependency">OpenSTA dependency</a></h3>
 <p>When using <code>--sdf</code>, Jacquard locates OpenSTA in this order:</p>
@@ -1468,7 +1473,7 @@ Top 2 by violation count (of 2 total flops with violations):
 <tr><td>Multi-corner timing IR (<code>--timing-corner &lt;name&gt;</code>)</td><td>✅</td></tr>
 <tr><td><code>--sdf-corner</code> (min/typ/max selection from one SDF)</td><td>⚠ One corner at a time</td></tr>
 <tr><td>Per-receiver wire delay</td><td>✅</td></tr>
-<tr><td>Separate rise and fall delays (<a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>)</td><td>❌</td></tr>
+<tr><td>Separate rise and fall delays</td><td>✅</td></tr>
 </tbody>
 </table>
 </div>
@@ -1640,6 +1645,9 @@ that a change can reach it:</p>
 clock-to-Q or read delay.</li>
 <li><strong>Gates and wires.</strong> Each gate adds the delay from the input pin in question, and each wire adds
 the delay to the pin in question. Buffers and inverters count on the branch they’re on.</li>
+<li><strong>Rise and fall.</strong> Rising and falling changes have separate times. The library says which input edge
+causes which output edge: through an inverter, a rising output starts from the falling input.
+<a href="#decision-0032--path-timing-keeps-rise-and-fall-apart-with-each-arcs-sense">Decision 0032</a>.</li>
 <li><strong>Capture.</strong> A path ends at a flop’s data input, and is measured against that flop’s own clock
 arrival.</li>
 </ul>
@@ -1647,6 +1655,8 @@ arrival.</li>
 <pre><code>setup slack = clock period + capture clock (earliest) - latest arrival - setup time
 hold slack  = earliest arrival - capture clock (latest) - hold time
 </code></pre>
+<p>Rising and falling data each have their own arrival, setup time and hold time. The flop’s slack is the
+worse of the two, rounded down to a picosecond.</p>
 <p><code>--clock-period &lt;ps&gt;</code> sets the period. Without it, Jacquard checks against 25,000 ps and warns.</p>
 <h3 id="violations"><a class="header" href="#violations">Violations</a></h3>
 <p>The flops whose slack is negative are known before the run starts, and Jacquard logs how many there
@@ -1662,8 +1672,10 @@ clock edge. An output driven by a flop changes at that flop’s clock-to-Q. Outp
 inputs change on the edge.</p>
 <h2 id="what-the-model-leaves-out"><a class="header" href="#what-the-model-leaves-out">What the model leaves out</a></h2>
 <ul>
-<li><strong>Rise and fall aren’t told apart.</strong> A gate’s latest delay is the slower of the two and its earliest
-is the faster. A long path through inverting gates is therefore reported as slower than it is.</li>
+<li><strong>Some gates have one delay where the library has two.</strong> Either edge on a mux select or an XOR input
+can raise the output, each with its own delay. The timing IR keeps one range for both, so the check
+uses the worse. An IR file from before 0.3.0 doesn’t say which input edge causes which output edge.
+Every gate is then treated this way, which reports many paths as slower than they are.</li>
 <li><strong>Glitches aren’t modelled.</strong> If a late signal glitches and settles back to the value the flop
 already held, nothing is reported.</li>
 <li><strong>Every path gets one clock period.</strong> A path from a rising-edge flop to a falling-edge one really
@@ -1683,18 +1695,20 @@ safe side.</p>
 <tr><th>Design</th><th>Flops</th><th>Setup, median</th><th>Setup, worst</th><th>Hold, median</th><th>Hold, worst</th></tr>
 </thead>
 <tbody>
-<tr><td>MCU SoC, SKY130, 25 ns</td><td>3,740</td><td>-1,816 ps</td><td>-3,986 ps</td><td>-2 ps</td><td>-372 ps</td></tr>
-<tr><td>JTAG debug module, GF180, 40 ns</td><td>342</td><td>-265 ps</td><td>-701 ps</td><td>-103 ps</td><td>-321 ps</td></tr>
+<tr><td>MCU SoC, SKY130, 25 ns</td><td>3,740</td><td>0 ps</td><td>-1 ps</td><td>0 ps</td><td>0 ps</td></tr>
+<tr><td>JTAG debug module, GF180, 40 ns</td><td>342</td><td>-0.5 ps</td><td>-124 ps</td><td>-0.5 ps</td><td>-24 ps</td></tr>
 </tbody>
 </table>
 </div>
-<p>None of these flops has more slack in Jacquard than in OpenSTA, to within 1 ps. The JTAG design’s one
-falling-edge flop is left out, because of the half-period limit above.</p>
-<p>The setup figures show the cost of not telling rise from fall. The SoC’s paths are up to 80 gates
-long. OpenSTA finds 76 flops that fail setup and Jacquard finds 1,278, which include those 76. To
-confirm a failure, check its path in OpenSTA. For hold the two agree: both find 80 failing flops in the
-JTAG design and none in the SoC.</p>
+<p>None of these flops has more slack in Jacquard than in OpenSTA, and both tools fail the same ones: 75
+for setup in the SoC, and 80 for hold in the JTAG design. The JTAG design’s one falling-edge flop is
+left out, because of the half-period limit above. Its larger differences come from muxes and XORs with
+one delay for two edges.</p>
+<p>CI repeats the SoC comparison with <code>scripts/ci/opensta_slack_check.sh</code>. To compare your own design, use
+the three parts of that script: <code>examples/flop_slack.rs</code>, <code>scripts/opensta_slack.tcl</code> and
+<code>scripts/compare_slack.py</code>.</p>
 <p><code>scripts/compare_timing.py</code> compares a 16-inverter chain with CVC, an event-driven simulator, in CI.
+With the SDF’s maximum delays, both give 1,542 ps.
 To run CVC locally, use <code>bash tests/timing_test/cvc/run_cvc.sh</code>. It needs Docker.</p>
 <h2 id="references-2"><a class="header" href="#references-2">References</a></h2>
 <ul>
@@ -1899,8 +1913,8 @@ uv run netlist-graph search design.v "dff_out*"
 <p>To see the failing path gate by gate, ask OpenSTA for it with the same netlist, SDF and constraints:</p>
 <pre><code class="language-tcl">report_checks -path_delay max -to dff_name/D -format full_clock_expanded
 </code></pre>
-<p>Use <code>-path_delay min</code> for hold. Jacquard’s setup slack can be lower than OpenSTA’s, because Jacquard
-doesn’t tell rising delays from falling ones. OpenSTA’s is the one to trust.</p>
+<p>Use <code>-path_delay min</code> for hold. Jacquard’s slack can be lower than OpenSTA’s on paths through muxes and
+XORs, and on any path if the timing IR is out of date. OpenSTA’s is the one to trust.</p>
 <h2 id="common-scenarios"><a class="header" href="#common-scenarios">Common Scenarios</a></h2>
 <p><strong>Setup violations on many flops</strong>: The clock period is probably too short. Check that
 <code>--clock-period</code> matches your design.</p>
@@ -1968,7 +1982,7 @@ uv run tests/mcu_soc/cvc/compare_outputs.py \
 <p><strong>Validation</strong>:</p>
 <pre><code class="language-bash"># Generate CVC reference
 cd tests/timing_test/inv_chain_pnr
-cvc64 +typdelays tb_cvc.v inv_chain.v 2&gt;&amp;1 | tee cvc.log
+cvc64 +maxdelays tb_cvc.v inv_chain.v 2&gt;&amp;1 | tee cvc.log
 ./cvcsim 2&gt;&amp;1 | grep "RESULT:" # Extract: clk_to_q, chain_delay, total_delay
 
 # Generate GEM output
@@ -5987,12 +6001,17 @@ actually references, and OpenSTA quietly drops SDF entries whose endpoints
 aren’t in the loaded design. Picking the right netlist stays the caller’s
 job. <a href="#decision-0009--opensta-verilog-reader-input-constraints">Decision 0009</a>.</p>
 <p>Once the IR is loaded, <code>src/path_timing.rs</code> computes the earliest and latest
-arrival at every pin, and the slack of every flop. It works on the netlist rather
+arrival at every pin, for rising and falling changes separately, and the slack of
+every flop. It works on the netlist rather
 than the AIG, because the AIG merges buffers and inverters into the gates they
 drive. That would lose which branch a hold buffer is on. The kernel gets only two
 bit masks per state word: the flops that fail setup, and those that fail hold. It
 reports one when its value changes.
-<a href="#decision-0031--arrival-times-are-computed-once-on-the-host">Decision 0031</a>.</p>
+<a href="#decision-0031--arrival-times-are-computed-once-on-the-host">Decision 0031</a>,
+<a href="#decision-0032--path-timing-keeps-rise-and-fall-apart-with-each-arcs-sense">Decision 0032</a>.</p>
+<p>The IR records the inputs it was converted from. <code>opensta-to-ir --refresh</code> uses that
+to convert an out-of-date file again. <code>sim</code> and <code>cosim</code> only warn, because a refresh
+needs OpenSTA.</p>
 <p><a href="#timing-simulation-in-gem"><code>../timing-simulation.md</code></a> has the formulas, what the model
 leaves out, and a comparison with OpenSTA on two designs.</p>
 <h2 id="structured-output"><a class="header" href="#structured-output">Structured output</a></h2>
@@ -6015,10 +6034,10 @@ strips RTL wrapper modules automatically; it cannot detect a
 wrong-design-stage substitution, since a synthesis netlist and a P&amp;R
 netlist can share a module name while differing by orders of magnitude in
 cell count. <a href="#decision-0009--opensta-verilog-reader-input-constraints">Decision 0009</a>.</li>
-<li><strong>The timing model is conservative, with one exception.</strong> Not telling rise
-from fall makes setup slack lower than OpenSTA’s. Paths between rising-edge
-and falling-edge flops are the exception: they get a whole clock period, so
-setup violations on them are missed. See <a href="#timing-simulation-in-gem"><code>../timing-simulation.md</code></a>.</li>
+<li><strong>The timing model is conservative, with one exception.</strong> Slack is the same as
+OpenSTA’s or lower, and CI checks this on the MCU SoC. Paths between
+rising-edge and falling-edge flops are the exception: they get a whole clock
+period, so setup violations on them are missed. See <a href="#timing-simulation-in-gem"><code>../timing-simulation.md</code></a>.</li>
 <li><strong>Violation checks and <code>--timing-report</code> are <code>sim</code>-only.</strong> Timed VCDs work in
 <code>cosim</code> on every backend.</li>
 <li><strong>Synchronous, edge-triggered logic only</strong>, inherited from the
@@ -6055,8 +6074,7 @@ built; the remaining literal and per-PDK code paths are
 <a href="https://github.com/gpu-eda/Jacquard/issues/246">#246</a>.
 <a href="#decision-0019--cell-model-ir-a-complete-per-cell-type-library-descriptor">Decision 0019</a>.</li>
 <li><strong>The timing-model fidelity roadmap</strong> (Decision 0007) — Accepted, partly
-built. Pillar B has landed. Still open: the other half of Pillar C Tier 1, separate
-rise and fall delays (<a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>), Pillar A (dynamic per-gate delay, δ(T), gated on per-cell
+built. Pillar B and Pillar C Tier 1 have landed. Still open: Pillar A (dynamic per-gate delay, δ(T), gated on per-cell
 SPICE characterisation and explicitly scheduled after Pillars B and C),
 and Pillar C Tiers 2–3 (inter-partition wire delay, NoC-aware partitioning
 hints). Sequencing is in the decision.</li>
@@ -6092,6 +6110,8 @@ timing characterization, replacing the runtime Liberty parse.</li>
 <li><a href="#decision-0031--arrival-times-are-computed-once-on-the-host">Decision 0031</a> — arrival times
 are computed once on the host, and the kernel reports when a failing flop’s
 value changes.</li>
+<li><a href="#decision-0032--path-timing-keeps-rise-and-fall-apart-with-each-arcs-sense">Decision 0032</a> — rising and falling
+changes have separate arrival times, and an IR file records how it was made.</li>
 <li><a href="#decision-0007--timing-model-fidelity-roadmap">Decision 0007</a> —
 Accepted (partial): the three-pillar roadmap (dynamic delay, clock-tree skew, wire
 delay at scale) for closing the accuracy gap with an event-driven
@@ -8071,11 +8091,10 @@ Treat the file:line citations as approximate; verify against current
 The design is accepted in full; the pillars are built in the order the
 sequencing constraint above sets.</p>
 <p><strong>Implemented:</strong> Pillar B Stages 1+2, per-DFF clock arrival from OpenSTA
-(<code>c403cc8</code> producer, <code>6767c3e</code> consumer).</p>
+(<code>c403cc8</code> producer, <code>6767c3e</code> consumer). Pillar C Tier 1, per-receiver wire delay
+with rise/fall (<a href="#decision-0032--path-timing-keeps-rise-and-fall-apart-with-each-arcs-sense">Decision 0032</a>).</p>
 <p><strong>Not yet built:</strong></p>
 <ul>
-<li>Pillar C Tier 1, per-receiver wire delay with rise/fall:
-<a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>. This is next.</li>
 <li>Pillar B Stage 3 (bucketed packing, CRPR): only if measurement shows the
 per-DFF baseline is too pessimistic.</li>
 <li>Pillar C Tiers 2–3 and Pillar A Stages 1–2: demand-driven, as sequenced above.
@@ -14688,7 +14707,7 @@ persistent plans here.</p>
 <tr><td><a href="#multi-clock-and-stimulus-architecture--exploratory-roadmap">Multi-clock and stimulus architecture</a></td><td>Exploratory — demand-driven; MC.1 and MC.2 are <a href="https://github.com/gpu-eda/Jacquard/issues/250">#250</a></td></tr>
 <tr><td><a href="#small-design-cosim-throughput">Small-design cosim throughput</a></td><td>Active — C64 tapeout is the benchmark</td></tr>
 <tr><td><a href="#compiled-cpu-backend">Compiled CPU backend</a></td><td>Active — Phase 1</td></tr>
-<tr><td><a href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></td><td>Active — Phase 1, <a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a></td></tr>
+<tr><td><a href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></td><td>Active — Phase 1 built, Phase 2 next</td></tr>
 <tr><td><a href="#plan--python-engine-as-a-bundled-binary-wheel">Python engine as a bundled binary wheel</a></td><td>Deferred — packaging decision is <a href="https://github.com/gpu-eda/Jacquard/issues/161">#161</a></td></tr>
 </tbody>
 </table>
@@ -15456,9 +15475,8 @@ two variants. The decision left these points open:</p>
 <li>Arrivals are computed on the netlist, not the AIG. An AIG node carries the delay of every buffer
 folded into it, whichever branch the buffer is on, and hold checks need the branch.</li>
 <li>Launch and capture both use the flop’s own clock arrival.</li>
-<li>Rise and fall aren’t told apart, so setup is pessimistic on long paths. On the MCU SoC at 25 ns,
-OpenSTA finds 76 failing flops and Jacquard 1,278. Splitting them is
-<a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>.</li>
+<li>Rise and fall weren’t told apart, so setup was pessimistic on long paths. The
+<a href="#rise-and-fall-timing-then-a-value-check">rise and fall plan</a> fixed that.</li>
 <li>Paths between clock edges get a whole period, so setup violations on them are missed.</li>
 <li>Cosim had never reported its violations, so it no longer sends timing data to the GPU.</li>
 </ul>
@@ -16049,7 +16067,7 @@ decides how much Phase 4 matters.</li>
 <h1 id="rise-and-fall-timing-then-a-value-check"><a class="header" href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></h1>
 <p><strong>Status:</strong> Active. <a href="#decision-0032--path-timing-keeps-rise-and-fall-apart-with-each-arcs-sense">Decision 0032</a>, for Phase 1, and
 <a href="#decision-0033--a-timing-report-is-checked-against-the-cycles-values">Decision 0033</a>, for Phase 2, were accepted on
-2026-12-30. Neither phase is built yet.</p>
+2026-12-30. Phase 1 is built. Phase 2 isn’t started.</p>
 <p><strong>Goal:</strong> a timing report that means something is late. Phase 1 makes static slack match OpenSTA’s and
 closes <a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>. Phase 2 drops reports that the cycle’s
 values rule out. The evidence for both is in the
@@ -16108,6 +16126,36 @@ tolerance of CVC.</li>
 </ul>
 <p>CI compares the SoC with OpenSTA from then on. The job that makes the SoC’s timing IR already runs OpenSTA,
 but without a clock constraint, so the comparison has to add one.</p>
+<p><strong>Measured (2026-12-30).</strong> Negative differences mean less slack than OpenSTA.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>Flops</th><th>Setup, worst</th><th>Hold, worst</th><th>Same failing flops</th></tr>
+</thead>
+<tbody>
+<tr><td>MCU SoC at 25, 20 and 15 ns</td><td>3,740</td><td>-1 ps</td><td>0 ps</td><td>Yes: 75, 1,672 and 1,852 for setup</td></tr>
+<tr><td>JTAG debug module, 40 ns</td><td>342</td><td>-124 ps</td><td>-24 ps</td><td>Yes: 80 for hold</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li>No flop has more slack than in OpenSTA. The SoC’s boot gives 1,819 reports and the same output VCD as before.</li>
+<li>With an IR file from before 0.3.0, 1,275 of the SoC’s flops fail and the boot gives 27,940 reports.</li>
+<li>The inverter chain takes 1,542 ps in both Jacquard and CVC.</li>
+<li>Both planted faults fail the comparison: NANDs marked positive, and rise swapped with fall at a check.</li>
+</ul>
+<p><strong>Where Phase 1 departed from the plan:</strong></p>
+<ul>
+<li>The walk adds up femtoseconds and rounds the slack down. Whole picoseconds gave a few JTAG flops up to 2 ps
+more slack than OpenSTA.</li>
+<li>OpenSTA fails 75 of the SoC’s flops, not 76. The spike’s extra flop has 0 ps of slack.</li>
+<li>The JTAG module’s larger differences come from muxes and XORs. One input has a delay for each pair of edges,
+and the IR keeps one per output edge.</li>
+<li>The CVC comparison compared typical delays in CVC with maximum ones in Jacquard, so it always warned. Both use
+the maximum now.</li>
+<li>The comparison with OpenSTA runs in CI’s <code>opensta-to-ir-tests</code> job, so that the SoC simulation doesn’t wait for
+it.</li>
+</ul>
 <h2 id="phase-2--the-value-check"><a class="header" href="#phase-2--the-value-check">Phase 2 — the value check</a></h2>
 <ol>
 <li><strong>Cone evaluation.</strong> For a reported flop and cycle, take the values of flops, SRAM outputs and inputs before

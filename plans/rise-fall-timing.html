@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-da3bfed0.js";
+            window.path_to_searchindex_js = "../searchindex-4f9d653d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-4e122a58.js"></script>
@@ -181,7 +181,7 @@
                         <h1 id="rise-and-fall-timing-then-a-value-check"><a class="header" href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></h1>
 <p><strong>Status:</strong> Active. <a href="../architecture/decisions/0032-rise-and-fall-times.html">Decision 0032</a>, for Phase 1, and
 <a href="../architecture/decisions/0033-value-check-for-timing-reports.html">Decision 0033</a>, for Phase 2, were accepted on
-2026-12-30. Neither phase is built yet.</p>
+2026-12-30. Phase 1 is built. Phase 2 isn’t started.</p>
 <p><strong>Goal:</strong> a timing report that means something is late. Phase 1 makes static slack match OpenSTA’s and
 closes <a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>. Phase 2 drops reports that the cycle’s
 values rule out. The evidence for both is in the
@@ -240,6 +240,36 @@ tolerance of CVC.</li>
 </ul>
 <p>CI compares the SoC with OpenSTA from then on. The job that makes the SoC’s timing IR already runs OpenSTA,
 but without a clock constraint, so the comparison has to add one.</p>
+<p><strong>Measured (2026-12-30).</strong> Negative differences mean less slack than OpenSTA.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>Flops</th><th>Setup, worst</th><th>Hold, worst</th><th>Same failing flops</th></tr>
+</thead>
+<tbody>
+<tr><td>MCU SoC at 25, 20 and 15 ns</td><td>3,740</td><td>-1 ps</td><td>0 ps</td><td>Yes: 75, 1,672 and 1,852 for setup</td></tr>
+<tr><td>JTAG debug module, 40 ns</td><td>342</td><td>-124 ps</td><td>-24 ps</td><td>Yes: 80 for hold</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li>No flop has more slack than in OpenSTA. The SoC’s boot gives 1,819 reports and the same output VCD as before.</li>
+<li>With an IR file from before 0.3.0, 1,275 of the SoC’s flops fail and the boot gives 27,940 reports.</li>
+<li>The inverter chain takes 1,542 ps in both Jacquard and CVC.</li>
+<li>Both planted faults fail the comparison: NANDs marked positive, and rise swapped with fall at a check.</li>
+</ul>
+<p><strong>Where Phase 1 departed from the plan:</strong></p>
+<ul>
+<li>The walk adds up femtoseconds and rounds the slack down. Whole picoseconds gave a few JTAG flops up to 2 ps
+more slack than OpenSTA.</li>
+<li>OpenSTA fails 75 of the SoC’s flops, not 76. The spike’s extra flop has 0 ps of slack.</li>
+<li>The JTAG module’s larger differences come from muxes and XORs. One input has a delay for each pair of edges,
+and the IR keeps one per output edge.</li>
+<li>The CVC comparison compared typical delays in CVC with maximum ones in Jacquard, so it always warned. Both use
+the maximum now.</li>
+<li>The comparison with OpenSTA runs in CI’s <code>opensta-to-ir-tests</code> job, so that the SoC simulation doesn’t wait for
+it.</li>
+</ul>
 <h2 id="phase-2--the-value-check"><a class="header" href="#phase-2--the-value-check">Phase 2 — the value check</a></h2>
 <ol>
 <li><strong>Cone evaluation.</strong> For a reported flop and cycle, take the values of flops, SRAM outputs and inputs before

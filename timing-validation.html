@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-da3bfed0.js";
+            window.path_to_searchindex_js = "searchindex-4f9d653d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-4e122a58.js"></script>
@@ -235,7 +235,7 @@ uv run tests/mcu_soc/cvc/compare_outputs.py \
 <p><strong>Validation</strong>:</p>
 <pre><code class="language-bash"># Generate CVC reference
 cd tests/timing_test/inv_chain_pnr
-cvc64 +typdelays tb_cvc.v inv_chain.v 2&gt;&amp;1 | tee cvc.log
+cvc64 +maxdelays tb_cvc.v inv_chain.v 2&gt;&amp;1 | tee cvc.log
 ./cvcsim 2&gt;&amp;1 | grep "RESULT:" # Extract: clk_to_q, chain_delay, total_delay
 
 # Generate GEM output

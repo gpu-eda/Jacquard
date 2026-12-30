@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["EndpointCheck","FlopTiming","PathTiming","Span"]};
+window.SIDEBAR_ITEMS = {"struct":["EndpointCheck","FlopTiming","PathTiming"]};
