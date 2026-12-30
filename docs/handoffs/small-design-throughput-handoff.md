@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2026-12-30
-**Branch:** `perf/metal-sim-overlap` in `.claude/worktrees/rocket-bench`, pushed.
+**Branch:** `ci/rocket-noise` in `.claude/worktrees/rocket-bench`, pushed. Start new work from `main`.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -18,13 +18,14 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 | Verilator 5.054, 1 / 2 threads | 2.4–2.5 / 1.1 |
 | **`cosim --backend cpu`** | **0.7** |
 
-**Next session should pick up:** the pull request for `perf/metal-sim-overlap`, which keeps 8 cycles in flight
-in `sim_metal`. Rocket went from 123 to 25 µs per cycle on the M4 Pro. Merge it when CI is green.
+**Next session should pick up:** a busy design for the CI benchmark, because Rocket is nearly idle and flatters
+the CPU backend. Start with a small LogikBench trial (`sha256` or `fft`). Merge the `ci/rocket-noise` pull request
+first, if it's still open: it warns at 20% instead of 10%, because runs vary so much on GitHub's Macs.
 
-- Look at its `Rocket Benchmark` job. Two Metal runs of one build differed by 29% on GitHub's Mac (467 and 603
-  µs) before this change, so the 10% warning needs a higher limit there if they still vary.
-- The benchmark job itself is #299, merged. Check on `main` that Verilator ran, that `Publish the Rocket
-  Benchmark` passed, and that <https://gpu-eda.github.io/Jacquard/benchmarks.html> shows the results.
+- The Rocket benchmark (#299) works on `main`, and <https://gpu-eda.github.io/Jacquard/benchmarks.html> shows its
+  results.
+- `sim` on Metal keeps 8 cycles in flight (#300). Rocket went from 123 to 25 µs per cycle on the M4 Pro, and from
+  467 to 131 on GitHub's Mac.
 - Rob asked on 2026-12-30 whether it's time for Decision 0022. The answer was not yet. Its cost argument is out
   of date, and Decision 0024 and the CPU backend cover part of it. Offered: a docs pull request that narrows it
   to live transactions into `cosim` and choosing the batch size.
@@ -32,8 +33,7 @@ in `sim_metal`. Rocket went from 123 to 25 µs per cycle on the M4 Pro. Merge it
   don't return where it ended (nothing can end one early today), and `sim` holds three or four copies of the
   state history.
 
-**After that:** a busy design, from LogikBench (`fft`, `sha256`, `picorv32` and `tpu` were the candidates), then
-Phase 3 of the CPU backend.
+**After that:** Phase 3 of the CPU backend. The other LogikBench candidates were `picorv32` and `tpu`.
 
 **Rocket on the M4 Pro, first 50,000 cycles, busy machine, so rough:** Verilator 76 to 89 µs per cycle on one
 thread and 23 to 52 on four, the CPU backend 2 to 7, Metal about 250 in all. Partitioning for Metal takes a
@@ -56,7 +56,7 @@ $J cosim --backend cpu --config $K/c64_raster.json \
 |---|---|---|
 | [#291](https://github.com/gpu-eda/Jacquard/pull/291) | Open questions on SDF simulation | Don't merge. Rob has asked outside reviewers |
 
-Merged: #285, #288 to #290, #292 to #299, and c64-tapeout #1 to #4.
+Merged: #285, #288 to #290, #292 to #300, and c64-tapeout #1 to #4.
 
 ## Spikes
 
