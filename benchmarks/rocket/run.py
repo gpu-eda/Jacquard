@@ -21,11 +21,12 @@ from pathlib import Path
 SCOPE = ["TOP", "TestDriver", "testHarness", "chiptop0"]
 CLOCKS = "clock_uncore,serial_tl_0_clock_in,jtag_TCK"
 # Runs of each binary. A GPU run spends most of its time on partitioning.
-RUNS = {"cpu": 5, "gpu": 2}
+RUNS = {"cpu": 10, "gpu": 2}
 # Rising edges to simulate. The GPU takes over 100 times as long for each.
 EDGES = {"cpu": 50_000, "gpu": 20_000}
 NAMES = {"cpu": "Jacquard, CPU backend, 1 thread", "gpu": "Jacquard, GPU"}
-SLOWER_PERCENT = 10
+# One build's runs vary by up to 60% on GitHub's Macs, and the fastest of 10 by under 20%.
+SLOWER_PERCENT = 20
 PERIOD_PS = 2_000
 # Reset ends at 777,700 ps.
 AFTER_RESET_PS = 1_000_000

@@ -34,7 +34,7 @@ The results load from the project's site. If they don't appear, see the
 ## How CI uses it
 
 Every pull request that changes code runs the benchmark twice over on one machine: with its own build and with
-the last one from `main`. The outputs have to match the recording. If a backend is more than 10% slower, the
+the last one from `main`. The outputs have to match the recording. If a backend is more than 20% slower, the
 pull request gets a warning, but it doesn't fail. After a merge, Verilator runs too, and the results are added
 to this page.
 
