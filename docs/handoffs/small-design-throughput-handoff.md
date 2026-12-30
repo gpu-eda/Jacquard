@@ -25,8 +25,10 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
    ports that share a VCD code.
 2. Open a pull request for the netlist parser accepting `signed`, which Yosys writes for `fft`. It's a commit on the
    branch above that moves `vendor/eda-infra-rs` to `1be00b7`, already on our fork's `jacquard-integration`.
-3. Add LogikBench's `fft` to the CI benchmark, next to Rocket. It takes a sample on every cycle, so it's fully busy.
-   Still to choose: where CI gets the netlist and the recording. Making them needs Yosys and Icarus Verilog.
+3. Merge the `fft` benchmark, on the same branch. The scripts moved from `benchmarks/rocket/` to `benchmarks/ci/`, and
+   `designs.py` lists what differs between designs. After the merge, check that
+   [the page](https://gpu-eda.github.io/Jacquard/benchmarks.html) shows both.
+4. Plan CPU backend Phase 3 with busy designs in mind, and take the choice to Rob before writing code.
 
 The LogikBench trial, from 2026-12-30: random data for 20,000 cycles, on a busy M4 Pro, so rough. Every output bit
 matched the RTL on every simulator. All in µs per cycle:
@@ -42,8 +44,8 @@ matched the RTL on every simulator. All in µs per cycle:
 So the CPU backend loses to Verilator on busy designs, and Phase 3's plan should cover that. The method: Icarus
 Verilog runs the RTL with a streaming testbench that changes inputs on the falling edge, and records the ports. Yosys
 makes the netlist with the script in `docs/synthesis-flow.md`. When comparing, `sim`'s combinational outputs at one
-edge are the RTL's values just before the next. LogikBench is MIT-licensed, at commit `58539b81`. The testbenches are
-only in this session's scratch folder (`lb/fft/tb.v`), so rewrite them if it's gone.
+edge are the RTL's values just before the next. LogikBench is MIT-licensed, at commit `58539b81`. `benchmarks/ci/fft_expected.py`
+repeats the check for `fft`; nothing in the repo covers `sha256`.
 
 - The Rocket benchmark (#299) works on `main`, and <https://gpu-eda.github.io/Jacquard/benchmarks.html> shows its
   results.
