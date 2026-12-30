@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-4f9d653d.js";
+            window.path_to_searchindex_js = "../searchindex-7baffcb5.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-4e122a58.js"></script>
@@ -185,7 +185,8 @@ decision records linked from each section; the not-yet-built work is under
 today”; if a claim here is stale, the code moved and this doc didn’t.</em></p>
 <p>Jacquard’s timing story has two halves. Getting a number is the <a href="simulation-engine.html">simulation
 engine</a>’s job: it reports a violation when a flop with a
-failing path captures a new value. Trusting that number is this doc’s job — where the delays come from, how they’re validated, and what
+failing path captures a new value that could have come down that path
+(<a href="decisions/0033-value-check-for-timing-reports.html">Decision 0033</a>, <code>src/path_timing/value_check.rs</code>). Trusting that number is this doc’s job — where the delays come from, how they’re validated, and what
 they mean. Static timing analysis (STA) is a solved problem; Jacquard doesn’t
 re-solve it. It treats an existing STA tool as ground truth and builds a
 narrow, auditable pipe from that tool’s output into a run. The accuracy

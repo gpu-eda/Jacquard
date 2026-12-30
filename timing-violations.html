@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-4f9d653d.js";
+            window.path_to_searchindex_js = "searchindex-7baffcb5.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-4e122a58.js"></script>
@@ -186,9 +186,14 @@
 <h2 id="overview"><a class="header" href="#overview">Overview</a></h2>
 <p>A setup violation is data that reaches a flop too late for the clock edge, and a hold violation is
 data that changes too soon after it. Jacquard works out before the run which flops have a path that
-fails either check. During the run it reports each time one of them captures a new value.</p>
-<p>Path delays are static. The stimulus only decides which failing flops capture something new, and in
-which cycle. <a href="timing-simulation.html">Timing simulation</a> describes the model and what it leaves out.</p>
+fails either check. During the run it looks at each time one of them captures a new value.</p>
+<p>The new value may not have come down the slow path. So before reporting, Jacquard works out the arrivals
+again from the values around that clock edge, through only the signals that can move in it. If the flop
+then passes, there’s no report, and the run counts it as ruled out. A report therefore means that a late
+signal was possible in that cycle, glitches included.</p>
+<p>A report always stays where that check has no answer: a path longer than two periods, a set or reset that
+is active, an X, a flop on the falling edge, or a flop that another clock edge changed. A hold report also stays
+if the flop fails setup. <a href="timing-simulation.html">Timing simulation</a> describes the model and what it leaves out.</p>
 <h2 id="enabling-timing-checks"><a class="header" href="#enabling-timing-checks">Enabling Timing Checks</a></h2>
 <h3 id="prerequisites"><a class="header" href="#prerequisites">Prerequisites</a></h3>
 <ol>
@@ -322,9 +327,10 @@ the major). Sample at <code>tests/timing_ir/sample_reports/two_violations.json</
 authoritative type definitions in <code>src/timing_report.rs</code>.</p>
 <p>Top-level shape:</p>
 <pre><code class="language-json">{
-  "schema_version": "1.3.0",
+  "schema_version": "1.4.0",
   "metadata": { "design": "...", "cycles_run": 1000, "clock_period_ps": 1000, "...": "..." },
-  "stats": { "setup_violations": 5, "hold_violations": 0, "events_dropped": 0 },
+  "stats": { "setup_violations": 5, "hold_violations": 0,
+             "setup_ruled_out": 120, "hold_ruled_out": 0, "events_dropped": 0 },
   "violations": [
     { "cycle": 42, "kind": "setup", "word_id": 5, "site": "top/cpu/regs[7][bit 22] [word=5]",
       "arrival_ps": 900, "constraint_ps": 200, "slack_ps": -100 }
@@ -344,6 +350,8 @@ then by word_id. Flops that share a state word have a row each, told apart by <c
 <code>worst_slack.setup</code> / <code>.hold</code> are top-10 by closest-to-violation slack
 (most negative first). Caveats:</p>
 <ul>
+<li><code>setup_ruled_out</code> and <code>hold_ruled_out</code> count the reports that the cycle’s values ruled out. Nothing else
+in the file includes them. <code>RUST_LOG=debug</code> logs each one.</li>
 <li><code>worst_slack</code> only covers violations that happened. A failing flop that never
 captured a new value isn’t in it.</li>
 <li>CUDA and HIP keep at most 1,024 events per run, and each event is one state
@@ -383,7 +391,10 @@ XORs, and on any path if the timing IR is out of date. OpenSTA’s is the one to
 converted without an SDC that defines the clock has none, and Jacquard then assumes that every flop
 sees the clock at the same moment.</p>
 <p><strong>A path that OpenSTA fails isn’t reported</strong>: The stimulus may never have made that flop capture a new
-value. Jacquard logs the number of failing flops when it loads the timing.</p>
+value, or never have sent a change down the slow path. Jacquard logs the number of failing flops when it
+loads the timing, and the number of reports it ruled out when it ends.</p>
+<p><strong>A late glitch isn’t reported</strong>: If the flop ends up with the value it had, there’s no report, even if a
+glitch could have reached it late.</p>
 
                     </main>
 

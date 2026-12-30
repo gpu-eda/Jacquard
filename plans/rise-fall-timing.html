@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-4f9d653d.js";
+            window.path_to_searchindex_js = "../searchindex-7baffcb5.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-4e122a58.js"></script>
@@ -181,7 +181,7 @@
                         <h1 id="rise-and-fall-timing-then-a-value-check"><a class="header" href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></h1>
 <p><strong>Status:</strong> Active. <a href="../architecture/decisions/0032-rise-and-fall-times.html">Decision 0032</a>, for Phase 1, and
 <a href="../architecture/decisions/0033-value-check-for-timing-reports.html">Decision 0033</a>, for Phase 2, were accepted on
-2026-12-30. Phase 1 is built. Phase 2 isn’t started.</p>
+2026-12-30. Both phases are built.</p>
 <p><strong>Goal:</strong> a timing report that means something is late. Phase 1 makes static slack match OpenSTA’s and
 closes <a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a>. Phase 2 drops reports that the cycle’s
 values rule out. The evidence for both is in the
@@ -287,6 +287,40 @@ later or earlier than the check allows.</li>
 <li>Real violations still show. The designs in <code>tests/kernel_variants/</code> have made-up delays that fail often,
 and each report dropped there is confirmed by CVC or by hand.</li>
 <li>The added time per reported cycle on the SoC is recorded here, at 1 ms or less.</li>
+</ul>
+<p><strong>Measured (2026-12-30).</strong> The SoC’s boot, 125,000 cycles, at three clock periods:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>Reports</th><th>Ruled out</th></tr>
+</thead>
+<tbody>
+<tr><td>25 ns</td><td>0</td><td>1,819</td></tr>
+<tr><td>20 ns</td><td>2</td><td>37,351</td></tr>
+<tr><td>15 ns</td><td>1,522</td><td>615,579</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li>At 15 ns the reports are the spike’s 1,521, flop for flop, and one at the first clock edge, which the spike
+skipped. The output VCD is the same at every period.</li>
+<li><strong>CVC:</strong> in cycles 15 to 8,748, 1,852 flops’ inputs changed in 55,447 cycles. None changed in a cycle that
+the check calls steady, before its earliest time or after its latest. Hold uses the earliest time. As in the
+spike, both sides leave out wire delays.</li>
+<li><strong>Designs that fail often:</strong> <code>xprop_demo</code> keeps every report. <code>multi_mem</code> loses 2 of its 415 hold reports, and
+3 of 501 with X. All five are direct flop-to-flop paths whose source doesn’t change at that edge.</li>
+<li><strong>Time:</strong> about 0.65 ms per reported cycle on an M4 Pro, at 15 ns, where 1,852 flops fail.</li>
+</ul>
+<p><strong>Where Phase 2 departed from the plan:</strong></p>
+<ul>
+<li>A hold report is only ruled out if the flop meets setup. Otherwise the logic could still be moving when the
+clock edge comes.</li>
+<li>A flop that changed at any other time than the launching edge also keeps the report. That covers other clocks
+and flops on the falling edge.</li>
+<li>An X or an active reset doesn’t matter behind a gate that another input holds shut.</li>
+<li>A flop behind a combinational loop keeps its reports.</li>
+<li>An input that changes at the launching edge counts as moving, so it doesn’t hold a gate shut.</li>
+<li>A clock used as data, or as a set or reset, counts as unknown. The state only has its value at each edge.</li>
 </ul>
 <h2 id="not-in-this-plan"><a class="header" href="#not-in-this-plan">Not in this plan</a></h2>
 <ul>
