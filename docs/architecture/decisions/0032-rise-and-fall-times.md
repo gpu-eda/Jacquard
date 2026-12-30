@@ -37,6 +37,11 @@ all 508 kinds of arc in the SoC, those edges agree with the Liberty file's `timi
   `SetupHoldCheck.edge` is the data edge in what `opensta-to-ir` writes. The schema comment will say so.
 - This is a minor version of the IR. Old files still load, and give today's results or slightly less
   pessimistic ones.
+- The IR also records how it was made: the top module, each input file with its role and corner, and a
+  SHA-256 hash of each input. `opensta-to-ir --refresh <file>` rebuilds a file from that record. It stops if
+  an input is missing or has changed.
+- `sim` and `cosim` warn about an IR without senses, and name the command that fixes it. They don't
+  refresh the file themselves.
 - Library timing without an IR gets the sense from Liberty's `timing_sense`, through the cell-model IR
   as well.
 - The kernels, their masks and the report format don't change.
@@ -44,7 +49,9 @@ all 508 kinds of arc in the SoC, those edges agree with the Liberty file's `timi
 ## Consequences
 
 - Most false setup reports go. On the SoC's boot, 27,989 become 1,819.
-- Users have to regenerate their IR files to gain anything.
+- Users have to regenerate their IR files to gain anything. Files made before this version have no record
+  of how they were made, so they need one conversion by hand. `sim --sdf` converts on every load and needs
+  nothing.
 - `--timed` outputs change earlier on designs with long paths, because they use the same arrivals.
 - An arc whose sense depends on another input, such as an XOR's, still counts as "either".
 - Memory for arrivals doubles. It's per netlist pin and on the host.
@@ -55,5 +62,7 @@ all 508 kinds of arc in the SoC, those edges agree with the Liberty file's `timi
   function for every cell, and could disagree with the arcs that the delays came from.
 - **Read `timing_sense` from Liberty next to the IR.** Users would have to pass a second file that
   matches the first.
+- **Refresh an old IR file during `sim` or `cosim`.** A run would then need OpenSTA installed, and its timing
+  results could change without anyone asking.
 - **Store a delay for each pair of input and output edges.** It would separate the two cases of an
   XOR. The 4 ps left on the SoC doesn't justify doubling the delays in the file.

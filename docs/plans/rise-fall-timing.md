@@ -31,12 +31,16 @@ matter a lot, and there the sense of each arc is what's missing.
 2. **`opensta-to-ir`.** Take the sense from each arc's `from_edge_name` and `to_edge_name`. If conditional
    arcs between the same pins disagree, write "either". Write wire delays per edge where they differ. The
    dump format between the Tcl script and the parser goes to version 2.
-3. **Library timing.** Read `timing_sense` in `src/liberty_parser.rs`, and carry it through the cell-model
+3. **Refreshing old files.** Record the top module and each input's role, corner and SHA-256 hash in the IR.
+   Relative input paths are stored relative to the IR file. Add `opensta-to-ir --refresh <file>`, which
+   replaces the file only once the new one is complete. The version warning in `src/sim/setup.rs` covers files
+   without senses. It gives the refresh command if the file has a record, and asks for a new conversion if not.
+4. **Library timing.** Read `timing_sense` in `src/liberty_parser.rs`, and carry it through the cell-model
    IR, which gets a minor version too.
-4. **The walk.** In `src/path_timing.rs`, keep a rising and a falling range per pin. Match setup and hold
+5. **The walk.** In `src/path_timing.rs`, keep a rising and a falling range per pin. Match setup and hold
    times to the data edge. Gates without delays count as "either". `latest_at`, which `--timed` uses, takes
    the later edge.
-5. **Docs.** Update the comparison and the limits in `docs/timing-simulation.md`, and the area doc.
+6. **Docs.** Describe `--refresh` where `docs/synthesis-flow.md` explains `--timing-ir`. Update the comparison and the limits in `docs/timing-simulation.md`, and the area doc.
 
 **Exit:**
 
@@ -46,6 +50,8 @@ matter a lot, and there the sense of each arc is what's missing.
   1 ps. Today's worst differences, in `docs/timing-simulation.md`, shrink or stay the same. The spike
   didn't measure hold.
 - An IR file without the new fields fails the same flops as today, or fewer.
+- `--refresh` on an unchanged file gives the same bytes. With an input missing or changed, or no record, it
+  fails and leaves the file alone.
 - The corpus goldens change only in the new fields and the version. The inverter chain stays within CI's
   tolerance of CVC.
 - Unit tests cover a chain of inverters, an XOR, a missing sense, and setup times that differ by data edge.
