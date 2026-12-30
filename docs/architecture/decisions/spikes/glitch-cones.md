@@ -9,7 +9,7 @@ The scripts are in `glitch-cones/` next to this doc.
 
 ## Question
 
-Q4 of the [open questions about SDF simulation](https://github.com/gpu-eda/Jacquard/pull/291) asks whether a
+Q4 of the [open questions about SDF simulation](../../../plans/multi-clock-and-stimulus-architecture.md#open-questions-what-gate-level-simulation-with-sdf-finds) asks whether a
 glitch can reach a clock or a reset, and whether an event-driven simulation of only the cones and
 cycles at risk is practical. That depends on three numbers: how many such cones there are, how big
 they are, and how often their inputs change together.
@@ -107,8 +107,8 @@ it the serial memory pins. This goes beyond Q4's wording.
 
 Each C64 cone has 15 or 16 logic gates among 22 or 23 cells, a logic depth of 6, and 12 source flops.
 Five of the flops reconverge, all in both polarities. The two cones have the same sources. A pulse
-on a chip select can end a transfer. Nobody has checked whether one appears, or whether the pad would
-filter it.
+on a chip select can end a transfer. [A later spike](chip-select-glitches.md)
+found that both do pulse, and that the pad filters most of it.
 
 ## Results: dynamic
 

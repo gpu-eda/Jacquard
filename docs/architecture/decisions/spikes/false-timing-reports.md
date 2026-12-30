@@ -12,7 +12,7 @@ the SoC boots, and no reported signal arrives late.
   55,554 changes compared.
 
 Decision [0031](../0031-arrival-times-computed-once.md) describes the model tested here. The question
-is Q1 of the [open questions about SDF simulation](https://github.com/gpu-eda/Jacquard/pull/291).
+is Q1 of the [open questions about SDF simulation](../../../plans/multi-clock-and-stimulus-architecture.md#open-questions-what-gate-level-simulation-with-sdf-finds).
 
 ## Method
 
@@ -186,4 +186,5 @@ wrapper, `openframe_project_wrapper`.
 For CVC, run `tests/mcu_soc/cvc/convert_stimulus.py` and `strip_sdf_checks.py`, then
 `make_cvc_monitor.py` on their output with the slacks of a 15 ns run. Compare with `compare_cvc.py` and
 the arrivals of a run with `NOWIRE=1 ARRIVALS=<cycles>` at 15 ns. `tests/timing_test/cvc/Dockerfile`
-failed to build here, because the CVC repository has no `makefile.cvc64`. An image from the same day, tagged `jacquard-cvc`, was already on the machine.
+failed to build here, because the CVC repository has no `makefile.cvc64`. The `jacquard-cvc` image used is
+that Dockerfile with CVC pinned to commit `b3e7fde`.

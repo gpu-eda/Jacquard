@@ -335,6 +335,11 @@ it reports valid exceptions as violations along with the wrong ones.
 - **Open:** how many reports does that remove on a real design? Are arrivals that depend on the values
   of each gate's inputs worth their cost after that? They need a time for each signal, which rules out
   the GPU kernel but may suit the [compiled CPU backend](compiled-cpu-backend.md).
+- **Measured (2026-12-29):** [on the MCU SoC](../architecture/decisions/spikes/false-timing-reports.md),
+  every setup report is false. Tracking rise and fall with unateness removes 94% of them and matches
+  OpenSTA. The filter on launching flops leaves 28% of the rest. Checking the values on the path, for the
+  reported cycles only, removes them all. That runs on the host and needs no time for each signal in the
+  engine.
 - **Open:** should Jacquard read SDC exceptions and report the ones that a run contradicts?
 
 ### Q2. Does the design start correctly whenever reset is released?
@@ -370,6 +375,11 @@ most.
   their own rule.
 - **Open:** is an event-driven simulation of just those cones and cycles practical? It could be ours,
   on the CPU backend, or CVC, which CI already uses as a timing reference.
+- **Measured (2026-12-29):** [five designs](../architecture/decisions/spikes/glitch-cones.md) have almost no
+  such cones, but none has a clock gate, and Jacquard rejects a PDK's clock gates. The
+  [C64's chip selects](../architecture/decisions/spikes/chip-select-glitches.md) do glitch. Recording in
+  Jacquard and replaying the distinct steps in CVC showed it, so our own event-driven simulator isn't
+  needed for cones like these.
 
 ### Q5. Can Jacquard find the window that a power tool should analyse?
 
