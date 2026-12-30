@@ -292,22 +292,23 @@ pub fn resolve_vcd_scope<'i>(
     }
 }
 
+/// The netlist input pins that each VCD code drives, and which bit of the value each
+/// takes, counted from the right. Ports that carry the same signal can share a code.
+pub type VcdInputs = HashMap<u64, Vec<(usize, usize)>>;
+
 /// Match VCD variables to netlist input ports.
 ///
 /// Returns:
-/// - `vcd2inp`: maps (vcd_code, bit_position) → netlist pin ID
+/// - `vcd2inp`: the pins that each VCD code drives
 /// - `inp_port_given`: set of netlist pin IDs that were found in VCD
-pub fn match_vcd_inputs(
-    top_scope: &Scope,
-    netlistdb: &NetlistDB,
-) -> (HashMap<(u64, usize), usize>, HashSet<usize>) {
+pub fn match_vcd_inputs(top_scope: &Scope, netlistdb: &NetlistDB) -> (VcdInputs, HashSet<usize>) {
     use sverilogparse::SVerilogRange;
     use vcd_ng::ReferenceIndex::*;
 
-    let mut vcd2inp = HashMap::new();
+    let mut vcd2inp = VcdInputs::new();
     let mut inp_port_given = HashSet::new();
 
-    let mut match_one_input = |var: &Var, i: Option<isize>, vcd_pos: usize| {
+    let mut match_one_input = |var: &Var, i: Option<isize>, from_right: usize| {
         let key = (VCDHier::empty(), var.reference.as_str(), i);
         if let Some(&id) = netlistdb.pinname2id.get(&key as &dyn GeneralPinName) {
             // Accept top-level inputs (Direction::O — top-level inputs
@@ -324,28 +325,27 @@ pub fn match_vcd_inputs(
             if !matches!(netlistdb.pindirect[id], Direction::O | Direction::Unknown) {
                 return;
             }
-            vcd2inp.insert((var.code.0, vcd_pos), id);
+            vcd2inp
+                .entry(var.code.0)
+                .or_default()
+                .push((id, from_right));
             inp_port_given.insert(id);
         }
     };
 
     for scope_item in &top_scope.children[..] {
         if let ScopeItem::Var(var) = scope_item {
-            match var.index {
-                None => match var.size {
-                    1 => match_one_input(var, None, 0),
-                    w => {
-                        for (pos, i) in (0..w).rev().enumerate() {
-                            match_one_input(var, Some(i as isize), pos)
-                        }
-                    }
-                },
-                Some(BitSelect(i)) => match_one_input(var, Some(i as isize), 0),
-                Some(Range(a, b)) => {
-                    for (pos, i) in SVerilogRange(a as isize, b as isize).enumerate() {
-                        match_one_input(var, Some(i), pos);
-                    }
+            let range = match var.index {
+                None if var.size == 1 => {
+                    match_one_input(var, None, 0);
+                    continue;
                 }
+                None => SVerilogRange(0, var.size as isize - 1),
+                Some(BitSelect(i)) => SVerilogRange(i as isize, i as isize),
+                Some(Range(a, b)) => SVerilogRange(b as isize, a as isize),
+            };
+            for (from_right, i) in range.enumerate() {
+                match_one_input(var, Some(i), from_right);
             }
         }
     }
@@ -369,7 +369,7 @@ pub fn match_vcd_inputs(
 /// `inputs_at_edge` picks what a clock edge sees of an input that changes with it.
 pub fn parse_input_vcd(
     vcdflow: &mut vcd_ng::FastFlow<std::fs::File>,
-    vcd2inp: &HashMap<(u64, usize), usize>,
+    vcd2inp: &VcdInputs,
     aig: &AIG,
     script: &FlattenedScriptV1,
     netlistdb: &NetlistDB,
@@ -435,8 +435,10 @@ pub fn parse_input_vcd(
             }
             FastFlowToken::Value(FFValueChange { id, bits }) => {
                 seen_values = true;
-                for (pos, b) in bits.iter().enumerate() {
-                    if let Some(&pin) = vcd2inp.get(&(id.0, pos)) {
+                if let Some(pins) = vcd2inp.get(&id.0) {
+                    // There can be more than one space before the code.
+                    let bits = bits.trim_ascii_end();
+                    for &(pin, from_right) in pins {
                         let aigpin = aig.pin2aigpin_iv[pin];
                         assert_eq!(aigpin & 1, 0);
                         let aigpin = aigpin >> 1;
@@ -451,7 +453,9 @@ pub fn parse_input_vcd(
                                 );
                             }
                         };
-                        let value = *b == b'1';
+                        // A vector's leading zeros can be left out.
+                        let bit = bits.iter().rev().nth(from_right);
+                        let value = bit == Some(&b'1');
                         let old_value = state[(pos >> 5) as usize] >> (pos & 31) & 1 != 0;
                         let clock = aig.clock_pin2aigpins.get(&pin).copied();
                         if clock.is_none() && !starting && inputs_at_edge == InputsAtEdge::Old {
@@ -1481,33 +1485,32 @@ mod timing_arrival_tests {
         );
     }
 
-    /// The value of `d` in each slot: the start, each rising edge after it, and the state
-    /// after the last one. Also how many edges had an input change with them.
-    fn d_in_slots(
+    /// The value of each named input bit in each slot: the start, each rising edge after
+    /// it, and the state after the last one. Also how many edges had an input change
+    /// with them.
+    fn inputs_in_slots(
+        ports: &str,
+        vars: &str,
         changes: &str,
+        bits: &[(&str, Option<isize>)],
         inputs_at_edge: InputsAtEdge,
         max_clock_edges: Option<usize>,
-    ) -> (Vec<u8>, usize) {
-        let source = "module top(clk, d, q);
-  input clk, d;
-  output q;
-  DFF ff (.CLK(clk), .D(d), .Q(q));
-endmodule
-";
+    ) -> (Vec<Vec<u8>>, usize) {
+        let source = format!(
+            "module top(clk, a, d, q);\n  input clk, a;\n  {ports}\n  output q;\n  \
+             DFF ff (.CLK(clk), .D(a), .Q(q));\nendmodule\n"
+        );
         let pins = crate::aigpdk::AIGPDKLeafPins();
-        let netlistdb = NetlistDB::from_sverilog_source(source, None, &pins).unwrap();
+        let netlistdb = NetlistDB::from_sverilog_source(&source, None, &pins).unwrap();
         let aig = AIG::from_netlistdb(&netlistdb);
         let script = FlattenedScriptV1::io_only(&aig, (1..=aig.num_aigpins).collect());
 
-        let header = "$timescale 1ps $end
-$scope module top $end
-$var wire 1 ! clk $end
-$var wire 1 \" d $end
-$upscope $end
-$enddefinitions $end
-";
+        let header = format!(
+            "$timescale 1ps $end\n$scope module top $end\n$var wire 1 ! clk $end\n{vars}\n\
+             $upscope $end\n$enddefinitions $end\n"
+        );
         let mut file = tempfile::NamedTempFile::new().unwrap();
-        std::io::Write::write_all(&mut file, (header.to_string() + changes).as_bytes()).unwrap();
+        std::io::Write::write_all(&mut file, (header + changes).as_bytes()).unwrap();
         let mut reader = std::io::BufReader::new(file.reopen().unwrap());
         let header = vcd_ng::Parser::new(&mut reader).parse_header().unwrap();
         let ScopeItem::Scope(top) = &header.items[0] else {
@@ -1523,17 +1526,79 @@ $enddefinitions $end
             max_clock_edges,
             inputs_at_edge,
         );
-        // `d` is the second variable, so its id is 1.
-        let pos = script.input_map[&(aig.pin2aigpin_iv[vcd2inp[&(1, 0)]] >> 1)];
         let slots = parsed
             .input_states
             .chunks(script.reg_io_state_size as usize);
-        (
+        let values = |&(name, index): &(&str, Option<isize>)| {
+            let key = (VCDHier::empty(), name, index);
+            let pin = netlistdb.pinname2id[&key as &dyn GeneralPinName];
+            let pos = script.input_map[&(aig.pin2aigpin_iv[pin] >> 1)];
             slots
+                .clone()
                 .map(|slot| crate::sim::models::read_bit(slot, pos))
-                .collect(),
+                .collect()
+        };
+        (
+            bits.iter().map(values).collect(),
             parsed.edges_with_input_changes,
         )
+    }
+
+    /// `inputs_in_slots` for a single input `d`.
+    fn d_in_slots(
+        changes: &str,
+        inputs_at_edge: InputsAtEdge,
+        max_clock_edges: Option<usize>,
+    ) -> (Vec<u8>, usize) {
+        let (mut values, edges) = inputs_in_slots(
+            "input d;",
+            "$var wire 1 \" d $end",
+            changes,
+            &[("d", None)],
+            inputs_at_edge,
+            max_clock_edges,
+        );
+        (values.remove(0), edges)
+    }
+
+    /// Writers can leave out a vector's leading zeros, as Icarus Verilog does. The 10 here
+    /// also has two spaces after it.
+    #[test]
+    fn a_vector_without_its_leading_zeros() {
+        let changes =
+            "#0\n0!\nb1111 \"\n#10\n1!\n#20\n0!\nb10  \"\n#30\n1!\n#40\n0!\nb0 \"\n#50\n1!\n#60\n";
+        for (range, left_to_right) in [("[3:0]", [3, 2, 1, 0]), ("[0:3]", [0, 1, 2, 3])] {
+            let (bits, _) = inputs_in_slots(
+                &format!("input {range} d;"),
+                &format!("$var wire 4 \" d {range} $end"),
+                changes,
+                &left_to_right.map(|i| ("d", Some(i))),
+                InputsAtEdge::New,
+                None,
+            );
+            // 1111, then 0010, then 0000.
+            let expected = [
+                [1, 1, 0, 0, 0],
+                [1, 1, 0, 0, 0],
+                [1, 1, 1, 0, 0],
+                [1, 1, 0, 0, 0],
+            ];
+            assert_eq!(bits, expected, "{range}");
+        }
+    }
+
+    #[test]
+    fn ports_that_share_a_code() {
+        let (bits, _) = inputs_in_slots(
+            "input d;",
+            "$var wire 1 \" a $end\n$var wire 1 \" d $end",
+            "#0\n0!\n0\"\n#5\n1\"\n#10\n1!\n#20\n",
+            &[("a", None), ("d", None)],
+            InputsAtEdge::New,
+            None,
+        );
+        assert_eq!(bits[0], bits[1]);
+        assert!(bits[0].contains(&1));
     }
 
     /// Rising edges at 10, 30 and 50. `d` rises with the first and falls with the third.
