@@ -32,7 +32,7 @@ persistent plans here.
 | [Multi-clock and stimulus architecture](multi-clock-and-stimulus-architecture.md) | Exploratory — demand-driven; MC.1 and MC.2 are [#250](https://github.com/gpu-eda/Jacquard/issues/250) |
 | [Small-design cosim throughput](small-design-cosim-throughput.md) | Active — C64 tapeout is the benchmark |
 | [Compiled CPU backend](compiled-cpu-backend.md) | Active — Phase 1 |
-| [Rise and fall timing, then a value check](rise-fall-timing.md) | Proposed — [#256](https://github.com/gpu-eda/Jacquard/issues/256) |
+| [Rise and fall timing, then a value check](rise-fall-timing.md) | Active — Phase 1, [#256](https://github.com/gpu-eda/Jacquard/issues/256) |
 | [Python engine as a bundled binary wheel](python-engine-binary-wheel.md) | Deferred — packaging decision is [#161](https://github.com/gpu-eda/Jacquard/issues/161) |
 
 ## Archive

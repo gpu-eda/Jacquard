@@ -1,6 +1,6 @@
 # Decision 0032 — Path timing keeps rise and fall apart, with each arc's sense
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Current architecture:** [Timing correctness](../timing-correctness.md).
 

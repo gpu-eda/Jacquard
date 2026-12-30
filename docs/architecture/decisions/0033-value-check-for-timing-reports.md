@@ -1,6 +1,6 @@
 # Decision 0033 — A timing report is checked against the cycle's values
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Current architecture:** [Timing correctness](../timing-correctness.md).
 
