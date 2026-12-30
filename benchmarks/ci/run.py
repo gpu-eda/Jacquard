@@ -1,41 +1,38 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Time Jacquard on Rocket, check its outputs, and compare it with another build.
+"""Time Jacquard on a design, check its outputs, and compare it with another build.
 
-Usage: python3 run.py <dir from prepare.py> --jacquard <binary> [--baseline <binary>]
-           [--verilator 1 4] [--backends cpu gpu] [--json out.json] [--summary out.md]
+Usage: python3 run.py <rocket|fft> <dir from prepare.py> --jacquard <binary> [--baseline <binary>]
+           [--verilator 1 4 rtl] [--backends cpu gpu] [--json out.json] [--summary out.md]
 
 Runs of the two binaries alternate, so that a machine that speeds up or slows down
 affects both. Wrong outputs fail the run. A slowdown only gives a warning.
 """
 
 import argparse
+import hashlib
 import json
 import platform
 import re
 import subprocess
 import sys
+from collections.abc import Iterable
 from itertools import zip_longest
 from pathlib import Path
 
-SCOPE = ["TOP", "TestDriver", "testHarness", "chiptop0"]
-CLOCKS = "clock_uncore,serial_tl_0_clock_in,jtag_TCK"
+from designs import DESIGNS, UNCHECKED_CYCLES, Design
+
 # Runs of each binary. A GPU run spends most of its time on partitioning.
 RUNS = {"cpu": 10, "gpu": 2}
-# Rising edges to simulate. The GPU takes over 100 times as long for each.
-EDGES = {"cpu": 50_000, "gpu": 20_000}
 NAMES = {"cpu": "Jacquard, CPU backend, 1 thread", "gpu": "Jacquard, GPU"}
 # One build's runs vary by up to 60% on GitHub's Macs, and the fastest of 10 by under 20%.
 SLOWER_PERCENT = 20
-PERIOD_PS = 2_000
-# Reset ends at 777,700 ps.
-AFTER_RESET_PS = 1_000_000
 
 
 def changes(
-    path: Path, scope: list[str] | None, until: float
+    path: Path, scope: tuple[str, ...] | None, start: int, until: int
 ) -> dict[str, list[tuple[int, str]]]:
-    """When each bit changes after reset, up to `until`, starting with its value then."""
+    """When each bit changes from `start` to `until`, beginning with its value at `start`."""
     ids: dict[str, list[tuple[str, int]]] = {}
     seen: dict[str, list[tuple[int, str]]] = {}
     here: list[str] = []
@@ -49,7 +46,7 @@ def changes(
                 here.append(p[2])
             elif p[0] == "$upscope":
                 here.pop()
-            elif p[0] == "$var" and scope in (None, here):
+            elif p[0] == "$var" and scope in (None, tuple(here)):
                 ids.setdefault(p[3], []).append((p[4], int(p[2])))
             elif p[0] == "$enddefinitions":
                 break
@@ -70,8 +67,8 @@ def changes(
                     seq = seen.setdefault(name if width == 1 else f"{name}[{k}]", [])
                     if seq and seq[-1][1] == bit:
                         continue
-                    if time <= AFTER_RESET_PS:
-                        seq[:] = [(AFTER_RESET_PS, bit)]
+                    if time <= start:
+                        seq[:] = [(start, bit)]
                     elif seq and seq[-1][0] == time:
                         # A bit can change twice at one time. Only the last value counts.
                         seq.pop()
@@ -82,12 +79,45 @@ def changes(
     return seen
 
 
-def check_outputs(ours_vcd: Path, recorded_vcd: Path, edges: int) -> None:
+def outputs_hash(rows: Iterable[str]) -> str:
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
+
+
+def check_against_hash(ours_vcd: Path, design: Design, edges: int) -> None:
+    """The outputs after each edge have to give the expected hash."""
+    period = design.period_ps
+    # The first rising edge is half a cycle in.
+    checked = [
+        k * period + period // 2
+        for k in range(UNCHECKED_CYCLES, edges - UNCHECKED_CYCLES)
+    ]
+    ours = changes(ours_vcd, None, checked[0], checked[-1])
+    # Jacquard declares the output bits in port order, from the top bit down.
+    columns = []
+    for seq in ours.values():
+        column, at = [], 0
+        for time in checked:
+            while at + 1 < len(seq) and seq[at + 1][0] <= time:
+                at += 1
+            column.append(seq[at][1])
+        columns.append(column)
+    if (got := outputs_hash(map("".join, zip(*columns)))) != design.outputs_sha256:
+        sys.exit(f"{ours_vcd}: wrong outputs, with sha256 {got}")
+    print(
+        f"{ours_vcd.name}: {len(ours)} output bits match for {len(checked)} cycles",
+        flush=True,
+    )
+
+
+def check_against_recording(
+    ours_vcd: Path, recorded_vcd: Path, design: Design, edges: int
+) -> None:
     """Every output bit has to change when the recording says."""
-    # The limit counts the JTAG clock's 41 edges too, so a run ends that much earlier.
-    until = (edges - 100) * PERIOD_PS
-    ours = changes(ours_vcd, None, until)
-    recorded = changes(recorded_vcd, SCOPE, until)
+    # A limit on edges counts those of every clock, so a run can end early.
+    start = UNCHECKED_CYCLES * 5 * design.period_ps
+    until = (edges - UNCHECKED_CYCLES) * design.period_ps
+    ours = changes(ours_vcd, None, start, until)
+    recorded = changes(recorded_vcd, design.scope, start, until)
     wrong = [name for name in ours if ours[name] != recorded.get(name)]
     if wrong or not ours:
         for name in wrong[:3]:
@@ -119,32 +149,35 @@ def command_output(cmd: list[str]) -> str:
     return done.stdout
 
 
-def jacquard(binary: Path, backend: str, data: Path, out: Path) -> float | None:
+def jacquard(
+    binary: Path, design: Design, backend: str, data: Path, out: Path
+) -> float | None:
     """µs per cycle, or None if this build doesn't log its speed."""
     log = command_output(
         [
             str(binary),
             "sim",
-            str(data / "rocketAIG.gv"),
-            str(data / "rocket.vcd"),
+            str(data / design.netlist),
+            str(data / design.stimulus),
             str(out),
-            "64",
+            str(design.blocks),
         ]
-        + ["--backend", backend, "--input-vcd-scope", "/".join(SCOPE)]
-        + ["--inputs-at-edge", "old", "--max-clock-edges", str(EDGES[backend])]
+        + ["--backend", backend, "--input-vcd-scope", "/".join(design.scope)]
+        + ["--inputs-at-edge", "old", "--max-clock-edges", str(design.edges[backend])]
     )
     found = re.search(r"Simulated \d+ cycles in [\d.]+ s \(([\d.]+) us each\)", log)
     return float(found[1]) if found else None
 
 
-def verilator(threads: int, data: Path) -> float:
+def verilator(build: str, design: Design, data: Path) -> float:
+    """µs per cycle. `build` is a number of threads, or `rtl`."""
     cmd = [
-        str(data / f"verilator-{threads}"),
-        str(data / "rocket.vcd"),
-        ".".join(SCOPE),
-        CLOCKS,
+        str(data / f"verilator-{build}"),
+        str(data / design.stimulus),
+        ".".join(design.scope),
+        ",".join(design.clocks),
     ]
-    log = command_output([*cmd, "1000000", str(threads)])
+    log = command_output([*cmd, "1000000", "1" if build == "rtl" else build])
     # It evaluates both edges of a cycle, and prints the time for each.
     return 2 * float(re.search(r"([\d.]+) us/eval", log)[1])
 
@@ -159,10 +192,11 @@ def supports_options(binary: Path) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("design", choices=DESIGNS)
     parser.add_argument("data", type=Path)
     parser.add_argument("--jacquard", type=Path, required=True)
     parser.add_argument("--baseline", type=Path)
-    parser.add_argument("--verilator", type=int, nargs="*", default=[])
+    parser.add_argument("--verilator", nargs="*", default=[])
     parser.add_argument(
         "--backends", nargs="*", default=["cpu", "gpu"], choices=["cpu", "gpu"]
     )
@@ -171,6 +205,7 @@ def main() -> None:
     parser.add_argument("--json", type=Path)
     parser.add_argument("--summary", type=Path)
     args = parser.parse_args()
+    design = DESIGNS[args.design]
 
     baseline = args.baseline
     if baseline and not supports_options(baseline):
@@ -187,16 +222,21 @@ def main() -> None:
         compare = baseline
         for run in range(RUNS[backend]):
             out = args.data / f"out-{backend}.vcd"
-            speed = jacquard(args.jacquard, backend, args.data, out)
+            speed = jacquard(args.jacquard, design, backend, args.data, out)
             assert speed is not None, "this build doesn't log its speed"
             new.append(speed)
             if run == 0:
-                check_outputs(out, args.data / "rocket.vcd", EDGES[backend])
+                edges = design.edges[backend]
+                if design.outputs_sha256:
+                    check_against_hash(out, design, edges)
+                else:
+                    recorded = args.data / design.stimulus
+                    check_against_recording(out, recorded, design, edges)
             if compare:
                 # This build may be the one that fixes it, so carry on without.
                 try:
                     out = args.data / "out-baseline.vcd"
-                    old.append(jacquard(compare, backend, args.data, out))
+                    old.append(jacquard(compare, design, backend, args.data, out))
                 except CommandFailed as e:
                     print(
                         f"::notice::main's build failed on {backend}, so there is no comparison"
@@ -215,17 +255,20 @@ def main() -> None:
                 change += " ⚠️"
                 was = min(known)
                 print(
-                    f"::warning title=Slower on Rocket::{NAMES[backend]}: "
+                    f"::warning title=Slower on {design.title}::{NAMES[backend]}: "
                     f"{best:.2f} µs per cycle, {percent:.0f}% slower than main's {was:.2f}"
                 )
         rows.append((NAMES[backend], best, change))
-    for threads in args.verilator:
-        best = min(verilator(threads, args.data) for _ in range(3))
-        name = f"Verilator, {threads} thread{'s' if threads > 1 else ''}"
+    for build in args.verilator:
+        best = min(verilator(build, design, args.data) for _ in range(3))
+        if build == "rtl":
+            name = "Verilator on the RTL, 1 thread"
+        else:
+            name = f"Verilator, {build} thread{'s' if build != '1' else ''}"
         results[name] = best
         rows.append((name, best, ""))
 
-    lines = ["| Rocket | µs per cycle | Against `main` |", "|---|---|---|"]
+    lines = [f"| {design.title} | µs per cycle | Against `main` |", "|---|---|---|"]
     lines += [
         f"| {name} | {speed:.2f} | {change or 'n/a'} |" for name, speed, change in rows
     ]
@@ -233,7 +276,7 @@ def main() -> None:
     print(table)
     if args.summary:
         with args.summary.open("a") as f:
-            f.write(f"## Rocket benchmark, {args.machine}\n\n{table}\n")
+            f.write(f"## {design.title} benchmark, {args.machine}\n\n{table}\n")
     if args.json:
         entry = {
             "commit": args.commit,

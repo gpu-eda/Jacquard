@@ -70,7 +70,7 @@ print("other cells:", leftover)
 ports = []
 top_text = s[s.rindex(f"module {top}") :]
 for kind, rng, names in re.findall(
-    r"^\s*(input|output)\s+(?:\[(\d+):0\])?([^;]*);", top_text, re.M
+    r"^\s*(input|output)\s+(?:signed\s+)?(?:\[(\d+):0\])?([^;]*);", top_text, re.M
 ):
     for name in names.replace("\n", " ").split(","):
         ports.append((name.strip(), int(rng or 0) + 1, kind == "output"))
