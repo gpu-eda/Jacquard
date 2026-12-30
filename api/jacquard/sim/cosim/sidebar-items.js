@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["EdgeSkipping"],"fn":["run_cosim_cpu"],"mod":["checkpoint"],"struct":["CosimOpts","CosimResult"]};
+window.SIDEBAR_ITEMS = {"enum":["EdgeSkipping"],"fn":["run_cosim_compiled","run_cosim_cpu"],"mod":["checkpoint"],"struct":["CosimOpts","CosimResult"]};

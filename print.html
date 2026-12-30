@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-e59b3604.js";
+            window.path_to_searchindex_js = "searchindex-da3bfed0.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-4e122a58.js"></script>
@@ -609,6 +609,8 @@ the faster choice for a small or mostly idle design. It doesn’t support X-prop
 need to <em>react</em> to the design’s outputs. That is what <code>jacquard cosim</code> is for: it
 runs peripheral models (UART, SPI flash, JTAG, bus monitors) as GPU kernels
 alongside the design, so inputs can depend on outputs cycle-by-cycle.</p>
+<p><code>--backend cpu</code> works here as well, and is much faster when a peripheral model drives a clock, as JTAG
+does.</p>
 <p>The <code>dual_uart</code> design is two independent UART transmitters that send <code>"Hi"</code> and
 <code>"OK"</code>. Cosim decodes the serial bits back into bytes — no input VCD required;
 clock and reset come from the config.</p>
@@ -6359,7 +6361,7 @@ changed flops with two bit masks per state word when a run asks for violations.<
 <p><code>scripts/ci/kernel_variant_check.sh</code> checks on each GPU that the two versions agree on values, that a
 timing report changes nothing, and that the violations and arrival times are the expected ones.</p>
 <h2 id="the-compiled-cpu-backend"><a class="header" href="#the-compiled-cpu-backend">The compiled CPU backend</a></h2>
-<p><code>jacquard sim --backend cpu</code> doesn’t use the script. <code>src/compiled/</code> turns the AIG straight into
+<p><code>--backend cpu</code>, for <code>sim</code> and <code>cosim</code>, doesn’t use the script. <code>src/compiled/</code> turns the AIG straight into
 machine code (<a href="#decision-0030--a-cpu-backend-compiled-from-the-aig">Decision 0030</a>), so it needs no staging or
 partitioning. Its <code>FlattenedScriptV1</code> comes from <code>io_only</code> and holds only the places of inputs and
 outputs in the state buffer, which the VCD code shares with the GPU backends.</p>
@@ -6372,7 +6374,8 @@ logic, so an idle clock edge is cheap.</li>
 Cranelift, so another code generator could be added.</li>
 </ul>
 <p>It runs on one thread, in two states, without timing checks. Tests compare it with a plain AIG
-interpreter on random designs, and CI compares its VCDs with each GPU backend’s. A flop whose data
+interpreter on random designs, and CI compares its VCDs with each GPU backend’s. <a href="#backends">Cosim runtime</a> covers its
+part in cosim. A flop whose data
 input is constant 1 reads 1 after its first enabled edge, where the GPU script holds it at 0.</p>
 <h2 id="selective-x-propagation"><a class="header" href="#selective-x-propagation">Selective X-propagation</a></h2>
 <p>By default the engine is two-state: uninitialised DFF and SRAM outputs resolve to 0,
@@ -6628,6 +6631,11 @@ design state and runs N consecutive edges per call.</p>
 <li><strong>CpuBackend</strong> — the per-edge reference model. It is the cross-backend
 equivalence oracle and the reason cosim regressions run on free Linux CI.
 Throughput is not its job.</li>
+<li><strong>CompiledBackend</strong> — <code>--backend cpu</code>, on the <a href="#the-compiled-cpu-backend">compiled CPU backend</a>.
+Flops and RAMs live in the compiled model, so its state buffer holds only the inputs and the nets
+that something outside the design reads. It needs no edge skipping, because an edge that changes
+nothing wakes no logic. A model-driven clock costs it nothing extra, where a GPU makes a round trip
+on every edge. It refuses X-propagation, timing, checkpoints and <code>reg_init</code>.</li>
 <li><strong>MetalBackend</strong> — runs a batch in one command buffer with GPU peripherals
 inside it. Unified memory makes the pin drives zero-copy: the CPU’s write to
 an edge’s ops <em>is</em> the upload.</li>
@@ -6638,7 +6646,8 @@ ops upload only for edges the CPU actually changed.</li>
 </ul>
 <p>Every backend produces a byte-identical output VCD on the same reactive design.
 That equivalence is the correctness contract for the whole runtime, checked in
-CI against CpuBackend goldens.</p>
+CI against CpuBackend goldens. <code>scripts/ci/cosim_backend_check.sh</code> compares <code>--backend cpu</code> with the
+binary’s default backend. The two CPU backends share <code>src/sim/cosim/host_peripherals.rs</code>.</p>
 <h2 id="peripherals"><a class="header" href="#peripherals">Peripherals</a></h2>
 <p>A peripheral is one shape on either substrate: <strong>observe</strong> some design-output
 bits, <strong>advance an FSM</strong> over persistent state, then <strong>drive</strong> some design-input
@@ -6665,7 +6674,7 @@ structs live in <code>csrc/peripherals/qspi_memory.h</code>, a portable C++ head
 address spaces and function qualifiers onto macros (<code>JQ_DEVICE</code>, <code>JQ_CONSTANT</code>,
 <code>JQ_THREAD</code>, <code>JQ_FN</code>). The kernels <code>gpu_apply_flash_din</code> and
 <code>gpu_model_step</code> only bind buffers and call <code>jq_qspi_apply_din_all</code> and
-<code>jq_model_step</code>, which steps every memory with <code>jq_qspi_model_step_all</code>. The CPU backend steps each memory through
+<code>jq_model_step</code>, which steps every memory with <code>jq_qspi_model_step_all</code>. The CPU backends step each memory through
 <code>CppSpiFlash::edge_step</code>, which runs the same <code>jq_qspi_edge_step</code>. The header
 <code>static_assert</code>s the size and every field offset of each shared struct, and the
 <code>#[repr(C)]</code> mirrors in <code>src/sim/cosim/mod.rs</code> assert the same numbers. The
@@ -16000,6 +16009,11 @@ recordings and 9,000 cycles of Gemmini.</p>
 <p>Drive the model with the existing schedule and host-side peripheral models.</p>
 <p><strong>Exit:</strong> the C64’s frame CRCs match, at 0.8 µs per edge or less on the M4 Pro. That is three times
 faster than Verilator on the same netlist.</p>
+<p><strong>Built</strong> as <code>jacquard cosim --backend cpu</code>. The C64 takes 0.7 µs per edge on the M4 Pro and 0.8–0.9 on
+an M2, raster sink included. Its VCD matches Metal’s over 20,000 edges. From power-up to the READY
+prompt, 281.8 million edges, all 111 frames have the CRCs that Metal gave. That run took 4 minutes 16
+seconds on the M2, at 0.9 µs per edge with a CI job alongside, against about two hours on the M4 Pro’s
+GPU.</p>
 <h3 id="phase-3--x-and-timing"><a class="header" href="#phase-3--x-and-timing">Phase 3 — X and timing</a></h3>
 <ul>
 <li>X as a compile-time variant. The spike built X only through C++, so measure it with Cranelift first.</li>

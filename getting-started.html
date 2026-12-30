@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-e59b3604.js";
+            window.path_to_searchindex_js = "searchindex-da3bfed0.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-4e122a58.js"></script>
@@ -232,6 +232,8 @@ the faster choice for a small or mostly idle design. It doesn’t support X-prop
 need to <em>react</em> to the design’s outputs. That is what <code>jacquard cosim</code> is for: it
 runs peripheral models (UART, SPI flash, JTAG, bus monitors) as GPU kernels
 alongside the design, so inputs can depend on outputs cycle-by-cycle.</p>
+<p><code>--backend cpu</code> works here as well, and is much faster when a peripheral model drives a clock, as JTAG
+does.</p>
 <p>The <code>dual_uart</code> design is two independent UART transmitters that send <code>"Hi"</code> and
 <code>"OK"</code>. Cosim decodes the serial bits back into bytes — no input VCD required;
 clock and reset come from the config.</p>

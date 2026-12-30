@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-e59b3604.js";
+            window.path_to_searchindex_js = "../searchindex-da3bfed0.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-4e122a58.js"></script>
@@ -225,6 +225,11 @@ recordings and 9,000 cycles of Gemmini.</p>
 <p>Drive the model with the existing schedule and host-side peripheral models.</p>
 <p><strong>Exit:</strong> the C64’s frame CRCs match, at 0.8 µs per edge or less on the M4 Pro. That is three times
 faster than Verilator on the same netlist.</p>
+<p><strong>Built</strong> as <code>jacquard cosim --backend cpu</code>. The C64 takes 0.7 µs per edge on the M4 Pro and 0.8–0.9 on
+an M2, raster sink included. Its VCD matches Metal’s over 20,000 edges. From power-up to the READY
+prompt, 281.8 million edges, all 111 frames have the CRCs that Metal gave. That run took 4 minutes 16
+seconds on the M2, at 0.9 µs per edge with a CI job alongside, against about two hours on the M4 Pro’s
+GPU.</p>
 <h3 id="phase-3--x-and-timing"><a class="header" href="#phase-3--x-and-timing">Phase 3 — X and timing</a></h3>
 <ul>
 <li>X as a compile-time variant. The spike built X only through C++, so measure it with Cranelift first.</li>
