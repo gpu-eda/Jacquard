@@ -80,8 +80,9 @@ All three merged in #292.
 5. **CDC jitter Phase 1 needs a new design.** It moved the kernel's arrival times, which #288 removed.
    The open-questions branch says so in the plan.
 6. Bugs filed and not fixed: [#284](https://github.com/gpu-eda/Jacquard/issues/284) (stale output that
-   also feeds a gated flop), [#287](https://github.com/gpu-eda/Jacquard/issues/287) (HIP sometimes reads
-   old peripheral state; rerun the HIP job if only `skip_qspi_psram-xprop` fails).
+   also feeds a gated flop), [#287](https://github.com/gpu-eda/Jacquard/issues/287) (the CI
+   runner's AMD GPU loses writes when the host's CPUs are all busy. It isn't a Jacquard bug: see
+   `ci/amd-runner/README.md`. Rerun the HIP job if only the `skip_qspi_psram` fixtures fail).
 7. Throughput plan: Phase 7 (`clk_pad` logic), the rest of Phases 3 and 5, and batching in Metal's
    `sim`, which takes 140 µs of wall time per NVDLA cycle for 37 µs of GPU time.
 8. `tests/timing_test/cvc/Dockerfile` no longer builds, because upstream removed its makefile. Pinning
