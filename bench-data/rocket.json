@@ -20,5 +20,16 @@
    "Verilator, 4 threads": 41.68
   },
   "date": "2026-12-30"
+ },
+ {
+  "commit": "158c46f074cf25eb8e42c3c46cb7a80c7db90ab1",
+  "machine": "Apple M2 Pro (Virtual)",
+  "us_per_cycle": {
+   "Jacquard, CPU backend, 1 thread": 1.861,
+   "Jacquard, GPU": 112.484,
+   "Verilator, 1 thread": 123.44,
+   "Verilator, 4 threads": 37.74
+  },
+  "date": "2026-12-30"
  }
 ]
