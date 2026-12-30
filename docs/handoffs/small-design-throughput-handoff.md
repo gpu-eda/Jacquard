@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2026-12-30
-**Branch:** `feat/recheck-timing-reports` in `.claude/worktrees/rise-fall`.
+**Branch:** `ci/rocket-benchmark-job` in `.claude/worktrees/rocket-bench`, on top of #298's branch. Not pushed.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -18,9 +18,25 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 | Verilator 5.054, 1 / 2 threads | 2.4–2.5 / 1.1 |
 | **`cosim --backend cpu`** | **0.7** |
 
-**Next session should pick up:** merge the pull request for `feat/recheck-timing-reports` once its CI is green, and
-remove the `rise-fall` worktree. It's the last phase of the rise and fall plan (Decision 0033), and the results are
-in the plan. Then ask Rob which of the open follow-ups below comes next.
+**Next session should pick up:** the Rocket benchmark in CI. Rob approved it on 2026-12-30 as two pull requests:
+
+1. [#298](https://github.com/gpu-eda/Jacquard/pull/298), `sim --inputs-at-edge`: merged.
+2. The benchmark job, on the branch above: written, and its pull request is open. Check how long the `Rocket
+   Benchmark` job takes on GitHub's Macs. After the merge, check that the publishing job works and that
+   `docs/benchmarks.md` shows the results, because no pull request runs those parts.
+
+**Then:** let cycles overlap in `sim_metal`. Rob asked for the profile on 2026-12-30. Rocket takes 120 µs per
+cycle, and the GPU works for 25 of them. The rest is waiting: 41 µs for the GPU to start and 46 for the CPU to
+wake. With 8 command buffers in flight it takes 26 µs, with the same outputs. Give each cycle its own event
+buffer, and discard the cycles that ran after a `$finish`. The measuring code is on the local branch
+`spike/metal-sim-latency` (`JQ_SPIKE=256`).
+
+**After that:** a busy design, from LogikBench (`fft`, `sha256`, `picorv32` and `tpu` were the candidates), then
+Phase 3 of the CPU backend.
+
+**Rocket on the M4 Pro, first 50,000 cycles, busy machine, so rough:** Verilator 76 to 89 µs per cycle on one
+thread and 23 to 52 on four, the CPU backend 2 to 7, Metal about 250 in all. Partitioning for Metal takes a
+minute, and each Verilator build 80 s. The full recording has 298,766 cycles.
 
 The C64, from power-up to READY:
 
@@ -38,9 +54,8 @@ $J cosim --backend cpu --config $K/c64_raster.json \
 | PR | What | State |
 |---|---|---|
 | [#291](https://github.com/gpu-eda/Jacquard/pull/291) | Open questions on SDF simulation | Don't merge. Rob has asked outside reviewers |
-| [c64-tapeout #4](https://github.com/robtaylor/c64-tapeout/pull/4) | Synchronize the release of the reset pin | CI is green. Rob was asked whether to merge it |
 
-Merged: #285, #288 to #290, #292 to #296, and c64-tapeout #1 to #3.
+Merged: #285, #288 to #290, #292 to #298, and c64-tapeout #1 to #4.
 
 ## Spikes
 
@@ -48,7 +63,7 @@ All three merged in #292.
 
 - **False setup reports:** on the MCU SoC every report at 25 ns is false. Rise and fall with unateness removes
   94% and matches OpenSTA's 76 flops. A value check on the host, for reported cycles only, removes the rest.
-  Rise and fall is #294, and the value check is the branch above.
+  Rise and fall is #294, and the value check is #297.
 - **Glitch cones:** our designs have almost no logic on clocks or resets. None has a clock gate, and Jacquard
   rejects PDK ones.
 - **C64 chip selects:** both pulse inside the chip on every access. The pad absorbs the repeated pulses, with
@@ -93,7 +108,8 @@ All three merged in #292.
 
 - **c64-tapeout has another Claude session working in it.** Use the worktrees in
   `~/Code/Retro/c64-tapeout-wt/`, not Rob's checkout. `before-chip-selects` and `register-chip-selects` hold
-  the layouts behind #3 and #4, about 5 GB each run. Remove them once #4 is merged.
+  the layouts behind #3 and #4, about 5 GB each run. #4 is merged. Rob was asked whether to
+  delete all but `RUN_2026-12-30_14-16-11`, which matches `main`, and hasn't answered.
 - **GHDL from c64-tapeout's nix shell writes different Verilog** from Homebrew's, so layouts from before and
   after that change can't be compared.
 - **This Mac was overloaded** when the CPU backend was built, with a load average near 190. Use
