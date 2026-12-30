@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-6bf67ec9.js";
+            window.path_to_searchindex_js = "searchindex-21ffb978.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-09022055.js"></script>
+        <script src="toc-d3b280dc.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -13664,6 +13664,492 @@ divider while its output is high. Those two were run only in Icarus. The reset p
 exception between the two, so its sign-off assumes the old value is sampled. The divider
 drives only its own clock tree, so the wrong-edge case doesn’t arise. The half-cycle
 offset does, at every crossing between the <code>clk_pad</code> and <code>clk32</code> flops.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="spike--how-much-logic-can-pass-a-glitch-to-a-clock-or-a-reset"><a class="header" href="#spike--how-much-logic-can-pass-a-glitch-to-a-clock-or-a-reset">Spike — how much logic can pass a glitch to a clock or a reset?</a></h1>
+<p><strong>Status:</strong> Executed 2026-12-29 on an Apple M4 Pro, from commit <code>683aac6d</code>.
+<strong>Answer:</strong> almost none in the designs we have. The three placed netlists have one cone between
+them, a single gate. Simulating only such cones is cheap. But Jacquard can’t load the designs
+where a glitch on a clock is most likely, so the clock half of the question stays open.</p>
+<p>The scripts are in <code>glitch-cones/</code> next to this doc.</p>
+<h2 id="question-2"><a class="header" href="#question-2">Question</a></h2>
+<p>Q4 of the <a href="https://github.com/gpu-eda/Jacquard/pull/291">open questions about SDF simulation</a> asks whether a
+glitch can reach a clock or a reset, and whether an event-driven simulation of only the cones and
+cycles at risk is practical. That depends on three numbers: how many such cones there are, how big
+they are, and how often their inputs change together.</p>
+<h2 id="method-4"><a class="header" href="#method-4">Method</a></h2>
+<p><strong>Static.</strong> <code>cones.py</code> parses the netlist and Liberty itself, because Jacquard’s AIG folds buffers
+and inverters away. It visits every clock pin, integrated clock-gate enable, and asynchronous set and
+reset pin. From each it walks back through buffers and inverters. A gate with one untied input counts
+as a buffer. If the walk ends at a flop or an input port, the pin is safe. If it ends at a gate,
+that gate’s output is the root of a cone, and pins with the same root share it.</p>
+<p><strong>Dynamic.</strong> <code>activity.py</code> reads a VCD of the cones’ sources, made with <code>--trace-signals</code>. A cycle is
+a <em>candidate</em> if two or more sources change, or if one changes that has several paths to the root.
+It charges a candidate cycle one gate evaluation for each path from a changed source to each gate.
+That is a ceiling for an event-driven simulator.</p>
+<p><strong>Checks.</strong></p>
+<ul>
+<li><code>known.v</code> is a hand-written netlist with 8 cones and 24 safe pins, and <code>test_cones.py</code> asserts all
+of them. It caught one bug: <code>Q</code> and <code>Q_N</code> of one flop were taken to have the same polarity.</li>
+<li><code>crosscheck.sh</code> counts the flop pins again with Yosys’s parser. It agrees on all three placed
+netlists.</li>
+</ul>
+<p>To repeat it for one design, with <code>$LIB</code> the PDK’s Liberty file:</p>
+<pre><code class="language-bash">python3 cones.py top.pnl.v --top top --lib $LIB --json cones.json --trace trace.txt
+jacquard cosim top.pnl.v ... --trace-signals trace.txt --output-vcd run.vcd
+python3 activity.py cones.json run.vcd --period-ps 40000
+</code></pre>
+<h2 id="results-static"><a class="header" href="#results-static">Results: static</a></h2>
+<p>All numbers in this section are measured.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Design</th><th>Netlist</th><th>Clock pins</th><th>Clock cones</th><th>Async pins</th><th>Async cones</th><th>Pins behind them</th></tr>
+</thead>
+<tbody>
+<tr><td>C64 tapeout</td><td>placed, GF180</td><td>6,224</td><td>0</td><td>351</td><td>0</td><td>0</td></tr>
+<tr><td>MCU SoC</td><td>placed, SKY130</td><td>3,757</td><td>0</td><td>2,961</td><td>0</td><td>0</td></tr>
+<tr><td>JTAG debug module</td><td>placed, GF180</td><td>344</td><td>0</td><td>272</td><td>1</td><td>45</td></tr>
+<tr><td>Rocket</td><td>AIGPDK, not placed</td><td>40,098</td><td>0</td><td>906</td><td>2</td><td>78</td></tr>
+<tr><td>NVDLA</td><td>AIGPDK, not placed</td><td>94,664</td><td>0</td><td>69,948</td><td>17</td><td>34,974</td></tr>
+</tbody>
+</table>
+</div>
+<p>Rocket and NVDLA come from <code>benchmarks/dataset</code>. They weren’t asked for, and are here because three
+designs with one cone say little about cones. Half of their async pins are tied off, and their gates
+are AIG gates, not library cells. The C64 netlist is the one from after clock-tree timing repair,
+before routing.</p>
+<p><strong>None of the five has a clock gate of any kind</strong>, neither an integrated one nor a plain gate, so there are
+no enables to report.</p>
+<p>The async cones:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Cones</th><th>Gates</th><th>Logic depth</th><th>Sources</th><th>Reconvergent</th></tr>
+</thead>
+<tbody>
+<tr><td>JTAG <code>rst_n_dmi</code></td><td>1, plus 3 buffers and inverters</td><td>1</td><td>1 flop, 1 input</td><td>no</td></tr>
+<tr><td>Rocket, 2 cones</td><td>1 each</td><td>1</td><td>2 flops each</td><td>no</td></tr>
+<tr><td>NVDLA, 17 cones</td><td>1 to 6</td><td>1 to 4</td><td>2 or 3</td><td>16 of 17</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li>The JTAG cone is <code>rst_n &amp; ~dmihardreset_req</code>, written that way in <code>rtl/top.sv</code>. Its two sources
+aren’t synchronised to each other: the flop runs on <code>tck</code>, and the pins it resets are on <code>clk</code>.</li>
+<li>The NVDLA cones are reset multiplexers for test mode. Only the select <code>test_mode</code>, or
+<code>direct_reset_</code> where two multiplexers are in series, has more than one path. A placed netlist
+would probably have a multiplexer cell there, with no reconvergence outside it. That is inferred.</li>
+</ul>
+<h2 id="results-a-design-with-a-gate-in-its-clock-path-doesnt-load"><a class="header" href="#results-a-design-with-a-gate-in-its-clock-path-doesnt-load">Results: a design with a gate in its clock path doesn’t load</a></h2>
+<p>The zeros in the clock column are partly a selection effect. <code>trace_clock_pin</code> in <code>src/aig.rs</code>
+accepts buffers, inverters, IO pads and AIGPDK’s <code>CKLNQD</code>, and stops the run at anything else. We
+confirmed it with one-flop netlists:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Cell in the clock path</th><th><code>jacquard sim</code></th></tr>
+</thead>
+<tbody>
+<tr><td>SKY130 <code>and2_1</code></td><td>stops: “not supported on clock path”</td></tr>
+<tr><td>SKY130 <code>dlclkp_1</code>, an integrated clock gate</td><td>stops with the same error</td></tr>
+<tr><td>AIGPDK <code>CKLNQD</code></td><td>runs</td></tr>
+</tbody>
+</table>
+</div>
+<p>A clock net declared in cosim’s <code>clocks</code> ends the walk early, so a gated clock could hide behind such
+a declaration. The C64 declares one, and a flop drives it.</p>
+<p>The two kinds of gate differ in risk. An integrated clock gate holds its enable in a latch, so a
+glitch on the enable does no harm while the latch is closed. While the latch is open the clock is low
+and masks the output, so a glitch matters only if it lasts to the closing edge. That is a setup check. A plain gate passes a glitch on its enable whenever the
+clock doesn’t mask it. <code>cones.py</code> reports them separately.</p>
+<h2 id="results-chip-selects-of-the-c64"><a class="header" href="#results-chip-selects-of-the-c64">Results: chip selects of the C64</a></h2>
+<p>A glitch can also clock a chip outside. <code>cones.py --also</code> adds nets that leave the design, and we gave
+it the serial memory pins. This goes beyond Q4’s wording.</p>
+<ul>
+<li><strong>MCU SoC:</strong> flops drive the flash clock and chip select directly.</li>
+<li><strong>C64:</strong> a flop drives the serial clock. Logic drives both chip selects, <code>bidir_PAD[33]</code> for the
+PSRAM and <code>bidir_PAD[39]</code> for the flash.</li>
+</ul>
+<p>Each C64 cone has 15 or 16 logic gates among 22 or 23 cells, a logic depth of 6, and 12 source flops.
+Five of the flops reconverge, all in both polarities. The two cones have the same sources. A pulse
+on a chip select can end a transfer. Nobody has checked whether one appears, or whether the pad would
+filter it.</p>
+<h2 id="results-dynamic"><a class="header" href="#results-dynamic">Results: dynamic</a></h2>
+<p>The table is measured. The last bullet below it ends in an inference.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Cones</th><th>Window</th><th>Two or more sources change</th><th>One reconvergent source changes</th><th>Evaluations per cycle, at most</th></tr>
+</thead>
+<tbody>
+<tr><td>JTAG <code>rst_n_dmi</code></td><td>50,456 <code>clk</code> cycles, from reset</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td>NVDLA, all 17</td><td>10,624 cycles, the whole recording</td><td>at most 0.02% for any cone</td><td>at most 0.01% for any cone</td><td>0.013 for all</td></tr>
+<tr><td>Rocket, both</td><td>298,681 cycles, the whole recording</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td>C64 chip selects</td><td>2,000,000 <code>clk_pad</code> cycles from reset</td><td>8.45%</td><td>1.12%</td><td>5.1 for the two</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li><strong>Resets are quiet.</strong> NVDLA’s candidates all fall in the first 47 cycles, while reset is applied and
+released. Rocket’s two reset flops release 11 cycles apart. In the JTAG run <code>rst_n</code> changes once and
+<code>dmihardreset_req</code> never does, because the recording doesn’t request that reset.</li>
+<li><strong>The C64 rate is steady.</strong> The last 200,000 cycles give 8.22% and 1.09%. The chip select returns to
+its old value in 94% of the PSRAM cone’s candidate cycles, and in 80% of the flash cone’s.</li>
+<li><strong>The window stops short of the BASIC prompt.</strong> The checkpoint at the prompt loads in this build, but
+not with <code>--trace-signals</code>: cosim reports a different design hash. Without traces, over 100,000
+cycles from the prompt, the flash chip select changes in 2.5% of cycles and the PSRAM’s in 0.2%.
+Over the boot window they change in 1.9% and 0.6%. We infer that the candidate rate at the prompt is
+similar, not ten times higher.</li>
+</ul>
+<h2 id="cost-against-the-whole-design"><a class="header" href="#cost-against-the-whole-design">Cost against the whole design</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Design</th><th>Combinational cells, evaluated in lockstep</th><th>Event-driven evaluations per cycle</th><th>Ratio</th></tr>
+</thead>
+<tbody>
+<tr><td>C64, clock and reset cones</td><td>26,514</td><td>0</td><td>0</td></tr>
+<tr><td>C64, with chip selects</td><td>26,514</td><td>5.1</td><td>0.02%</td></tr>
+<tr><td>MCU SoC</td><td>35,428</td><td>0</td><td>0</td></tr>
+<tr><td>JTAG debug module</td><td>1,251</td><td>0</td><td>0</td></tr>
+<tr><td>NVDLA</td><td>633,079</td><td>0.013</td><td>0.000002%</td></tr>
+<tr><td>Rocket</td><td>354,679</td><td>0</td><td>0</td></tr>
+</tbody>
+</table>
+</div>
+<p>The ratio compares counts of evaluations, not time. An event costs more than a gate in lockstep,
+because it needs a queue and a delay. Even at 100 times the cost, which is a guess and not a
+measurement, the C64’s chip selects add 2% to the work.</p>
+<p>Evaluations aren’t the constraint. The simulator needs each source’s value in every candidate
+cycle and its arrival time. The values cost trace bandwidth, and
+<a href="#decision-0031--arrival-times-are-computed-once-on-the-host">Decision 0031</a> supplies one arrival per pin.</p>
+<h2 id="not-checked"><a class="header" href="#not-checked">Not checked</a></h2>
+<ul>
+<li><strong>A design with clock gates or clock multiplexers.</strong> We have none that loads, and this is the main
+gap. The number, size and activity of clock cones are unknown.</li>
+<li><strong>Whether any glitch happens.</strong> A candidate cycle is one where a glitch isn’t ruled out. We ran no
+event-driven simulation with delays, not even on the C64’s chip selects.</li>
+<li><strong>Gemmini</strong>, whose netlist is hierarchical. <code>cones.py</code> needs a flat one.</li>
+<li><strong>Glitches inside a cell</strong>, such as a multiplexer whose select changes while its inputs agree.</li>
+<li><strong>Sources in different clock domains.</strong> They count together only if they change in the same cycle.</li>
+<li><strong>Resets driven straight from a pad.</strong> They have no cone, but noise on the pad reaches them.</li>
+</ul>
+<h2 id="recommendation"><a class="header" href="#recommendation">Recommendation</a></h2>
+<p><strong>Checking only those cones is practical, and it isn’t worth an event-driven simulator of our own
+yet.</strong> The work is under 0.02% of a lockstep evaluation in every design measured, and the clock and
+reset cones are few enough to read by hand.</p>
+<ol>
+<li><strong>Ship the static list first</strong>, as a host-side report. It should name each cone’s root, pins and
+sources, and cover outputs that the user marks as clocks or chip selects. It finds JTAG’s reset gate
+and the C64’s chip selects in two seconds, with no simulation.</li>
+<li><strong>Use an existing simulator for the cones that remain.</strong> Extract a cone, replay its sources in
+the candidate cycles, and run it in CVC or Icarus with SDF. The C64’s chip selects are the first
+case to try, and the result matters to that tapeout.</li>
+<li><strong>Don’t extend this to clocks until Jacquard accepts clock gates from a PDK.</strong> Until then it rejects
+every design that could have such a cone. When that support is added, a plain gate in a
+clock path should be reported and not silently accepted. Then run <code>cones.py</code> on a gated design
+before deciding again.</li>
+</ol>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="spike--do-the-c64s-chip-selects-glitch"><a class="header" href="#spike--do-the-c64s-chip-selects-glitch">Spike — do the C64’s chip selects glitch?</a></h1>
+<p><strong>Status:</strong> Executed 2026-12-29 on an Apple M4 Pro, against the C64 tapeout’s routed layout of
+2026-07-31.
+<strong>Answer:</strong> yes, inside the chip, on every flash and PSRAM access and at all nine corners. The output pad
+absorbs almost all of it, with little margin. One pulse during start-up can reach the pin. Registering the
+two chip selects in the RTL would remove the problem, and the recorded timing leaves room for it.</p>
+<p>The scripts are in <code>chip-select-glitches/</code> next to this doc. They follow up on the
+<a href="#spike--how-much-logic-can-pass-a-glitch-to-a-clock-or-a-reset">glitch-cones spike</a>, which found that logic drives both chip selects.</p>
+<h2 id="method-5"><a class="header" href="#method-5">Method</a></h2>
+<ol>
+<li><strong>Record.</strong> <code>cosim --backend cpu --trace-signals</code> ran 10,000,000 edges from reset on the netlist from
+2026-07-16 and recorded the 12 flops that drive the chip selects. <code>steps.py</code> reduced the 470,653
+changes to <strong>30 distinct steps</strong>. A step is the flops’ values before and after one clock edge, and it
+decides what the cone does.</li>
+<li><strong>Replay.</strong> <code>replay.py</code> cut 83 cells out of the routed netlist: both cones, the serial clock’s path,
+the clock tree that feeds their flops, and the pads. It kept their delays from the layout’s SDF. Each
+step then ran at nine corners in two simulators, CVC and Icarus.</li>
+<li><strong>Pad.</strong> A simulator drops any pulse shorter than a cell’s delay, which says little about a real pad.
+So <code>pad.py</code> drove the PDK’s transistor netlist of the pad in ngspice, with the pulse widths from step 2.</li>
+</ol>
+<p><code>glitches.py</code> first checks that every step settles to the value Jacquard recorded. All 30 do, at every
+corner, in both simulators.</p>
+<p>To repeat it, with <code>$CELLS</code> the PDK’s Verilog for <code>gf180mcu_fd_sc_mcu9t5v0</code>:</p>
+<pre><code class="language-bash">python3 steps.py run.vcd trace.txt steps.json
+python3 replay.py final/nl/chip_top.nl.v final/sdf/$CORNER/*.sdf steps.json $CORNER &amp;&amp; cd $CORNER
+cvc64 +interp +typdelays +notimingchecks tb.v cut.v ../pads.v $CELLS/*.v &gt; cvc.log
+python3 ../glitches.py ../steps.json cvc.log
+python3 ../pad.py .../gf180mcuD
+</code></pre>
+<p><code>trace.txt</code> is what <code>cones.py --trace</code> writes, plus <code>bidir_CORE2PAD[32]</code> and <code>bidir_CORE2PAD[34]</code>.</p>
+<h2 id="results-inside-the-chip"><a class="header" href="#results-inside-the-chip">Results: inside the chip</a></h2>
+<p>Pulse widths are the range over the three wiring corners.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>When</th><th>Pulse</th><th>Count</th><th>ff</th><th>tt</th><th>ss</th></tr>
+</thead>
+<tbody>
+<tr><td>One cycle after the flash is selected</td><td>flash goes high</td><td>45,937</td><td>0.41–0.45 ns</td><td>0.66–0.72 ns</td><td>1.18–1.30 ns</td></tr>
+<tr><td>One cycle after the PSRAM is selected</td><td>PSRAM goes high</td><td>14,113</td><td>0.39–0.43 ns</td><td>0.64–0.69 ns</td><td>1.18–1.27 ns</td></tr>
+<tr><td>At the end of a flash read</td><td>PSRAM goes low</td><td>45,937</td><td>0–0.43 ns</td><td>0–0.68 ns</td><td>0.88–1.24 ns</td></tr>
+<tr><td>Once, in start-up</td><td>flash goes high</td><td>1</td><td>0.43–0.56 ns</td><td>0.69–0.88 ns</td><td>1.30–1.63 ns</td></tr>
+</tbody>
+</table>
+</div>
+<p>The simulators agree on every row but the third. There CVC ends the pulse earlier, and drops it at two
+corners.</p>
+<p>The serial clock is low during every pulse, and has not risen since the select. No bit is clocked in or
+lost at that moment.</p>
+<h2 id="results-at-the-pin"><a class="header" href="#results-at-the-pin">Results: at the pin</a></h2>
+<p>Worst voltage at the pad, for the widest pulse of each kind:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Corner</th><th>Supply</th><th>Load</th><th>Repeated high pulse</th><th>Start-up high pulse</th><th>Low pulse on a high pad</th></tr>
+</thead>
+<tbody>
+<tr><td>ff</td><td>5.5 V</td><td>5 pF</td><td>0.44 V</td><td>3.01 V</td><td>5.49 V</td></tr>
+<tr><td>ff</td><td>5.5 V</td><td>15 pF</td><td>0.18 V</td><td>1.36 V</td><td>5.49 V</td></tr>
+<tr><td>tt</td><td>5.0 V</td><td>5 pF</td><td>0.61 V</td><td>3.57 V</td><td>4.99 V</td></tr>
+<tr><td>tt</td><td>5.0 V</td><td>15 pF</td><td>0.26 V</td><td>1.67 V</td><td>5.00 V</td></tr>
+<tr><td>ss</td><td>4.5 V</td><td>5 pF</td><td>0.73 V</td><td>4.06 V</td><td>4.47 V</td></tr>
+<tr><td>ss</td><td>4.5 V</td><td>15 pF</td><td>0.32 V</td><td>2.09 V</td><td>4.48 V</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li><strong>Repeated pulses are filtered, narrowly.</strong> At <code>tt</code> and 5 pF, a pulse of 0.72 ns lifts the pad by 0.6 V
+and one of 0.88 ns lifts it by 3.6 V. A few slower or faster cells could make that difference.</li>
+<li><strong>The start-up pulse can get out.</strong> The PSRAM’s datasheet asks for at least 18 ns high between bursts, so
+a pulse of about 1 ns is outside any specification. The pulse is on the flash, whose part isn’t chosen.</li>
+<li><strong>Low pulses don’t get out.</strong></li>
+</ul>
+<h2 id="a-fix"><a class="header" href="#a-fix">A fix</a></h2>
+<p><code>spi_cs</code> in <code>ip/pulp/spi_master_controller.sv</code> is decoded from <code>state</code>, and lines 579 and 580 combine it
+with <code>spi_csreg</code>. A flop on each chip select would remove every pulse. It would also move them one cycle
+later, which the recording says is affordable:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Recorded</th><th>Now</th><th>Registered</th></tr>
+</thead>
+<tbody>
+<tr><td>Select to first serial clock rise</td><td>31.2 ns</td><td>15.6 ns</td></tr>
+<tr><td>Last serial clock fall to flash deselect</td><td>0 ns</td><td>15.6 ns</td></tr>
+</tbody>
+</table>
+</div>
+<p>The path to the pad would then start at a flop, and lose the 18 or 19 gates that make the chip selects
+miss their setup time in the slow corner. That improvement is inferred, and nobody has built or laid out
+the change. The reset value must be high.</p>
+<h2 id="not-checked-1"><a class="header" href="#not-checked-1">Not checked</a></h2>
+<ul>
+<li><strong>Steps outside the recording.</strong> It covers 78 ms, and a different program could reach others.</li>
+<li><strong>The board.</strong> The loads are guesses. If the pads run at 3.3 V, as the C64’s ADR 0006 allows, they behave
+differently from this.</li>
+<li><strong>How a memory reacts</strong> to a pulse of this size.</li>
+<li><strong>Input edges in SPICE</strong> are assumed to be 0.1 to 0.25 ns, not taken from the layout.</li>
+<li><strong>Variation between cells</strong>, which would move the widths. The nine corners shift all cells together.</li>
+<li><strong>A pad with no board.</strong> Five slow-corner runs at 0.07 pF didn’t converge and aren’t reported.</li>
+<li><strong>The recorded netlist isn’t the routed one.</strong> They have the same 12 flops and are 15 days apart.</li>
+</ul>
+<h2 id="what-this-says-about-jacquard"><a class="header" href="#what-this-says-about-jacquard">What this says about Jacquard</a></h2>
+<p>Recording in Jacquard and replaying distinct steps in CVC worked well: 10 million edges became 30 steps,
+which CVC’s interpreter runs in under a second. That makes an event-driven simulator of our own
+unnecessary for cones like these.</p>
+<p>The CVC image in <code>tests/timing_test/cvc/Dockerfile</code> no longer builds, because upstream removed the makefile
+it uses. This spike pinned commit <code>b3e7fde</code>.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="spike-which-setup-reports-are-false-and-what-removes-them"><a class="header" href="#spike-which-setup-reports-are-false-and-what-removes-them">Spike: which setup reports are false, and what removes them?</a></h1>
+<p><strong>Status:</strong> Executed 2026-12-29 on the SKY130 MCU SoC, with OpenSTA 3.2.0 and CVC 7.00b.
+<strong>Answer:</strong> all of them, in the run we tried. At 25 ns Jacquard makes 27,989 setup reports while
+the SoC boots, and no reported signal arrives late.</p>
+<ul>
+<li><strong>Tracking rise and fall separately removes 94%.</strong> It leaves the 76 flops that OpenSTA fails, each
+within 4 ps of OpenSTA’s slack. The gain needs each arc’s unateness, not only two delays.</li>
+<li><strong>The launch filter leaves 28% of the rest.</strong> It keeps a report only if a flop that launches a
+failing path has just changed. Those 506 reports are false too.</li>
+<li><strong>Checking the values along the path removes the rest.</strong> CVC agrees with that check on every one of
+55,554 changes compared.</li>
+</ul>
+<p>Decision <a href="#decision-0031--arrival-times-are-computed-once-on-the-host">0031</a> describes the model tested here. The question
+is Q1 of the <a href="https://github.com/gpu-eda/Jacquard/pull/291">open questions about SDF simulation</a>.</p>
+<h2 id="method-6"><a class="header" href="#method-6">Method</a></h2>
+<p><code>false_timing_reports.rs</code> repeats the walk of <code>src/path_timing.rs</code> outside <code>src/</code>, from the same
+timing IR. It can keep a rise and a fall time at each pin. In its original mode it gives the same setup
+slack as <code>PathTiming</code> on all 3,756 flops.</p>
+<ul>
+<li><strong>Unateness</strong> comes from the Liberty file’s <code>timing_sense</code>, because the timing IR doesn’t carry it.
+Arcs marked non-unate, or whose sense depends on a condition, let either input edge cause either
+output edge. Every arc in this design had an entry.</li>
+<li><strong>Setup times</strong> differ for rising and falling data. The IR has both.</li>
+<li><strong>Still merged:</strong> wires have one delay for both edges in the IR, and conditional arcs keep their
+slowest delay.</li>
+</ul>
+<p>The run is <code>cosim</code> with <code>sim_config_selfcontained.json</code> for 250,000 edges, which is 125,000 cycles.
+It boots and prints <code>nyaa</code>. <code>--trace-signals</code> recorded every flop, SRAM output and input. The
+analysis then ran offline from that trace. It skips the first 13 cycles, which hold the reset.</p>
+<p>The design runs at 40 ns in simulation. 25 ns is only the period that the slacks are checked against.</p>
+<h2 id="static-slack"><a class="header" href="#static-slack">Static slack</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Setup at 25 ns</th><th>Fail</th><th>Of OpenSTA’s 76, missed</th><th>Extra</th><th>Slack minus OpenSTA’s</th></tr>
+</thead>
+<tbody>
+<tr><td>Today</td><td>1,278</td><td>0</td><td>1,202</td><td>-3,986 to 0 ps</td></tr>
+<tr><td>Two delays, unateness ignored</td><td>1,275</td><td>0</td><td>1,199</td><td>not recorded</td></tr>
+<tr><td>Rise and fall</td><td>76</td><td>0</td><td>0</td><td>-4 to 0 ps</td></tr>
+</tbody>
+</table>
+</div>
+<p>The match holds at other periods: 1,673 flops for both tools at 20 ns, and 1,852 at 15 ns. Those two
+shift OpenSTA’s 25 ns slacks, which is exact because every path has one period.</p>
+<p>So rise and fall explain the whole gap. Issue
+<a href="https://github.com/gpu-eda/Jacquard/issues/256">#256</a> was the right suspect.</p>
+<h2 id="reports-in-the-run"><a class="header" href="#reports-in-the-run">Reports in the run</a></h2>
+<p>A report is a failing flop that captures a new value. Each cell shows reports, then distinct flops.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Check</th><th>25 ns</th><th>20 ns</th><th>15 ns</th></tr>
+</thead>
+<tbody>
+<tr><td>Today</td><td>27,989 / 291</td><td>617,098 / 441</td><td>618,235 / 442</td></tr>
+<tr><td>Today, with the launch filter</td><td>11,642 / 186</td><td>20,751 / 298</td><td>26,260 / 331</td></tr>
+<tr><td>Rise and fall</td><td>1,819 / 11</td><td>37,353 / 375</td><td>617,098 / 441</td></tr>
+<tr><td>Rise and fall, with the launch filter</td><td>506 / 7</td><td>17,182 / 251</td><td>23,031 / 329</td></tr>
+<tr><td>Rise and fall, with values</td><td>0 / 0</td><td>2 / 2</td><td>1,521 / 131</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>jacquard sim --timing-ir</code> on the same stimulus also reports 27,989 violations at 291 flops.</p>
+<p><strong>The launch filter</strong> gains little more by also asking which way the launching flop changed. That
+takes 506 to 449.</p>
+<p><strong>The value check</strong> recomputes arrivals for one cycle from the flop values before and after the launch
+edge. A pin counts only if it can move, given which sources changed. A gate input that stays at its
+controlling value blocks the path. The check allows for glitches, so it errs towards reporting.
+At 25 ns the tightest of the 1,819 reports still has 5.5 ns of slack.</p>
+<p>A version that ignores glitches finds nothing late at any of the three periods. It isn’t safe: CVC saw
+changes up to 9.7 ns later than it predicts.</p>
+<h3 id="late-changes-that-jacquard-hides"><a class="header" href="#late-changes-that-jacquard-hides">Late changes that Jacquard hides</a></h3>
+<p>Decision 0031 reports only flops whose value changes. A late glitch at a flop that ends up keeping its
+value isn’t reported, though it could be captured. The value check finds none of these at 25 ns, 618 at 20 ns
+and 27,435 at 15 ns. That is 18 times the late changes that do show at 15 ns. These are
+possible glitches, not proven ones.</p>
+<h2 id="when-the-launch-filter-is-unsound"><a class="header" href="#when-the-launch-filter-is-unsound">When the launch filter is unsound</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Case</th><th>Count on this design</th></tr>
+</thead>
+<tbody>
+<tr><td>Paths longer than two periods</td><td>None at 25, 20 or 15 ns. At 12 ns, 570 of 2,018 failing flops</td></tr>
+<tr><td>Launch from SRAM</td><td>Reaches all 76 failing flops and 1,349 of the 3,680 passing ones</td></tr>
+<tr><td>Launch from an input</td><td>Reaches 53 passing flops and no failing one</td></tr>
+<tr><td>Asynchronous set or reset during the run</td><td>Not counted. The analysis starts after reset</td></tr>
+<tr><td>Several clocks, falling-edge flops, gated clocks</td><td>None in this design</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li><strong>SRAM.</strong> Neither tool has a read delay for this macro, so its paths aren’t checked today either. An
+SRAM output would have to change 19.2 ns after the clock edge at the root before any flop failed at 25 ns.</li>
+<li><strong>Late changes dropped.</strong> Every late change found by the value check also passes the launch filter, at
+25, 20 and 15 ns. The value check looks back one period too, so this says nothing about the first row.</li>
+</ul>
+<h2 id="check-against-cvc"><a class="header" href="#check-against-cvc">Check against CVC</a></h2>
+<p><code>make_cvc_monitor.py</code> makes CVC log every change at the D pins of 1,852 flops, which are those that fail
+at 15 ns. CVC gets the SDF as CI prepares it, without wire delays and without delays for cells
+with <code>$</code> in their names. For this comparison the model drops the same delays.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Cycles 15 to 8,749</th><th></th></tr>
+</thead>
+<tbody>
+<tr><td>Changes at a D pin in CVC</td><td>55,554</td></tr>
+<tr><td>Changes that the value check called impossible</td><td>0</td></tr>
+<tr><td>Changes later than the value check allows</td><td>0</td></tr>
+<tr><td>Value check minus CVC, median and 90th percentile</td><td>10 ps, 998 ps</td></tr>
+<tr><td>Static rise/fall arrival minus CVC, median</td><td>17,535 ps</td></tr>
+<tr><td>Latest change in CVC, after the root clock edge</td><td>13,967 ps</td></tr>
+</tbody>
+</table>
+</div>
+<p>Today’s model makes 1,358 reports in those cycles. In CVC none of the 1,852 inputs changes later than 14 ns.
+The delays that CVC lacks shorten the latest static path from 27.9 to 25.6 ns, both from the root clock
+edge. So this checks the method, and isn’t a second measurement at exact delays.</p>
+<p>From cycle 8,750 the two simulators differ, starting with data that the CPU loads from memory. The
+cause wasn’t found, so later cycles rest on the value check alone.</p>
+<p><strong>CI’s CVC reference has a race.</strong> The recorded stimulus changes inputs on the same edge that captures
+them. Without delays on the <code>$</code> clock buffers, CVC captured the old flash data and fetched a different
+first instruction. Moving each input change one edge earlier made every monitored value match up to
+cycle 8,749. <code>convert_stimulus.py</code> probably needs the same change.</p>
+<h2 id="planted-faults"><a class="header" href="#planted-faults">Planted faults</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Fault</th><th>Caught by</th></tr>
+</thead>
+<tbody>
+<tr><td>NAND2 gates treated as non-inverting</td><td>OpenSTA: 3 of its 76 missed, 803 flops too optimistic</td></tr>
+<tr><td>20 ns added in front of one passing flop</td><td>That flop fails: 77 instead of 76</td></tr>
+<tr><td>One traced bit flipped</td><td>2 next-state mismatches</td></tr>
+<tr><td>Filter never sees a launch</td><td>All 272 late changes at 15 ns counted as dropped</td></tr>
+<tr><td>Filter looks one cycle too far back</td><td><strong>Not caught</strong> in 5,000 cycles at 15 ns</td></tr>
+<tr><td>Inputs racing the clock in CVC (not planted)</td><td>53 disagreements with the value check</td></tr>
+</tbody>
+</table>
+</div>
+<p>Two more checks held without a fault. The next state worked out from the trace matched the simulator for every flop in
+all 125,000 cycles. For 400 pairs of launching and capturing flops, 99 of them failing, the slack
+was within 4 ps of OpenSTA’s.</p>
+<h2 id="recommendation-1"><a class="header" href="#recommendation-1">Recommendation</a></h2>
+<ol>
+<li><strong>Do rise and fall first, with unateness.</strong> It’s a change to the host walk only. The kernel’s masks and
+the report format stay as they are. The IR needs a sense for each arc. <code>opensta-to-ir</code> can probably
+write it, since OpenSTA’s arcs name both edges. Without a sense an arc should count as non-unate, which is safe.</li>
+<li><strong>Then check values on the host, for each report.</strong> Take the state before and after the launch edge and
+evaluate the logic for that one cycle. The prototype takes about 0.5 ms per cycle on
+one M4 Pro core for the whole SoC. It needs the flop, SRAM and input values of two earlier
+cycles, which <code>sim</code> can keep. No simulation engine has to hold a time per signal for this.</li>
+<li><strong>Don’t ship the launch filter alone.</strong> It leaves 506 false reports out of 1,819. It’s sound in the same
+cases as the value check, so it can serve as a cheap test before it.</li>
+<li><strong>Decide what to do about late glitches.</strong> Below 25 ns the change test hides more late changes than it
+shows. Finding them means running the value check on cycles where a launching flop changed, whether or not
+the capturing flop did.</li>
+</ol>
+<p>This changes the plan’s view of value-dependent arrivals. It expected them to need a time for each
+signal in every cycle, and so the CPU backend. They’re only needed for cycles that have a report.</p>
+<h2 id="not-covered-1"><a class="header" href="#not-covered-1">Not covered</a></h2>
+<ul>
+<li>One design, one workload and one corner. A design that fails in real use would keep some reports.</li>
+<li>Hold. Rise and fall should tighten it too, but the prototype doesn’t compute it.</li>
+<li>Several clocks and timing exceptions, which Q1 also asks about.</li>
+<li>The effect of a missed SRAM read delay.</li>
+</ul>
+<h2 id="reproducing-1"><a class="header" href="#reproducing-1">Reproducing</a></h2>
+<p>The code is in <code>false-timing-reports/</code>, on the local branch <code>spike/false-timing-reports</code>. <code>S</code> is that
+folder and <code>L</code> the SKY130 <code>tt_025C_1v80</code> Liberty file.</p>
+<pre><code class="language-sh">N=tests/mcu_soc/data/6_final.v
+cp $S/false_timing_reports.rs examples/
+cargo build -r --features metal --bin jacquard --example false_timing_reports
+A=target/release/examples/false_timing_reports
+uv run --script $S/senses.py $L &gt; senses.tsv
+$A names $N top trace.txt map.tsv
+target/release/jacquard cosim $N --config tests/mcu_soc/sim_config_selfcontained.json \
+    --top-module top --max-clock-edges 250000 --trace-signals trace.txt \
+    --stimulus-vcd stim.vcd --output-vcd run.vcd
+$A analyse $N top soc.jtir 25000 senses.tsv soc.sta map.tsv run.vcd out
+</code></pre>
+<p><code>soc.jtir</code> comes from <code>opensta-to-ir</code> with the SoC’s SDF and a propagated 25 ns clock. <code>soc.sta</code> lists
+each register data pin with OpenSTA’s <code>slack_max</code> and <code>slack_min</code>, in nanoseconds and separated by tabs. Both leave out the pad
+wrapper, <code>openframe_project_wrapper</code>.</p>
+<p>For CVC, run <code>tests/mcu_soc/cvc/convert_stimulus.py</code> and <code>strip_sdf_checks.py</code>, then
+<code>make_cvc_monitor.py</code> on their output with the slacks of a 15 ns run. Compare with <code>compare_cvc.py</code> and
+the arrivals of a run with <code>NOWIRE=1 ARRIVALS=&lt;cycles&gt;</code> at 15 ns. <code>tests/timing_test/cvc/Dockerfile</code>
+failed to build here, because the CVC repository has no <code>makefile.cvc64</code>. An image from the same day, tagged <code>jacquard-cvc</code>, was already on the machine.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="spike--architecture-documentation-redesign"><a class="header" href="#spike--architecture-documentation-redesign">Spike — Architecture documentation redesign</a></h1>
 <p><strong>Status:</strong> adopted. The foundation landed in #227 (2026-07-21) and the
