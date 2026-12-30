@@ -672,6 +672,7 @@ jobs:
             tests/mcu_soc/jacquard_replay_mcu.vcd \
             1 \
             --top-module top \
+            --inputs-at-edge new \
             --max-clock-edges 10000 \
             2>&1 | tee metal_mcu_replay.txt
       - name: Report simulation results
