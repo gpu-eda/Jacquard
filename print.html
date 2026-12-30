@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-e637d609.js";
+            window.path_to_searchindex_js = "searchindex-b83bac1a.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-4e122a58.js"></script>
+        <script src="toc-ae8a9102.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -1361,6 +1361,48 @@ Top 2 by violation count (of 2 total flops with violations):
 <li><a href="#timing-validation-methodology"><code>timing-validation.md</code></a> — how Jacquard’s timing output is validated against CVC/iverilog.</li>
 <li><a href="#timing-model-extensions--design-notes"><code>timing-model-extensions.md</code></a> — proposed accuracy improvements (δ(T), clock-tree skew, wire delay).</li>
 </ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="benchmarks"><a class="header" href="#benchmarks">Benchmarks</a></h1>
+<p>CI times Jacquard on Rocket, a RISC-V core of 347,000 gates, and compares it with
+<a href="https://www.veripool.org/verilator/">Verilator</a> on the same netlist and the same recorded inputs.
+Lower is better.</p>
+<div id="rocket-results">
+<p>The results load from the project’s site. If they don’t appear, see the
+<a href="https://gpu-eda.github.io/Jacquard/bench-data/rocket.json">data file</a>.</p>
+</div>
+
+<script src="benchmarks.js"></script>
+<h2 id="what-the-numbers-mean"><a class="header" href="#what-the-numbers-mean">What the numbers mean</a></h2>
+<ul>
+<li><strong>Rocket is nearly idle in this recording</strong>, with about 6 flops changing per cycle. The CPU backend skips
+logic whose inputs haven’t changed, so this design flatters it. Verilator and the GPU do most of their work
+regardless. On a busy design the CPU backend can be slower than Verilator:
+<a href="#the-benchmarks-are-nearly-idle">the measurements</a> show
+where that starts.</li>
+<li><strong>The GPU isn’t always faster.</strong> In our <a href="#spike--gpu-against-verilator-by-design-size-and-by-copies-per-dispatch">size comparison</a>,
+Verilator on 8 threads beat the GPU of an M4 Pro on every design, up to 1.8 million gates. An RTX 5060 Ti was
+about twice as fast as the M4 Pro.</li>
+<li><strong>The GPU’s time is elapsed time.</strong> It includes the CPU and GPU waiting for each other on every cycle, which
+the size comparison leaves out.</li>
+<li><strong>Verilator runs the gate-level netlist here</strong>, as Jacquard does. It’s much faster on RTL, so use it there if
+you don’t need gates.</li>
+<li><strong>Loading isn’t included.</strong> Before a GPU run, Jacquard partitions the design, which takes about a minute for
+Rocket. Verilator takes over a minute to build a model of it.</li>
+<li><strong>It’s the first 50,000 cycles</strong>, or 20,000 on the GPU, on one of GitHub’s Macs. Those machines vary, so
+small changes from one day to the next mean little.</li>
+</ul>
+<h2 id="how-ci-uses-it"><a class="header" href="#how-ci-uses-it">How CI uses it</a></h2>
+<p>Every pull request that changes code runs the benchmark twice over on one machine: with its own build and with
+the last one from <code>main</code>. The outputs have to match the recording. If a backend is more than 10% slower, the
+pull request gets a warning, but it doesn’t fail. After a merge, Verilator runs too, and the results are added
+to this page.</p>
+<h2 id="run-it-yourself"><a class="header" href="#run-it-yourself">Run it yourself</a></h2>
+<p>This needs Python 3.11, Verilator and a release build of Jacquard. It downloads about 350 MB.</p>
+<pre><code class="language-sh">python3 benchmarks/rocket/prepare.py /tmp/rocket
+bash benchmarks/rocket/build_verilator.sh /tmp/rocket 1 4
+python3 benchmarks/rocket/run.py /tmp/rocket --jacquard target/release/jacquard --verilator 1 4
+</code></pre>
+<p>Add <code>--backends cpu</code> to leave out the GPU, or <code>--baseline &lt;binary&gt;</code> to compare two builds.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="timing-correctness-requirements"><a class="header" href="#timing-correctness-requirements">Timing Correctness Requirements</a></h1>
 <p><strong>Status:</strong> Draft — under review.</p>
