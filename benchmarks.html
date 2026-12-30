@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-9c0ba958.js";
+            window.path_to_searchindex_js = "searchindex-d068d104.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-ae8a9102.js"></script>
@@ -179,20 +179,29 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="benchmarks"><a class="header" href="#benchmarks">Benchmarks</a></h1>
-<p>CI times Jacquard on Rocket, a RISC-V core of 347,000 gates, and compares it with
-<a href="https://www.veripool.org/verilator/">Verilator</a> on the same netlist and the same recorded inputs.
-Lower is better.</p>
+<p>CI times Jacquard on two designs, and compares it with <a href="https://www.veripool.org/verilator/">Verilator</a> on the
+same netlist and the same inputs. One design is nearly idle and the other is busy. Lower is better.</p>
+<h2 id="rocket-nearly-idle"><a class="header" href="#rocket-nearly-idle">Rocket: nearly idle</a></h2>
+<p>Rocket is a RISC-V core of 347,000 gates. In this recording, about 6 of its flops change per cycle.</p>
 <div id="rocket-results">
 <p>The results load from the project’s site. If they don’t appear, see the
 <a href="https://gpu-eda.github.io/Jacquard/bench-data/rocket.json">data file</a>.</p>
 </div>
 
+<h2 id="fft-busy"><a class="header" href="#fft-busy">FFT: busy</a></h2>
+<p>This is a 64-point FFT of 61,000 gates from <a href="https://github.com/zeroasiccorp/logikbench">LogikBench</a>. It takes a
+random sample on every cycle, so most of it works all the time.</p>
+<div id="fft-results">
+<p>The results load from the project’s site. If they don’t appear, see the
+<a href="https://gpu-eda.github.io/Jacquard/bench-data/fft.json">data file</a>.</p>
+</div>
+
 <script src="benchmarks.js"></script>
 <h2 id="what-the-numbers-mean"><a class="header" href="#what-the-numbers-mean">What the numbers mean</a></h2>
 <ul>
-<li><strong>Rocket is nearly idle in this recording</strong>, with about 6 flops changing per cycle. The CPU backend skips
-logic whose inputs haven’t changed, so this design flatters it. Verilator and the GPU do most of their work
-regardless. On a busy design the CPU backend can be slower than Verilator:
+<li><strong>The CPU backend does best on idle logic.</strong> It skips logic whose inputs haven’t changed, so Rocket flatters it.
+Verilator and the GPU do most of their work regardless. FFT leaves little to skip, and there the CPU backend is
+slower than Verilator:
 <a href="architecture/decisions/spikes/compiled-backend.html#the-benchmarks-are-nearly-idle">the measurements</a> show
 where that starts.</li>
 <li><strong>The GPU isn’t always faster.</strong> In our <a href="architecture/decisions/spikes/size-crossover.html">size comparison</a>,
@@ -200,24 +209,25 @@ Verilator on 8 threads beat the GPU of an M4 Pro on every design, up to 1.8 mill
 about twice as fast as the M4 Pro.</li>
 <li><strong>The GPU’s time is elapsed time.</strong> It includes the CPU and GPU waiting for each other on every cycle, which
 the size comparison leaves out.</li>
-<li><strong>Verilator runs the gate-level netlist here</strong>, as Jacquard does. It’s much faster on RTL, so use it there if
-you don’t need gates.</li>
+<li><strong>Verilator runs the gate-level netlist here</strong>, as Jacquard does. It’s much faster on RTL, as FFT’s last row
+shows, so use it there if you don’t need gates.</li>
 <li><strong>Loading isn’t included.</strong> Before a GPU run, Jacquard partitions the design, which takes about a minute for
 Rocket. Verilator takes over a minute to build a model of it.</li>
-<li><strong>It’s the first 50,000 cycles</strong>, or 20,000 on the GPU, on one of GitHub’s Macs. Those machines vary, so
+<li><strong>Rocket runs for 50,000 cycles</strong>, or 20,000 on the GPU, and FFT for 10,000, on one of GitHub’s Macs. Those machines vary, so
 small changes from one day to the next mean little.</li>
 </ul>
 <h2 id="how-ci-uses-it"><a class="header" href="#how-ci-uses-it">How CI uses it</a></h2>
-<p>Every pull request that changes code runs the benchmark twice over on one machine: with its own build and with
-the last one from <code>main</code>. The outputs have to match the recording. If a backend is more than 20% slower, the
+<p>Every pull request that changes code runs the benchmarks twice over on one machine: with its own build and with
+the last one from <code>main</code>. The outputs have to match Rocket’s recording and FFT’s RTL. If a backend is more than 20% slower, the
 pull request gets a warning, but it doesn’t fail. After a merge, Verilator runs too, and the results are added
 to this page.</p>
 <h2 id="run-it-yourself"><a class="header" href="#run-it-yourself">Run it yourself</a></h2>
-<p>This needs Python 3.11, Verilator and a release build of Jacquard. It downloads about 350 MB.</p>
-<pre><code class="language-sh">python3 benchmarks/rocket/prepare.py /tmp/rocket
-bash benchmarks/rocket/build_verilator.sh /tmp/rocket 1 4
-python3 benchmarks/rocket/run.py /tmp/rocket --jacquard target/release/jacquard --verilator 1 4
+<p>This needs Python 3.11, <a href="https://docs.astral.sh/uv/">uv</a>, Verilator and a release build of Jacquard.</p>
+<pre><code class="language-sh">python3 benchmarks/ci/prepare.py fft /tmp/fft
+bash benchmarks/ci/build_verilator.sh fft /tmp/fft 1 4 rtl
+python3 benchmarks/ci/run.py fft /tmp/fft --jacquard target/release/jacquard --verilator 1 4 rtl
 </code></pre>
+<p>For Rocket, replace <code>fft</code> with <code>rocket</code> and leave out <code>rtl</code>. It downloads about 350 MB.</p>
 <p>Add <code>--backends cpu</code> to leave out the GPU, or <code>--baseline &lt;binary&gt;</code> to compare two builds.</p>
 
                     </main>
