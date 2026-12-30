@@ -50,6 +50,8 @@ impl TimingReportConfig<'_> {
         let report_stats = jacquard::timing_report::ReportStats {
             setup_violations: stats.setup_violations,
             hold_violations: stats.hold_violations,
+            setup_ruled_out: stats.setup_ruled_out,
+            hold_ruled_out: stats.hold_ruled_out,
             events_dropped: stats.events_dropped,
             // violations_truncated + the TNS/THS totals are filled in by
             // builder.finalize(); default the rest so new report fields
@@ -1147,6 +1149,69 @@ fn raise_state_events(
     }
 }
 
+/// Say how many timing reports the values of their cycle ruled out.
+#[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
+fn log_ruled_out(stats: &jacquard::event_buffer::SimStats) {
+    if stats.setup_ruled_out + stats.hold_ruled_out > 0 {
+        clilog::info!(
+            "Timing reports ruled out by the values of their cycle: {} setup, {} hold",
+            stats.setup_ruled_out,
+            stats.hold_ruled_out
+        );
+    }
+}
+
+/// Report the timing violations of a run whose kernel gathered all of its events in
+/// one buffer. The bulk launch always runs every cycle, so there is nothing to stop.
+#[cfg(any(feature = "cuda", feature = "hip"))]
+fn drain_timing_events(
+    script: &jacquard::flatten::FlattenedScriptV1,
+    timing: &jacquard::path_timing::PathTiming,
+    states: &[u32],
+    events: &jacquard::event_buffer::EventBuffer,
+    report_cfg: &TimingReportConfig<'_>,
+    num_cycles: usize,
+) {
+    use jacquard::event_buffer::{
+        process_events, AssertConfig, ReportingCtx, SimStats, TimingChecks, MAX_EVENTS,
+    };
+    if events.had_overflow() {
+        clilog::warn!(
+            "Timing event buffer overflowed (>{} events); some violations dropped",
+            MAX_EVENTS
+        );
+    }
+    let mut report_builder = report_cfg.make_builder();
+    let mut stats = SimStats::default();
+    {
+        // Scoped so that the closure gives `report_builder` back.
+        let mut observer = report_builder
+            .as_mut()
+            .map(|b| move |v: jacquard::timing_report::ViolationRecord| b.observe(v));
+        let reporting = ReportingCtx {
+            timing: Some(TimingChecks {
+                timing,
+                value_check: &mut timing.value_check(),
+                states: jacquard::path_timing::States::new(script, states),
+            }),
+            violation_observer: observer
+                .as_mut()
+                .map(|f| f as &mut dyn FnMut(jacquard::timing_report::ViolationRecord)),
+        };
+        process_events(
+            events,
+            &AssertConfig::default(),
+            &mut stats,
+            reporting,
+            |_, _, _| {},
+        );
+    }
+    log_ruled_out(&stats);
+    if let Some(builder) = report_builder {
+        report_cfg.emit_report(builder, &stats, num_cycles as u32);
+    }
+}
+
 /// Log how the simulation ended.
 fn report_end(
     control: &jacquard::event_buffer::SimControl,
@@ -1281,14 +1346,16 @@ fn sim_metal(
     report_cfg: &TimingReportConfig<'_>,
 ) -> Vec<u32> {
     use jacquard::event_buffer::{
-        process_events, AssertConfig, EventBuffer, ReportingCtx, SimControl, SimStats,
+        process_events, AssertConfig, EventBuffer, ReportingCtx, SimControl, SimStats, TimingChecks,
     };
+    use jacquard::path_timing::States;
     use metal::{Device as MTLDevice, MTLResourceOptions, MTLSize};
     use ulib::{AsUPtr, AsUPtrMut, Device, UVec};
 
     let script = &design.script;
 
     let timing = script.path_timing.as_ref();
+    let mut value_check = timing.map(|timing| timing.value_check());
 
     let mut report_builder = report_cfg.make_builder();
 
@@ -1455,24 +1522,30 @@ fn sim_metal(
             command_buffer.wait_until_completed();
         }
 
-        // SAFETY: the GPU has finished with both buffers, and nothing else borrows them.
-        unsafe {
-            let states_slice = std::slice::from_raw_parts(states_ptr, input_states_uvec.len());
-            let slot = script.effective_state_size() as usize;
-            raise_state_events(
-                script,
-                &states_slice[(cycle_i + 1) * slot..][..slot],
-                cycle_i,
-                &mut *event_buffer_ptr,
-            );
-        }
+        // SAFETY: the GPU has finished with both buffers, and nothing writes the state
+        // until the next cycle.
+        let states = unsafe { std::slice::from_raw_parts(states_ptr, input_states_uvec.len()) };
+        let slot = script.effective_state_size() as usize;
+        raise_state_events(
+            script,
+            &states[(cycle_i + 1) * slot..][..slot],
+            cycle_i,
+            // SAFETY: as above, and nothing else borrows the events.
+            unsafe { &mut *event_buffer_ptr },
+        );
 
         // Process events
         let mut violation_observer_closure = report_builder
             .as_mut()
             .map(|b| move |v: jacquard::timing_report::ViolationRecord| b.observe(v));
         let reporting = ReportingCtx {
-            path_timing: timing,
+            timing: timing
+                .zip(value_check.as_mut())
+                .map(|(timing, value_check)| TimingChecks {
+                    timing,
+                    value_check,
+                    states: States::new(script, states),
+                }),
             violation_observer: violation_observer_closure
                 .as_mut()
                 .map(|f| f as &mut dyn FnMut(jacquard::timing_report::ViolationRecord)),
@@ -1506,6 +1579,7 @@ fn sim_metal(
     clilog::finish!(timer_sim);
 
     report_end(&final_control, cycles_completed, &sim_stats);
+    log_ruled_out(&sim_stats);
 
     if let Some(builder) = report_builder {
         report_cfg.emit_report(builder, &sim_stats, cycles_completed as u32);
@@ -1570,9 +1644,7 @@ fn sim_cuda(
     // cycles, so unlike Metal's per-cycle loop the event buffer is drained once
     // post-run (each event is stamped with its cycle by the kernel).
     if let Some(timing) = script.path_timing.as_ref() {
-        use jacquard::event_buffer::{process_events, EventBuffer, ReportingCtx};
-
-        let mut report_builder = report_cfg.make_builder();
+        use jacquard::event_buffer::EventBuffer;
 
         // Marshal the EventBuffer across the FFI as raw bytes: the generated
         // binding takes `impl AsUPtrMut<u8>` and `EventBuffer` (atomics) is not
@@ -1612,41 +1684,14 @@ fn sim_cuda(
                 ev_size,
             );
         }
-        if event_box.had_overflow() {
-            clilog::warn!("Timing event buffer overflowed; some violations dropped");
-        }
-
-        // Drain all accumulated violation events once. The bulk launch ran every
-        // cycle, so there is no mid-run control flow to react to; each event is
-        // cycle-stamped by the kernel.
-        let mut sim_stats = SimStats::default();
-        let assert_config = AssertConfig::default();
-        {
-            // Scoped so the `report_builder` borrow held by the observer closure
-            // is released before the `if let Some(builder)` move below.
-            let mut violation_observer_closure = report_builder
-                .as_mut()
-                .map(|b| move |v: jacquard::timing_report::ViolationRecord| b.observe(v));
-            let reporting = ReportingCtx {
-                path_timing: Some(timing),
-                violation_observer: violation_observer_closure
-                    .as_mut()
-                    .map(|f| f as &mut dyn FnMut(jacquard::timing_report::ViolationRecord)),
-            };
-            process_events(
-                &*event_box,
-                &assert_config,
-                &mut sim_stats,
-                reporting,
-                |_msg_id, _cycle, _data| {},
-            );
-        }
-
-        // The bulk launch always runs all cycles (no early `$finish`), so
-        // `num_cycles` is the correct observed-cycle count for the report.
-        if let Some(builder) = report_builder {
-            report_cfg.emit_report(builder, &sim_stats, num_cycles as u32);
-        }
+        drain_timing_events(
+            script,
+            timing,
+            &input_states_uvec[..],
+            &event_box,
+            report_cfg,
+            num_cycles,
+        );
     } else {
         ucci::simulate_v1_noninteractive_simple_scan(
             script.num_blocks,
@@ -1724,19 +1769,7 @@ fn sim_hip(
     // #104: timed launcher (event buffer + violation masks) when timing is on.
     // See sim_cuda for the rationale (single bulk launch → drain events once).
     if let Some(timing) = script.path_timing.as_ref() {
-        use jacquard::event_buffer::{
-            process_events, EventBuffer, ReportingCtx, SimControl, MAX_EVENTS,
-        };
-        use jacquard::timing_report::{ReportBuilder, ReportStats};
-
-        const WORST_SLACK_TOP_N: usize = 10;
-        let mut report_builder = report_cfg.requested().then(|| {
-            ReportBuilder::new(
-                report_cfg.metadata.clone(),
-                WORST_SLACK_TOP_N,
-                report_cfg.max_violations,
-            )
-        });
+        use jacquard::event_buffer::EventBuffer;
 
         let mut event_box = Box::new(EventBuffer::new());
         let ev_size = std::mem::size_of::<EventBuffer>();
@@ -1774,67 +1807,14 @@ fn sim_hip(
                 ev_size,
             );
         }
-        if event_box
-            .overflow
-            .load(std::sync::atomic::Ordering::Acquire)
-            != 0
-        {
-            clilog::warn!(
-                "Timing event buffer overflowed (>{} events); some violations dropped",
-                MAX_EVENTS
-            );
-        }
-
-        let mut sim_stats = SimStats::default();
-        let assert_config = AssertConfig::default();
-        {
-            let mut violation_observer_closure = report_builder
-                .as_mut()
-                .map(|b| move |v: jacquard::timing_report::ViolationRecord| b.observe(v));
-            let reporting = ReportingCtx {
-                path_timing: Some(timing),
-                violation_observer: violation_observer_closure
-                    .as_mut()
-                    .map(|f| f as &mut dyn FnMut(jacquard::timing_report::ViolationRecord)),
-            };
-            let _control: SimControl = process_events(
-                &*event_box,
-                &assert_config,
-                &mut sim_stats,
-                reporting,
-                |_msg_id, _cycle, _data| {},
-            );
-        }
-
-        if let Some(builder) = report_builder {
-            let stats = ReportStats {
-                setup_violations: sim_stats.setup_violations,
-                hold_violations: sim_stats.hold_violations,
-                events_dropped: sim_stats.events_dropped,
-                // violations_truncated + TNS/THS totals are filled in by
-                // builder.finalize(); default the rest.
-                ..Default::default()
-            };
-            let report = builder.finalize(num_cycles as u32, stats);
-            if let Some(json_path) = report_cfg.json_path {
-                if let Err(e) = report.write_to_path(json_path) {
-                    clilog::error!(
-                        "Failed to write timing report to {}: {}",
-                        json_path.display(),
-                        e
-                    );
-                } else {
-                    clilog::info!(
-                        "Timing report ({} violations) written to {}",
-                        report.violations.len(),
-                        json_path.display()
-                    );
-                }
-            }
-            if report_cfg.text_summary {
-                print!("{}", report.format_summary());
-            }
-        }
+        drain_timing_events(
+            script,
+            timing,
+            &input_states_uvec[..],
+            &event_box,
+            report_cfg,
+            num_cycles,
+        );
     } else {
         ucci_hip::simulate_v1_noninteractive_simple_scan(
             script.num_blocks,

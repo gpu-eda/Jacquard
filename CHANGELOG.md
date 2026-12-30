@@ -99,6 +99,11 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 - **Violations name the flop that failed.** Each failing flop gets its own message and its own
   `per_word` row in `--timing-report`, whose schema is now 1.3.0. A flop is reported when it captures
   a value that differs from the one it held. Expect different counts from before.
+- **`sim` drops timing reports that the cycle's values rule out.** A flop with a slow path used to be
+  reported whenever it captured a new value, even if the value came another way. Now the change has to have
+  been able to come down that path in that cycle. The MCU SoC's boot goes from 1,819 reports at 25 ns to none.
+  `--timing-report` counts what was dropped in `setup_ruled_out` and `hold_ruled_out`, and its schema is
+  now 1.4.0. See Decision 0033.
 - **`sim --clock-period <ps>` sets the period for setup checks.** It was fixed at 25 ns, which is now
   the default, with a warning.
 - **In `--timed` output, a flop's output changes at its clock-to-Q.** It used to change at the arrival

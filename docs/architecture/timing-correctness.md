@@ -7,7 +7,8 @@ today"; if a claim here is stale, the code moved and this doc didn't.*
 
 Jacquard's timing story has two halves. Getting a number is the [simulation
 engine](simulation-engine.md)'s job: it reports a violation when a flop with a
-failing path captures a new value. Trusting that number is this doc's job — where the delays come from, how they're validated, and what
+failing path captures a new value that could have come down that path
+([Decision 0033](decisions/0033-value-check-for-timing-reports.md), `src/path_timing/value_check.rs`). Trusting that number is this doc's job — where the delays come from, how they're validated, and what
 they mean. Static timing analysis (STA) is a solved problem; Jacquard doesn't
 re-solve it. It treats an existing STA tool as ground truth and builds a
 narrow, auditable pipe from that tool's output into a run. The accuracy

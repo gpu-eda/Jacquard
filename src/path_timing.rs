@@ -25,6 +25,10 @@ use crate::aig::AIG;
 use crate::liberty_parser::{CellTiming, TimingLibrary};
 use crate::timing_report::ViolationKind;
 
+mod value_check;
+use value_check::Cones;
+pub use value_check::{States, ValueCheck};
+
 /// Femtoseconds per picosecond. The walk adds up femtoseconds, because rounding
 /// every delay on a long path to a picosecond could hide a failure.
 const FS_PER_PS: i64 = 1000;
@@ -130,6 +134,18 @@ impl Arc {
         };
         cause.zip(self.delay, |at, delay| Some(at?.after(delay)))
     }
+}
+
+fn merge(a: Arrival, b: Arrival) -> Arrival {
+    a.zip(b, either)
+}
+
+/// The arrival at a pin that these arcs decide. The static walk and the value check
+/// share it, because the check is only right if both follow paths the same way.
+fn arrival_through(arcs: &[Arc], arrival: &[Arrival]) -> Arrival {
+    arcs.iter()
+        .map(|arc| arc.carry(arrival[arc.from_pin]))
+        .fold(Arrival::default(), merge)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -281,43 +297,77 @@ fn find_pins<'a>(
     })
 }
 
-/// The arrivals at every pin. Paths from primary inputs don't count, because
-/// nothing says when an input changes.
-fn propagate(netlistdb: &NetlistDB, tables: &DelayTables, sequential: &[bool]) -> Vec<Arrival> {
-    // The first driver of each net, and the rest where there are several.
-    let mut driver = vec![usize::MAX; netlistdb.num_nets];
-    let mut other_drivers: HashMap<usize, Vec<usize>> = HashMap::new();
-    for pin in 0..netlistdb.num_pins {
-        if netlistdb.pindirect[pin] == Direction::O {
-            let net = netlistdb.pin2net[pin];
-            if driver[net] == usize::MAX {
-                driver[net] = pin;
-            } else {
-                other_drivers.entry(net).or_default().push(pin);
+/// What decides each pin's arrival.
+struct Fanin<'a> {
+    netlistdb: &'a NetlistDB,
+    tables: &'a DelayTables,
+    sequential: &'a [bool],
+    /// The first driver of each net, and the rest where there are several.
+    driver: Vec<usize>,
+    other_drivers: HashMap<usize, Vec<usize>>,
+}
+
+impl<'a> Fanin<'a> {
+    fn new(netlistdb: &'a NetlistDB, tables: &'a DelayTables, sequential: &'a [bool]) -> Self {
+        let mut driver = vec![usize::MAX; netlistdb.num_nets];
+        let mut other_drivers: HashMap<usize, Vec<usize>> = HashMap::new();
+        for pin in 0..netlistdb.num_pins {
+            if netlistdb.pindirect[pin] == Direction::O {
+                let net = netlistdb.pin2net[pin];
+                if driver[net] == usize::MAX {
+                    driver[net] = pin;
+                } else {
+                    other_drivers.entry(net).or_default().push(pin);
+                }
             }
+        }
+        Self {
+            netlistdb,
+            tables,
+            sequential,
+            driver,
+            other_drivers,
         }
     }
 
-    // The arcs that decide a pin's arrival. For a load pin they are its wires.
-    let fanin = |pin: usize, out: &mut Vec<Arc>| {
+    /// Whether the pin is a flop's or a RAM's output, where paths start.
+    fn is_launch(&self, pin: usize) -> bool {
+        let cell = self.netlistdb.pin2cell[pin];
+        self.netlistdb.pindirect[pin] == Direction::O && cell != 0 && self.sequential[cell]
+    }
+
+    /// The arcs that decide a pin's arrival. For a load pin they are its wires.
+    fn arcs(&self, pin: usize, out: &mut Vec<Arc>) {
         out.clear();
-        if netlistdb.pindirect[pin] == Direction::O {
-            let cell = netlistdb.pin2cell[pin];
-            if cell != 0 && !sequential[cell] {
-                out.extend_from_slice(&tables.arcs[pin]);
+        if self.netlistdb.pindirect[pin] == Direction::O {
+            let cell = self.netlistdb.pin2cell[pin];
+            if cell != 0 && !self.sequential[cell] {
+                out.extend_from_slice(&self.tables.arcs[pin]);
             }
         } else {
-            let net = netlistdb.pin2net[pin];
-            let others = other_drivers.get(&net).map_or(&[][..], Vec::as_slice);
-            let drivers = std::iter::once(&driver[net]).chain(others);
+            let net = self.netlistdb.pin2net[pin];
+            let others = self.other_drivers.get(&net).map_or(&[][..], Vec::as_slice);
+            let drivers = std::iter::once(&self.driver[net]).chain(others);
             out.extend(drivers.filter(|&&d| d != usize::MAX).map(|&from_pin| Arc {
                 from_pin,
-                delay: tables.wires[pin],
+                delay: self.tables.wires[pin],
                 sense: ArcSense::Positive,
             }));
         }
-    };
+    }
+}
 
+/// The arrivals at every pin.
+struct Walk {
+    arrival: Vec<Arrival>,
+    /// Every pin, after the pins that decide it.
+    order: Vec<usize>,
+}
+
+/// Work out the arrivals at every pin. Paths from primary inputs don't count,
+/// because nothing says when an input changes.
+fn propagate(fanin: &Fanin) -> Walk {
+    let (netlistdb, tables) = (fanin.netlistdb, fanin.tables);
     // When a flop or RAM output changes: the clock's arrival plus clock-to-Q.
     // Arcs from set and reset pins aren't launches.
     let launch = |pin: usize| -> Arrival {
@@ -331,7 +381,7 @@ fn propagate(netlistdb: &NetlistDB, tables: &DelayTables, sequential: &[bool]) -
                 let clock = Edges::both(clock.copied().unwrap_or_default());
                 clock.zip(arc.delay, |clock, delay| Some(clock.after(delay)))
             })
-            .fold(Arrival::default(), |a, b| a.zip(b, either))
+            .fold(Arrival::default(), merge)
     };
 
     #[derive(Clone, Copy, PartialEq)]
@@ -342,6 +392,7 @@ fn propagate(netlistdb: &NetlistDB, tables: &DelayTables, sequential: &[bool]) -
     }
     let mut mark = vec![Mark::New; netlistdb.num_pins];
     let mut arrival = vec![Arrival::default(); netlistdb.num_pins];
+    let mut order = Vec::with_capacity(netlistdb.num_pins);
     let mut loops = 0usize;
     let mut arcs = Vec::new();
     let mut stack: Vec<usize> = Vec::new();
@@ -352,14 +403,14 @@ fn propagate(netlistdb: &NetlistDB, tables: &DelayTables, sequential: &[bool]) -
                 stack.pop();
                 continue;
             }
-            let cell = netlistdb.pin2cell[pin];
-            if netlistdb.pindirect[pin] == Direction::O && cell != 0 && sequential[cell] {
+            if fanin.is_launch(pin) {
                 arrival[pin] = launch(pin);
                 mark[pin] = Mark::Done;
+                order.push(pin);
                 stack.pop();
                 continue;
             }
-            fanin(pin, &mut arcs);
+            fanin.arcs(pin, &mut arcs);
             if mark[pin] == Mark::New {
                 mark[pin] = Mark::Open;
                 for arc in &arcs {
@@ -370,11 +421,9 @@ fn propagate(netlistdb: &NetlistDB, tables: &DelayTables, sequential: &[bool]) -
                     }
                 }
             } else {
-                arrival[pin] = arcs
-                    .iter()
-                    .map(|arc| arc.carry(arrival[arc.from_pin]))
-                    .fold(Arrival::default(), |a, b| a.zip(b, either));
+                arrival[pin] = arrival_through(&arcs, &arrival);
                 mark[pin] = Mark::Done;
+                order.push(pin);
                 stack.pop();
             }
         }
@@ -385,7 +434,7 @@ fn propagate(netlistdb: &NetlistDB, tables: &DelayTables, sequential: &[bool]) -
              paths around them aren't timed"
         );
     }
-    arrival
+    Walk { arrival, order }
 }
 
 /// One check at a flop. `slack_ps` is negative if it fails.
@@ -398,9 +447,53 @@ pub struct EndpointCheck {
     pub slack_ps: i64,
 }
 
+impl SetupHold {
+    /// The worst setup and hold for data that arrives when `data` says.
+    fn check(
+        &self,
+        data: Arrival,
+        clock: Span,
+        clock_period_ps: u64,
+    ) -> (Option<EndpointCheck>, Option<EndpointCheck>) {
+        let (mut worst_setup, mut worst_hold) = (None, None);
+        for (data, setup, hold) in [
+            (data.rise, self.setup.rise, self.hold.rise),
+            (data.fall, self.setup.fall, self.hold.fall),
+        ] {
+            let Some(data) = data else { continue };
+            // Round the slack down, so that a failure stays one, and make
+            // the arrival agree with it.
+            let latest = data.latest - clock.earliest;
+            let slack = clock_period_ps as i64 * FS_PER_PS - latest - setup;
+            let (slack_ps, setup_ps) = (slack.div_euclid(FS_PER_PS), to_ps(setup));
+            keep_worst(
+                &mut worst_setup,
+                EndpointCheck {
+                    arrival_ps: clock_period_ps as i64 - setup_ps - slack_ps,
+                    constraint_ps: setup_ps,
+                    slack_ps,
+                },
+            );
+            let slack = data.earliest - clock.latest - hold;
+            let (slack_ps, hold_ps) = (slack.div_euclid(FS_PER_PS), to_ps(hold));
+            keep_worst(
+                &mut worst_hold,
+                EndpointCheck {
+                    arrival_ps: slack_ps + hold_ps,
+                    constraint_ps: hold_ps,
+                    slack_ps,
+                },
+            );
+        }
+        (worst_setup, worst_hold)
+    }
+}
+
 /// A flop's worst setup and hold checks, over both data edges. `None` if no clocked path reaches it.
 #[derive(Debug, Clone)]
 pub struct FlopTiming {
+    /// The flop's cell in the netlist.
+    pub cell: usize,
     /// The flop's hierarchical name.
     pub name: String,
     /// Where its captured value is in the simulation state.
@@ -429,6 +522,8 @@ pub struct PathTiming {
     flops: BTreeMap<u32, Vec<FlopTiming>>,
     /// Latest arrival at each netlist pin, 0 if no clocked path reaches it.
     latest: Vec<u64>,
+    /// The logic in front of the failing flops, to check reports against.
+    cones: Cones,
 }
 
 impl PathTiming {
@@ -593,7 +688,9 @@ impl PathTiming {
         let sequential: Vec<bool> = (0..netlistdb.num_cells)
             .map(|cell| is_sequential(aig, cell))
             .collect();
-        let arrival = propagate(netlistdb, tables, &sequential);
+        let fanin = Fanin::new(netlistdb, tables, &sequential);
+        let walk = propagate(&fanin);
+        let arrival = &walk.arrival;
 
         let mut flops = Vec::with_capacity(aig.dffs.len());
         let (mut unplaced, mut unskewed) = (0usize, 0usize);
@@ -606,6 +703,7 @@ impl PathTiming {
                 continue;
             };
             let mut flop = FlopTiming {
+                cell,
                 name: netlistdb.cellnames[cell].dbg_fmt_hier(),
                 state_pos,
                 setup: None,
@@ -620,34 +718,12 @@ impl PathTiming {
                 unskewed += usize::from(clock.is_none());
                 let clock = clock.unwrap_or_default();
 
-                for (data, setup, hold) in [
-                    (data.rise, check.setup.rise, check.hold.rise),
-                    (data.fall, check.setup.fall, check.hold.fall),
-                ] {
-                    let Some(data) = data else { continue };
-                    // Round the slack down, so that a failure stays one, and make
-                    // the arrival agree with it.
-                    let latest = data.latest - clock.earliest;
-                    let slack = clock_period_ps as i64 * FS_PER_PS - latest - setup;
-                    let (slack_ps, setup_ps) = (slack.div_euclid(FS_PER_PS), to_ps(setup));
-                    keep_worst(
-                        &mut flop.setup,
-                        EndpointCheck {
-                            arrival_ps: clock_period_ps as i64 - setup_ps - slack_ps,
-                            constraint_ps: setup_ps,
-                            slack_ps,
-                        },
-                    );
-                    let slack = data.earliest - clock.latest - hold;
-                    let (slack_ps, hold_ps) = (slack.div_euclid(FS_PER_PS), to_ps(hold));
-                    keep_worst(
-                        &mut flop.hold,
-                        EndpointCheck {
-                            arrival_ps: slack_ps + hold_ps,
-                            constraint_ps: hold_ps,
-                            slack_ps,
-                        },
-                    );
+                let (setup, hold) = check.check(data, clock, clock_period_ps);
+                if let Some(setup) = setup {
+                    keep_worst(&mut flop.setup, setup);
+                }
+                if let Some(hold) = hold {
+                    keep_worst(&mut flop.hold, hold);
                 }
             }
             flops.push(flop);
@@ -666,10 +742,13 @@ impl PathTiming {
             .iter()
             .map(|a| either(a.rise, a.fall).map_or(0, |s| to_ps(s.latest).max(0) as u64))
             .collect();
+        let failing = flops.iter().filter(|f| fails(&f.setup) || fails(&f.hold));
+        let cones = Cones::new(aig, input_map, &fanin, &walk, failing, clock_period_ps);
         let timing = Self {
             clock_period_ps,
             flops: by_state_word(flops),
             latest,
+            cones,
         };
         let count = |f: fn(&FlopTiming) -> bool| timing.flops().filter(|flop| f(flop)).count();
         clilog::info!(
@@ -695,6 +774,11 @@ impl PathTiming {
     /// Every flop in the simulation state, in state order.
     pub fn flops(&self) -> impl Iterator<Item = &FlopTiming> {
         self.flops.values().flatten()
+    }
+
+    /// A check of this timing's reports against the values of their cycle.
+    pub fn value_check(&self) -> ValueCheck<'_> {
+        ValueCheck::new(&self.cones)
     }
 
     /// Latest arrival at a netlist pin, or 0 if no clocked path reaches it.
