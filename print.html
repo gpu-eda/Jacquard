@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-83ae99de.js";
+            window.path_to_searchindex_js = "searchindex-e59b3604.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-4e122a58.js"></script>
@@ -600,6 +600,9 @@ the golden waveform:</p>
 <p>That <code>MATCH</code> is your “Jacquard runs on this machine” checkpoint. The last
 argument, <code>1</code>, is <code>NUM_BLOCKS</code> — always <code>1</code> for Metal; on CUDA/HIP set it to 2×
 your GPU’s SM/CU count.</p>
+<p><strong>No GPU?</strong> Build without a GPU feature (<code>cargo build -r --bin jacquard</code>) and replace the <code>1</code> with
+<code>--backend cpu</code>. This compiles the design to machine code and runs it on one CPU thread. It’s often
+the faster choice for a small or mostly idle design. It doesn’t support X-propagation or timing yet.</p>
 <hr>
 <h2 id="tier-2--a-reactive-testbench-cosim"><a class="header" href="#tier-2--a-reactive-testbench-cosim">Tier 2 — A reactive testbench (<code>cosim</code>)</a></h2>
 <p><code>jacquard sim</code> drives the design from a <em>fixed</em> input waveform. Real testbenches
@@ -3310,13 +3313,16 @@ open /tmp/cosim.gputrace   # opens in Xcode's GPU debugger
 </div>
 <h2 id="how-it-works"><a class="header" href="#how-it-works">How it works</a></h2>
 <p>The Metal backend commits <strong>one command buffer per edge batch</strong>
-(<code>MetalSimulator::encode_and_commit_gpu_batch</code>). Each batch encodes, for
-every edge in it, the full per-edge dispatch chain, all in one serial compute
-encoder:</p>
-<pre><code>state_prep → apply_flash_din → simulate_v1_stage × N → flash_model_step → io_step → snapshot_copy
+(<code>MetalSimulator::encode_and_commit_gpu_batch</code>). Each batch encodes its whole
+dispatch chain in one serial compute encoder:</p>
+<pre><code>first edge's inputs:     state_prep → gpu_apply_flash_din
+every edge but the last: simulate_v1_stage × N → snapshot_copy → gpu_between_edges
+last edge:               simulate_v1_stage × N → snapshot_copy → gpu_model_step → gpu_io_step
 </code></pre>
-<p><code>io_step</code> is left out when no UART, Wishbone trace or bus trace is configured,
-and <code>snapshot_copy</code> when no consumer reads the per-edge snapshot ring.</p>
+<p><code>gpu_between_edges</code> steps the peripheral models for the edge that has just run
+and writes the next edge’s inputs. <code>gpu_io_step</code> is left out when no UART,
+Wishbone trace or bus trace is configured, and <code>snapshot_copy</code> when no consumer
+reads the per-edge snapshot ring.</p>
 <p>Capture brackets an <code>MTLCaptureManager</code> scope (destination
 <code>GpuTraceDocument</code>, scoped to the simulator’s command queue) around the
 window <code>[SKIP, SKIP + BATCHES)</code>:</p>
@@ -5881,7 +5887,7 @@ current-state doc and the decisions behind it.</p>
 </thead>
 <tbody>
 <tr><td>Timing correctness</td><td><a href="#timing-correctness">timing-correctness</a></td><td>0001, 0002, 0005, 0006, 0008, 0009, 0019; roadmap 0007</td></tr>
-<tr><td>Simulation engine</td><td><a href="#simulation-engine">simulation-engine</a></td><td>0014, 0015, 0016, 0029</td></tr>
+<tr><td>Simulation engine</td><td><a href="#simulation-engine">simulation-engine</a></td><td>0014, 0015, 0016, 0029, 0030</td></tr>
 <tr><td>Cosim runtime</td><td><a href="#cosim-runtime">cosim-runtime</a></td><td>0012, 0013, 0017, 0022</td></tr>
 <tr><td>RTL on-ramp</td><td><a href="#rtl-on-ramp">rtl-onramp</a></td><td>0021</td></tr>
 <tr><td>PDK enablement</td><td><a href="#pdk-enablement">pdk-enablement</a></td><td>0004, 0010, 0011, 0019</td></tr>
@@ -6352,6 +6358,22 @@ for both <code>sim</code> and <code>cosim</code>.</li>
 changed flops with two bit masks per state word when a run asks for violations.</p>
 <p><code>scripts/ci/kernel_variant_check.sh</code> checks on each GPU that the two versions agree on values, that a
 timing report changes nothing, and that the violations and arrival times are the expected ones.</p>
+<h2 id="the-compiled-cpu-backend"><a class="header" href="#the-compiled-cpu-backend">The compiled CPU backend</a></h2>
+<p><code>jacquard sim --backend cpu</code> doesn’t use the script. <code>src/compiled/</code> turns the AIG straight into
+machine code (<a href="#decision-0030--a-cpu-backend-compiled-from-the-aig">Decision 0030</a>), so it needs no staging or
+partitioning. Its <code>FlattenedScriptV1</code> comes from <code>io_only</code> and holds only the places of inputs and
+outputs in the state buffer, which the VCD code shares with the GPU backends.</p>
+<ul>
+<li><strong>Chunks.</strong> <code>plan.rs</code> orders the gates depth first from the flops and cuts them into chunks of 200.
+A chunk runs only if one of its inputs changed. RAMs and output words are woken the same way.</li>
+<li><strong>Clock domains.</strong> An enable shared by 64 or more flops only decides when they update. It wakes no
+logic, so an idle clock edge is cheap.</li>
+<li><strong>Code.</strong> <code>codegen.rs</code> compiles each chunk with Cranelift, in parallel. <code>plan.rs</code> knows nothing about
+Cranelift, so another code generator could be added.</li>
+</ul>
+<p>It runs on one thread, in two states, without timing checks. Tests compare it with a plain AIG
+interpreter on random designs, and CI compares its VCDs with each GPU backend’s. A flop whose data
+input is constant 1 reads 1 after its first enabled edge, where the GPU script holds it at 0.</p>
 <h2 id="selective-x-propagation"><a class="header" href="#selective-x-propagation">Selective X-propagation</a></h2>
 <p>By default the engine is two-state: uninitialised DFF and SRAM outputs resolve to 0,
 which hides init bugs and causes false mismatches against four-state RTL simulators.
@@ -6423,6 +6445,7 @@ hypergraph partitioning, and the <code>FlattenedScriptV1</code> format.</li>
 X-propagation: partition-level four-state simulation behind <code>--xprop</code>.</li>
 <li><a href="#decision-0029--kernels-are-specialised-for-timing-and-x-propagation">Decision 0029</a> — kernels specialised for
 timing and X-propagation.</li>
+<li><a href="#decision-0030--a-cpu-backend-compiled-from-the-aig">Decision 0030</a> — the CPU backend compiled from the AIG.</li>
 <li><a href="#decision-0031--arrival-times-are-computed-once-on-the-host">Decision 0031</a> — arrival times are computed on
 the host, which left X-propagation as the only switch.</li>
 </ul>
@@ -6577,11 +6600,18 @@ client, holds the design at one edge per dispatch for as long as it needs
 per-edge coupling. This is the <code>force_single_edge</code> path; it is correct but slow,
 and it is the exception, not the norm. The why, and the measured batch-utilisation
 that justifies the fixed size, are in <a href="#decision-0017--cosim-execution-model">Decision 0017</a>.</p>
+<p>On Metal, one kernel does everything between two edges of a batch, because each dependent
+dispatch costs about 1 µs. <code>gpu_between_edges</code> steps the memories, raster sinks, UARTs and bus
+trace for the edge that has just run, then writes the next edge’s inputs. It is compiled for each run
+without the peripherals that the run doesn’t have. The first edge of a batch gets its inputs from
+separate kernels, and the last one leaves the state for the CPU
+(<a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026</a>). CUDA and HIP launch the small
+kernels separately.</p>
 <h2 id="skipped-edges"><a class="header" href="#skipped-edges">Skipped edges</a></h2>
 <p>In a design whose flops all use the rising edge, half of the scheduler edges change no
 flop. Cosim finds those edges at startup and doesn’t evaluate the design for them. The
-memory models and raster sinks still need the pins that settle on such an edge. The kernel
-<code>gpu_model_step</code> of the edge before evaluates the logic behind those pins from the new flop
+memory models and raster sinks still need the pins that settle on such an edge. The model
+step of the edge before evaluates the logic behind those pins from the new flop
 values, then steps each model once more. On the C64 that logic is 57 AND gates out of 26,423.</p>
 <p><code>src/sim/cosim/edge_skip.rs</code> holds the rules and builds the logic as a flat list of gates.
 <code>csrc/peripherals/output_cone.h</code> evaluates it on every backend. The first edge and the last
@@ -6643,8 +6673,7 @@ approach is <a href="#decision-0023--single-source-gpu-peripherals-in-a-portable
 <p><a href="#raster-sinks-video-from-a-design">Raster sinks</a> follow the same pattern. <code>csrc/peripherals/raster_sink.h</code>
 assembles frames from a design’s pixel outputs into a ring of eight buffers per sink, and
 <code>src/sim/cosim/raster_sink.rs</code> hands finished frames to a socket and a log between batches.
-<code>gpu_model_step</code> runs the memories and the sinks in one dispatch, from
-<code>csrc/peripherals/model_step.h</code>.</p>
+<code>csrc/peripherals/model_step.h</code> steps the memories and the sinks together.</p>
 <p>With one source, cross-backend equivalence can’t catch a bug in the QSPI model.
 <code>src/testbench/qspi_differential.rs</code> checks it instead: it drives the host build
 and a protocol-level reference written separately in Rust with the same
@@ -6759,9 +6788,6 @@ configs, the interactive JTAG server, checkpoint and restore, skipped edges, and
 adaptive commit window replacing the fixed <code>BATCH_SIZE</code>, per-tap projection, a
 socket reactor, and a CPU→GPU input pipe. Proposed in
 <a href="#decision-0022--flow-controlled-external-io-across-the-batch-boundary">Decision 0022</a>; nothing built.</li>
-<li><strong>Merging the small Metal kernels into one dispatch</strong>, so each edge has fewer
-dependent dispatches.
-<a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026</a>.</li>
 <li><strong>Tier 3 single-source peripherals</strong> — one peripheral definition compiled to
 CPU and every GPU backend. <a href="#decision-0017--cosim-execution-model">Decision 0017</a>.</li>
 <li><strong>Bus trace beyond APB3</strong> — AHB-Lite/AHB5 decode and annotated-VCD output;
@@ -6791,7 +6817,7 @@ uses the scheduler’s edge timestamps as its injection point.</li>
 <li><a href="#decision-0022--flow-controlled-external-io-across-the-batch-boundary">Decision 0022</a> — flow-controlled I/O (proposed;
 the future of the batch boundary).</li>
 <li><a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026</a> — Metal keeps
-dependent dispatches rather than a persistent kernel.</li>
+dependent dispatches rather than a persistent kernel, and merges the small ones.</li>
 <li><a href="#decision-0028--cosim-skips-edges-that-change-no-flop">Decision 0028</a> — when cosim may skip
 an edge.</li>
 </ul>
@@ -7568,7 +7594,7 @@ retired as the records are reframed to the immutable model.</em></p>
 <tr><td><a href="#decision-0023--single-source-gpu-peripherals-in-a-portable-c-header">0023</a></td><td>Single-source GPU peripherals in a portable C++ header</td><td>Accepted (partial)</td></tr>
 <tr><td><a href="#decision-0024--cosim-traces-from-checkpoints-and-replay">0024</a></td><td>Cosim traces from checkpoints and replay</td><td>Accepted (partial)</td></tr>
 <tr><td><a href="#decision-0025--deterministic-partitioning">0025</a></td><td>Deterministic partitioning</td><td>Accepted</td></tr>
-<tr><td><a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">0026</a></td><td>Metal cosim keeps per-stage dispatches</td><td>Accepted (partial)</td></tr>
+<tr><td><a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">0026</a></td><td>Metal cosim keeps per-stage dispatches</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">0027</a></td><td>Clocks made inside the design come from design state</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0028--cosim-skips-edges-that-change-no-flop">0028</a></td><td>Cosim skips edges that change no flop</td><td>Accepted (partial)</td></tr>
 <tr><td><a href="#decision-0029--kernels-are-specialised-for-timing-and-x-propagation">0029</a></td><td>Kernels are specialised for timing and X-propagation</td><td>Accepted</td></tr>
@@ -11663,7 +11689,7 @@ between two runs but does not remove it.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0026--metal-cosim-keeps-per-stage-dispatches"><a class="header" href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026 — Metal cosim keeps per-stage dispatches</a></h1>
-<p><strong>Status:</strong> Accepted (partial)</p>
+<p><strong>Status:</strong> Accepted</p>
 <p><strong>Current architecture:</strong> <a href="#batch-dispatch">Cosim runtime</a>.</p>
 <p><strong>Relates to:</strong> <a href="#decision-0017--cosim-execution-model">Decision 0017</a> (this record keeps
 its per-edge sequence of dependent kernels and plans to shorten it).</p>
@@ -11754,8 +11780,13 @@ per dispatch as one encoder each.</li>
 <ul>
 <li><strong>Implemented:</strong> the dependent dispatches, in <code>encode_and_commit_gpu_batch</code>
 (<code>src/sim/cosim/metal.rs</code>).</li>
-<li><strong>Not built:</strong> merging the small kernels, which is Phase 4 of the
-<a href="#small-design-cosim-throughput">throughput plan</a>.</li>
+<li><strong>Implemented 2026-12-29:</strong> the merged kernel, <code>gpu_between_edges</code> in <code>csrc/kernel_v1.metal</code>,
+UART and bus trace included. The last edge of a batch keeps the separate kernels, because
+the CPU can change the state before the next one.</li>
+<li><strong>Learned in building it:</strong> merged with the UART, bus-trace and raster code always present, it was
+0.6 µs per edge slower than the separate kernels on an M2. So it is compiled for each run
+without the peripherals that the run doesn’t use. The
+<a href="#small-design-cosim-throughput">throughput plan</a> has the measurements.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0027--clocks-made-inside-the-design-come-from-design-state"><a class="header" href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027 — Clocks made inside the design come from design state</a></h1>
@@ -15451,25 +15482,56 @@ only for designs that fit in one partition. The C64 has 13.</p>
 X work splits its 23.8 µs/edge into about 8 µs in the boomerang stage loop, about 7 µs
 in the three small kernels, and about 8 µs in the rest of the stage kernels. Steps:</p>
 <ul>
-<li><strong>Merge the small kernels into one dispatch.</strong> After the last stage, one threadgroup
+<li>
+<p><strong>Merge the small kernels into one dispatch.</strong> After the last stage, one threadgroup
 runs the flash step, then <code>state_prep</code> and flash din for the next edge. A prototype
 took the C64 from 33.5 to 32.0 µs/edge, with identical output
 (<a href="#dispatch-cost-on-the-c64-2026-12-27">Results</a>). It should use Phase 3’s shared
-peripheral code.</li>
-<li><strong>Cut the small kernels’ own work.</strong> About 5 µs/edge remains after merging.
+peripheral code.</p>
+<p><strong>Built 2026-12-29</strong>, UART and bus trace included. µs per edge, on the C64 with edge skipping
+and on the small <code>dual_uart</code> fixture, which evaluates every edge:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>Separate kernels</th><th>Merged, all peripherals compiled in</th><th>Merged, only those in use</th></tr>
+</thead>
+<tbody>
+<tr><td>C64, M4 Pro, raster sink</td><td>20.0–20.3</td><td>19.7–20.0</td><td>18.7–18.8</td></tr>
+<tr><td>C64, M2, raster sink</td><td>35.9</td><td>not measured</td><td>34.7</td></tr>
+<tr><td>C64, M2, no raster sink</td><td>33.9</td><td>34.6</td><td>32.9</td></tr>
+<tr><td><code>dual_uart</code>, M4 Pro</td><td>14.6–14.9</td><td>not measured</td><td>11.3–11.5</td></tr>
+</tbody>
+</table>
+</div>
+<p>On the C64 the saving is smaller than the prototype’s 1.6–1.8 µs because skipping has since halved the
+edges that have dispatches to merge.</p>
+</li>
+<li>
+<p><strong>Cut the small kernels’ own work.</strong> About 5 µs/edge remains after merging.
 <code>state_prep</code> copies the whole output state into the input state on every edge, so
-that copy is the first thing to examine.</li>
-<li><strong>Cut the stage kernels’ fixed cost.</strong> The 8 µs outside the stage loop covers launch,
-global reads, SRAM access and writeout. It needs its own breakdown.</li>
-<li><strong>Cut the per-stage latency.</strong> Fewer barriers per stage, and a gather that
+that copy is the first thing to examine. <strong>Examined 2026-12-29:</strong> the copy isn’t worth pursuing.
+Leaving it out altogether saves 0.8 µs per edge on the M2, and copying four words at a time
+saves nothing.</p>
+</li>
+<li>
+<p><strong>Cut the stage kernels’ fixed cost.</strong> The 8 µs outside the stage loop covers launch,
+global reads, SRAM access and writeout. It needs its own breakdown.</p>
+</li>
+<li>
+<p><strong>Cut the per-stage latency.</strong> Fewer barriers per stage, and a gather that
 issues fewer threadgroup-memory loads per thread, for example more bits per
-load or a wider tree level per barrier.</li>
-<li><strong>Shorten the critical path.</strong> Never run two partitions on one block (default
+load or a wider tree level per barrier.</p>
+</li>
+<li>
+<p><strong>Shorten the critical path.</strong> Never run two partitions on one block (default
 <code>--num-blocks</code> to at least the partition count), prefer two major stages, and
 give the partitioner a depth objective so partitions are shallower rather than
-only fewer.</li>
-<li><strong>Single-threadgroup persistent kernel</strong> as an opt-in for
-one-partition designs. Untested.</li>
+only fewer.</p>
+</li>
+<li>
+<p><strong>Single-threadgroup persistent kernel</strong> as an opt-in for
+one-partition designs. Untested.</p>
+</li>
 </ul>
 <p><strong>Exit:</strong> C64 edges/s against Phase 1, and Rocket, NVDLA and Gemmini cycles/s, measured on a
 quiet machine; equivalence unchanged.</p>
@@ -15624,7 +15686,7 @@ netlists for depth and major-stage count against post-PnR.</li>
 </thead>
 <tbody>
 <tr><td>Peripherals single-sourced in a portable C++ header; restricted Rust generates it later</td><td>3</td><td>Amends <a href="#decision-0017--cosim-execution-model">Decision 0017</a> Tier 3</td></tr>
-<tr><td>Keep dependent dispatches on Metal; merge the small kernels; no multi-threadgroup persistent kernel</td><td>4</td><td><a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026</a>, Accepted (partial)</td></tr>
+<tr><td>Keep dependent dispatches on Metal; merge the small kernels; no multi-threadgroup persistent kernel</td><td>4</td><td><a href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026</a>, Accepted</td></tr>
 <tr><td>Kernels specialised for timing and X-propagation</td><td>4</td><td><a href="#decision-0029--kernels-are-specialised-for-timing-and-x-propagation">Decision 0029</a>, Accepted</td></tr>
 <tr><td>Arrival times computed once, on the host</td><td>4</td><td><a href="#decision-0031--arrival-times-are-computed-once-on-the-host">Decision 0031</a>, Accepted</td></tr>
 <tr><td>A smaller script format, if the spike supports one</td><td>4</td><td>New record; amends <a href="#decision-0015--boomerang-execution-model-and-gpu-resource-mapping">Decision 0015</a></td></tr>
@@ -15912,6 +15974,28 @@ Record and replay is still useful for debugging.</li>
 <p>Generate machine code from the AIG with Cranelift, and run <code>jacquard sim</code> on it. Chunks, waking and clock domains work as in the spike.</p>
 <p><strong>Exit:</strong> outputs identical to the GPU’s on the regression designs, Rocket and NVDLA; speed within
 20% of the spike’s C++, and Gemmini built in under 5 seconds.</p>
+<p><strong>Built</strong> as <code>jacquard sim --backend cpu</code>. Output VCDs match Metal’s for all of the Rocket and NVDLA
+recordings and 9,000 cycles of Gemmini.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>µs per cycle, M4 Pro</th><th>Spike, C++</th><th><code>--backend cpu</code></th><th>Time to build the model</th></tr>
+</thead>
+<tbody>
+<tr><td>Rocket</td><td>1.63</td><td>1.64–1.75</td><td>0.21 s</td></tr>
+<tr><td>NVDLA</td><td>8.5</td><td>9.3–9.8</td><td>0.42 s</td></tr>
+<tr><td>Gemmini</td><td>8.2</td><td>8.8</td><td>1.1 s</td></tr>
+</tbody>
+</table>
+</div>
+<p>It differs from the spike in three ways:</p>
+<ul>
+<li>It uses Cranelift 0.124, the version Jacquard’s <code>synth</code> feature already brings in.</li>
+<li>It skips partitioning, which took far longer than building the model.</li>
+<li>Comparing the backends found two GPU bugs:
+<a href="https://github.com/gpu-eda/Jacquard/pull/283">assertions and <code>$display</code></a>, and
+<a href="https://github.com/gpu-eda/Jacquard/issues/284">outputs that feed a gated flop</a>.</li>
+</ul>
 <h3 id="phase-2--cosim"><a class="header" href="#phase-2--cosim">Phase 2 — <code>cosim</code></a></h3>
 <p>Drive the model with the existing schedule and host-side peripheral models.</p>
 <p><strong>Exit:</strong> the C64’s frame CRCs match, at 0.8 µs per edge or less on the M4 Pro. That is three times

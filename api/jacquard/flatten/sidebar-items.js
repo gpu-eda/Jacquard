@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["NUM_THREADS_V1"],"fn":["resolve_corner_index"],"struct":["FlattenedScriptV1"]};
+window.SIDEBAR_ITEMS = {"constant":["NUM_THREADS_V1"],"fn":["resolve_corner_index"],"struct":["FlattenedScriptV1"],"type":["AssertionPosition","DisplayPosition"]};

@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-83ae99de.js";
+            window.path_to_searchindex_js = "../searchindex-e59b3604.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-4e122a58.js"></script>
@@ -440,6 +440,22 @@ for both <code>sim</code> and <code>cosim</code>.</li>
 changed flops with two bit masks per state word when a run asks for violations.</p>
 <p><code>scripts/ci/kernel_variant_check.sh</code> checks on each GPU that the two versions agree on values, that a
 timing report changes nothing, and that the violations and arrival times are the expected ones.</p>
+<h2 id="the-compiled-cpu-backend"><a class="header" href="#the-compiled-cpu-backend">The compiled CPU backend</a></h2>
+<p><code>jacquard sim --backend cpu</code> doesn’t use the script. <code>src/compiled/</code> turns the AIG straight into
+machine code (<a href="decisions/0030-compiled-cpu-backend.html">Decision 0030</a>), so it needs no staging or
+partitioning. Its <code>FlattenedScriptV1</code> comes from <code>io_only</code> and holds only the places of inputs and
+outputs in the state buffer, which the VCD code shares with the GPU backends.</p>
+<ul>
+<li><strong>Chunks.</strong> <code>plan.rs</code> orders the gates depth first from the flops and cuts them into chunks of 200.
+A chunk runs only if one of its inputs changed. RAMs and output words are woken the same way.</li>
+<li><strong>Clock domains.</strong> An enable shared by 64 or more flops only decides when they update. It wakes no
+logic, so an idle clock edge is cheap.</li>
+<li><strong>Code.</strong> <code>codegen.rs</code> compiles each chunk with Cranelift, in parallel. <code>plan.rs</code> knows nothing about
+Cranelift, so another code generator could be added.</li>
+</ul>
+<p>It runs on one thread, in two states, without timing checks. Tests compare it with a plain AIG
+interpreter on random designs, and CI compares its VCDs with each GPU backend’s. A flop whose data
+input is constant 1 reads 1 after its first enabled edge, where the GPU script holds it at 0.</p>
 <h2 id="selective-x-propagation"><a class="header" href="#selective-x-propagation">Selective X-propagation</a></h2>
 <p>By default the engine is two-state: uninitialised DFF and SRAM outputs resolve to 0,
 which hides init bugs and causes false mismatches against four-state RTL simulators.
@@ -511,6 +527,7 @@ hypergraph partitioning, and the <code>FlattenedScriptV1</code> format.</li>
 X-propagation: partition-level four-state simulation behind <code>--xprop</code>.</li>
 <li><a href="decisions/0029-specialised-kernels-for-timing-and-x.html">Decision 0029</a> — kernels specialised for
 timing and X-propagation.</li>
+<li><a href="decisions/0030-compiled-cpu-backend.html">Decision 0030</a> — the CPU backend compiled from the AIG.</li>
 <li><a href="decisions/0031-arrival-times-computed-once.html">Decision 0031</a> — arrival times are computed on
 the host, which left X-propagation as the only switch.</li>
 </ul>

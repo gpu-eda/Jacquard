@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-83ae99de.js";
+            window.path_to_searchindex_js = "../searchindex-e59b3604.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-4e122a58.js"></script>
@@ -328,11 +328,18 @@ client, holds the design at one edge per dispatch for as long as it needs
 per-edge coupling. This is the <code>force_single_edge</code> path; it is correct but slow,
 and it is the exception, not the norm. The why, and the measured batch-utilisation
 that justifies the fixed size, are in <a href="decisions/0017-cosim-execution-model.html">Decision 0017</a>.</p>
+<p>On Metal, one kernel does everything between two edges of a batch, because each dependent
+dispatch costs about 1 µs. <code>gpu_between_edges</code> steps the memories, raster sinks, UARTs and bus
+trace for the edge that has just run, then writes the next edge’s inputs. It is compiled for each run
+without the peripherals that the run doesn’t have. The first edge of a batch gets its inputs from
+separate kernels, and the last one leaves the state for the CPU
+(<a href="decisions/0026-metal-cosim-dependent-dispatches.html">Decision 0026</a>). CUDA and HIP launch the small
+kernels separately.</p>
 <h2 id="skipped-edges"><a class="header" href="#skipped-edges">Skipped edges</a></h2>
 <p>In a design whose flops all use the rising edge, half of the scheduler edges change no
 flop. Cosim finds those edges at startup and doesn’t evaluate the design for them. The
-memory models and raster sinks still need the pins that settle on such an edge. The kernel
-<code>gpu_model_step</code> of the edge before evaluates the logic behind those pins from the new flop
+memory models and raster sinks still need the pins that settle on such an edge. The model
+step of the edge before evaluates the logic behind those pins from the new flop
 values, then steps each model once more. On the C64 that logic is 57 AND gates out of 26,423.</p>
 <p><code>src/sim/cosim/edge_skip.rs</code> holds the rules and builds the logic as a flat list of gates.
 <code>csrc/peripherals/output_cone.h</code> evaluates it on every backend. The first edge and the last
@@ -394,8 +401,7 @@ approach is <a href="decisions/0023-single-source-peripherals.html">Decision 002
 <p><a href="../raster-sinks.html">Raster sinks</a> follow the same pattern. <code>csrc/peripherals/raster_sink.h</code>
 assembles frames from a design’s pixel outputs into a ring of eight buffers per sink, and
 <code>src/sim/cosim/raster_sink.rs</code> hands finished frames to a socket and a log between batches.
-<code>gpu_model_step</code> runs the memories and the sinks in one dispatch, from
-<code>csrc/peripherals/model_step.h</code>.</p>
+<code>csrc/peripherals/model_step.h</code> steps the memories and the sinks together.</p>
 <p>With one source, cross-backend equivalence can’t catch a bug in the QSPI model.
 <code>src/testbench/qspi_differential.rs</code> checks it instead: it drives the host build
 and a protocol-level reference written separately in Rust with the same
@@ -510,9 +516,6 @@ configs, the interactive JTAG server, checkpoint and restore, skipped edges, and
 adaptive commit window replacing the fixed <code>BATCH_SIZE</code>, per-tap projection, a
 socket reactor, and a CPU→GPU input pipe. Proposed in
 <a href="decisions/0022-flow-controlled-io.html">Decision 0022</a>; nothing built.</li>
-<li><strong>Merging the small Metal kernels into one dispatch</strong>, so each edge has fewer
-dependent dispatches.
-<a href="decisions/0026-metal-cosim-dependent-dispatches.html">Decision 0026</a>.</li>
 <li><strong>Tier 3 single-source peripherals</strong> — one peripheral definition compiled to
 CPU and every GPU backend. <a href="decisions/0017-cosim-execution-model.html">Decision 0017</a>.</li>
 <li><strong>Bus trace beyond APB3</strong> — AHB-Lite/AHB5 decode and annotated-VCD output;
@@ -542,7 +545,7 @@ uses the scheduler’s edge timestamps as its injection point.</li>
 <li><a href="decisions/0022-flow-controlled-io.html">Decision 0022</a> — flow-controlled I/O (proposed;
 the future of the batch boundary).</li>
 <li><a href="decisions/0026-metal-cosim-dependent-dispatches.html">Decision 0026</a> — Metal keeps
-dependent dispatches rather than a persistent kernel.</li>
+dependent dispatches rather than a persistent kernel, and merges the small ones.</li>
 <li><a href="decisions/0028-skip-edges-that-change-no-flop.html">Decision 0028</a> — when cosim may skip
 an edge.</li>
 </ul>

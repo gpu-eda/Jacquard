@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-83ae99de.js";
+            window.path_to_searchindex_js = "searchindex-e59b3604.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-4e122a58.js"></script>
@@ -223,13 +223,16 @@ open /tmp/cosim.gputrace   # opens in Xcode's GPU debugger
 </div>
 <h2 id="how-it-works"><a class="header" href="#how-it-works">How it works</a></h2>
 <p>The Metal backend commits <strong>one command buffer per edge batch</strong>
-(<code>MetalSimulator::encode_and_commit_gpu_batch</code>). Each batch encodes, for
-every edge in it, the full per-edge dispatch chain, all in one serial compute
-encoder:</p>
-<pre><code>state_prep → apply_flash_din → simulate_v1_stage × N → flash_model_step → io_step → snapshot_copy
+(<code>MetalSimulator::encode_and_commit_gpu_batch</code>). Each batch encodes its whole
+dispatch chain in one serial compute encoder:</p>
+<pre><code>first edge's inputs:     state_prep → gpu_apply_flash_din
+every edge but the last: simulate_v1_stage × N → snapshot_copy → gpu_between_edges
+last edge:               simulate_v1_stage × N → snapshot_copy → gpu_model_step → gpu_io_step
 </code></pre>
-<p><code>io_step</code> is left out when no UART, Wishbone trace or bus trace is configured,
-and <code>snapshot_copy</code> when no consumer reads the per-edge snapshot ring.</p>
+<p><code>gpu_between_edges</code> steps the peripheral models for the edge that has just run
+and writes the next edge’s inputs. <code>gpu_io_step</code> is left out when no UART,
+Wishbone trace or bus trace is configured, and <code>snapshot_copy</code> when no consumer
+reads the per-edge snapshot ring.</p>
 <p>Capture brackets an <code>MTLCaptureManager</code> scope (destination
 <code>GpuTraceDocument</code>, scoped to the simulator’s command queue) around the
 window <code>[SKIP, SKIP + BATCHES)</code>:</p>

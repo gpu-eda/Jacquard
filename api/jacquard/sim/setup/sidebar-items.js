@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["build_netlist_and_aig","load_design","load_sdf_via_opensta_to_ir","load_timing_ir","resolve_netlist_input"],"struct":["DesignArgs","InputDispatch","LoadedDesign"]};
+window.SIDEBAR_ITEMS = {"fn":["build_netlist_and_aig","load_design","load_design_io_only","load_sdf_via_opensta_to_ir","load_timing_ir","resolve_netlist_input"],"struct":["DesignArgs","InputDispatch","LoadedDesign"]};

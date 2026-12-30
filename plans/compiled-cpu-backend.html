@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-83ae99de.js";
+            window.path_to_searchindex_js = "../searchindex-e59b3604.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-4e122a58.js"></script>
@@ -199,6 +199,28 @@ Record and replay is still useful for debugging.</li>
 <p>Generate machine code from the AIG with Cranelift, and run <code>jacquard sim</code> on it. Chunks, waking and clock domains work as in the spike.</p>
 <p><strong>Exit:</strong> outputs identical to the GPU’s on the regression designs, Rocket and NVDLA; speed within
 20% of the spike’s C++, and Gemmini built in under 5 seconds.</p>
+<p><strong>Built</strong> as <code>jacquard sim --backend cpu</code>. Output VCDs match Metal’s for all of the Rocket and NVDLA
+recordings and 9,000 cycles of Gemmini.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>µs per cycle, M4 Pro</th><th>Spike, C++</th><th><code>--backend cpu</code></th><th>Time to build the model</th></tr>
+</thead>
+<tbody>
+<tr><td>Rocket</td><td>1.63</td><td>1.64–1.75</td><td>0.21 s</td></tr>
+<tr><td>NVDLA</td><td>8.5</td><td>9.3–9.8</td><td>0.42 s</td></tr>
+<tr><td>Gemmini</td><td>8.2</td><td>8.8</td><td>1.1 s</td></tr>
+</tbody>
+</table>
+</div>
+<p>It differs from the spike in three ways:</p>
+<ul>
+<li>It uses Cranelift 0.124, the version Jacquard’s <code>synth</code> feature already brings in.</li>
+<li>It skips partitioning, which took far longer than building the model.</li>
+<li>Comparing the backends found two GPU bugs:
+<a href="https://github.com/gpu-eda/Jacquard/pull/283">assertions and <code>$display</code></a>, and
+<a href="https://github.com/gpu-eda/Jacquard/issues/284">outputs that feed a gated flop</a>.</li>
+</ul>
 <h3 id="phase-2--cosim"><a class="header" href="#phase-2--cosim">Phase 2 — <code>cosim</code></a></h3>
 <p>Drive the model with the existing schedule and host-side peripheral models.</p>
 <p><strong>Exit:</strong> the C64’s frame CRCs match, at 0.8 µs per edge or less on the M4 Pro. That is three times

@@ -36,7 +36,7 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-83ae99de.js";
+            window.path_to_searchindex_js = "../../searchindex-e59b3604.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-4e122a58.js"></script>
@@ -179,7 +179,7 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="decision-0026--metal-cosim-keeps-per-stage-dispatches"><a class="header" href="#decision-0026--metal-cosim-keeps-per-stage-dispatches">Decision 0026 — Metal cosim keeps per-stage dispatches</a></h1>
-<p><strong>Status:</strong> Accepted (partial)</p>
+<p><strong>Status:</strong> Accepted</p>
 <p><strong>Current architecture:</strong> <a href="../cosim-runtime.html#batch-dispatch">Cosim runtime</a>.</p>
 <p><strong>Relates to:</strong> <a href="0017-cosim-execution-model.html">Decision 0017</a> (this record keeps
 its per-edge sequence of dependent kernels and plans to shorten it).</p>
@@ -270,8 +270,13 @@ per dispatch as one encoder each.</li>
 <ul>
 <li><strong>Implemented:</strong> the dependent dispatches, in <code>encode_and_commit_gpu_batch</code>
 (<code>src/sim/cosim/metal.rs</code>).</li>
-<li><strong>Not built:</strong> merging the small kernels, which is Phase 4 of the
-<a href="../../plans/small-design-cosim-throughput.html">throughput plan</a>.</li>
+<li><strong>Implemented 2026-12-29:</strong> the merged kernel, <code>gpu_between_edges</code> in <code>csrc/kernel_v1.metal</code>,
+UART and bus trace included. The last edge of a batch keeps the separate kernels, because
+the CPU can change the state before the next one.</li>
+<li><strong>Learned in building it:</strong> merged with the UART, bus-trace and raster code always present, it was
+0.6 µs per edge slower than the separate kernels on an M2. So it is compiled for each run
+without the peripherals that the run doesn’t use. The
+<a href="../../plans/small-design-cosim-throughput.html">throughput plan</a> has the measurements.</li>
 </ul>
 
                     </main>
