@@ -52,7 +52,8 @@ cargo bench --bench event_buffer
 ## CI Benchmarks
 
 The GitHub Actions workflow runs:
-- Event buffer micro-benchmarks on every push
-- Metal simulation timing on macOS runners (with timing report)
+- Event buffer and X-propagation micro-benchmarks
+- [Rocket](rocket/), against `main`'s build on every pull request, and against Verilator after a merge.
+  [The results](https://gpu-eda.github.io/Jacquard/benchmarks.html) are in the docs.
 
-See `.github/workflows/ci.yml` for details.
+See `.github/workflows/test.yml` for details.

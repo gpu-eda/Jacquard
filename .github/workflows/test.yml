@@ -293,6 +293,108 @@ jobs:
           name: benchmark-results
           path: benchmark_results.txt
 
+  # Times this build against main's on the same machine. Wrong outputs fail the job,
+  # and a slowdown gives a warning. See docs/benchmarks.md.
+  rocket:
+    if: always() && inputs.code == 'true'
+    name: Rocket Benchmark
+    runs-on: macos-latest-xlarge
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Gate on the build
+        if: inputs.build_result != 'success'
+        run: |
+          echo "build did not succeed (result: ${{ inputs.build_result }})" >&2
+          exit 1
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+      - name: Install runtime libs (libomp/libc++ for the prebuilt Metal binary)
+        uses: ./.github/actions/setup-metal
+        with:
+          runtime-only: "true"
+      - name: Download jacquard (Metal)
+        uses: ./.github/actions/download-jacquard
+        with:
+          backend: metal
+      # Compressed by actions/cache: 345 MB of text takes about 10 MB of the budget.
+      - name: Cache the netlist and stimulus
+        id: inputs
+        uses: actions/cache@v5
+        with:
+          path: |
+            rocket-data/rocketAIG.gv
+            rocket-data/rocket.vcd
+          key: rocket-inputs-${{ hashFiles('benchmarks/rocket/prepare.py') }}
+      - name: Prepare the netlist and stimulus
+        run: python3 benchmarks/rocket/prepare.py rocket-data
+      - name: Get main's build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A docs-only push has no build, and old builds expire, so look back for one.
+          for run in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main \
+              --event push --status success --limit 20 --json databaseId --jq '.[].databaseId'); do
+            if gh run download "$run" --repo "$GITHUB_REPOSITORY" --name jacquard-metal --dir baseline; then
+              chmod +x baseline/jacquard
+              echo "comparing with run $run"
+              exit 0
+            fi
+          done
+          echo "::notice::main's build isn't available, so there is nothing to compare with"
+      # Verilator doesn't depend on our code, so it only runs for the published results.
+      - name: Install Verilator
+        if: github.event_name == 'push'
+        id: verilator
+        run: |
+          brew install verilator
+          echo "version=$(verilator --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      - name: Cache the Verilator builds
+        if: github.event_name == 'push'
+        uses: actions/cache@v5
+        with:
+          path: rocket-data/verilator-*
+          key: rocket-verilator-${{ steps.verilator.outputs.version }}-${{ hashFiles('benchmarks/rocket/*') }}
+      - name: Build Rocket with Verilator
+        if: github.event_name == 'push'
+        run: bash benchmarks/rocket/build_verilator.sh rocket-data 1 4
+      - name: Run the benchmark
+        run: |
+          args=(--machine "$(sysctl -n machdep.cpu.brand_string)" --commit "$GITHUB_SHA")
+          if [ -x baseline/jacquard ]; then args+=(--baseline baseline/jacquard); fi
+          if [ "$GITHUB_EVENT_NAME" = push ]; then args+=(--verilator 1 4); fi
+          python3 benchmarks/rocket/run.py rocket-data --jacquard target/release/jacquard \
+            --json rocket.json --summary "$GITHUB_STEP_SUMMARY" "${args[@]}"
+      - name: Upload the results
+        uses: actions/upload-artifact@v7
+        with:
+          name: rocket-benchmark
+          path: rocket.json
+
+  # Adds main's results to the history that docs/benchmarks.md shows.
+  rocket-publish:
+    needs: rocket
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: Publish the Rocket Benchmark
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+      - name: Download the results
+        uses: actions/download-artifact@v8
+        with:
+          name: rocket-benchmark
+      - name: Add them to the history on gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 benchmarks/rocket/publish.py rocket.json
+
   # ── GPU test jobs (consume prebuilt artifacts; GitHub-hosted GPU runners) ───
 
   metal:

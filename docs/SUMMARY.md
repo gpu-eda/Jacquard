@@ -9,6 +9,7 @@
 - [Synthesis Flow](synthesis-flow.md)
 - [Testbench Interop](interop.md)
 - [Why Jacquard](why-jacquard.md)
+- [Benchmarks](benchmarks.md)
 - [Timing Correctness Requirements](timing-correctness.md)
 - [Timing Simulation](timing-simulation.md)
 - [Timing Violations](timing-violations.md)

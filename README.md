@@ -14,7 +14,7 @@
   </tr>
 </table>
 
-Jacquard is a GPU-accelerated RTL logic simulator. Like a Jacquard loom weaving patterns from punched cards, Jacquard maps gate-level netlists onto a virtual manycore Boolean processor and executes them on GPUs, delivering 5-40X speedup over CPU-based RTL simulators.
+Jacquard is a GPU-accelerated RTL logic simulator. Like a Jacquard loom weaving patterns from punched cards, Jacquard maps gate-level netlists onto a virtual manycore Boolean processor and executes them on GPUs. It can also compile a design to run on a CPU, which is often faster for small or mostly idle ones. The [benchmarks](https://gpu-eda.github.io/Jacquard/benchmarks.html) compare both with Verilator.
 
 Jacquard builds on the excellent [GEM](https://github.com/NVlabs/GEM) research by Zizheng Guo, Yanqing Zhang, Runsheng Wang, Yibo Lin, and Haoxing Ren at NVIDIA Research and extends their work to a workhorse simulator for ASIC design:
 
@@ -162,6 +162,9 @@ Netlist syntax and SystemVerilog/SVA status:
 Pre-synthesized benchmark designs are in `benchmarks/dataset/` (git submodule). See [benchmarks/README.md](benchmarks/README.md) for instructions.
 
 Available designs: NVDLA, Rocket, Gemmini.
+
+CI times Rocket against Verilator after every merge. The
+[results](https://gpu-eda.github.io/Jacquard/benchmarks.html) are in the docs.
 
 ## Development
 

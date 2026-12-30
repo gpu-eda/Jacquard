@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-GEM (GPU-accelerated Emulator-inspired RTL simulation) is a GPU-accelerated RTL logic simulator originally developed by NVIDIA Research. It works like an FPGA-based RTL emulator: it synthesizes designs into an and-inverter graph (AIG), maps them to a virtual manycore Boolean processor, then emulates on GPUs for 5-40X speedup over CPU-based simulators.
+GEM (GPU-accelerated Emulator-inspired RTL simulation) is a GPU-accelerated RTL logic simulator originally developed by NVIDIA Research. It works like an FPGA-based RTL emulator: it synthesizes designs into an and-inverter graph (AIG), maps them to a virtual manycore Boolean processor, then emulates on GPUs. See `docs/benchmarks.md` for how it compares with Verilator.
 
 Supports three GPU backends: **CUDA** (NVIDIA GPUs), **HIP** (AMD GPUs via ROCm), and **Metal** (Apple Silicon Macs).
 
