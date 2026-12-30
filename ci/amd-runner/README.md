@@ -37,6 +37,43 @@ in `/etc/amd-runner/env` (same format as the Blackwell runner's). It passes the
 GPU through with `--device /dev/kfd`, the DRI render and card nodes, and their
 numeric groups, and runs with `seccomp=unconfined`, which ROCm needs.
 
+## Lost updates
+
+**This GPU sometimes loses writes when the host's CPUs are all busy.** A kernel
+launch then misses what the launch before it wrote, or the host copies memory from
+before the last launch. HIP results are wrong when that happens, and CI fails now
+and then ([#287](https://github.com/gpu-eda/Jacquard/issues/287)).
+
+It isn't caused by Jacquard. [`lost_updates.hip.cpp`](lost_updates.hip.cpp) is a
+standalone HIP program that shows it. Each run below makes 8,000 launches, with
+16 busy loops running on the 12-CPU host:
+
+| Where the busy loops may run | Runs with a lost or late write |
+|---|---|
+| Any CPU | 17 of 200 |
+| Any CPU but 5 and 11, one physical core | 1 of 200 |
+| The same, with the test kept off that core too | 28 of 200 |
+| Any CPU, but limited to 10 CPUs' worth of time | 28 of 80 |
+
+A few runs with no loops, and with 11, had no failures. So the Blackwell runner, on the same
+host, is kept off that core by `--cpuset-cpus`. That makes the failures much rarer,
+but doesn't rule them out.
+
+None of these prevents it: waiting after every launch, `AMD_SERIALIZE_KERNEL=3`,
+`AMD_SERIALIZE_COPY=3`, or code built for `gfx1036` and run without the override.
+The cause isn't known. This GPU isn't on ROCm's supported list, and no other AMD
+GPU has been tested.
+
+Run the test again after a kernel, driver or ROCm update, with the CPUs loaded and no
+CI job running. With this directory mounted at `/hip` in an `amd-runner` container
+that has the GPU:
+
+```sh
+cd /tmp && hipcc -O2 --offload-arch=gfx1030 -x hip /hip/lost_updates.hip.cpp -o lost_updates
+for i in $(seq 16); do timeout 60 sh -c 'while :; do :; done' & done
+./lost_updates 100
+```
+
 ## Host hygiene
 
 [`../runner-host/`](../runner-host/) holds the weekly Docker prune that runs on

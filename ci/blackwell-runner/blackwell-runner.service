@@ -28,8 +28,11 @@ StartLimitIntervalSec=0
 EnvironmentFile=/etc/blackwell-runner/env
 # Pre-pull/build is done out of band (docker build -t blackwell-runner:latest …).
 ExecStartPre=-/usr/bin/docker rm -f blackwell-runner
+# Leave physical core 5 (CPUs 5 and 11) to the AMD runner on this host. Its GPU loses
+# updates when its job has to compete for a CPU: see ci/amd-runner/README.md.
 ExecStart=/usr/bin/docker run --rm --name blackwell-runner \
     --gpus all \
+    --cpuset-cpus=0-4,6-10 \
     --pull never \
     -e RUNNER_PAT \
     -e GH_OWNER \
