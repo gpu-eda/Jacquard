@@ -57,6 +57,38 @@ prompt, 281.8 million edges, all 111 frames have the CRCs that Metal gave. That 
 seconds on the M2, at 0.9 µs per edge with a CI job alongside, against about two hours on the M4 Pro's
 GPU.
 
+### Phase 3a — chunk size to suit the design
+
+A chunk is 200 gates today. Each chunk loads its inputs from memory, stores what later chunks need, and checks
+whether those values changed. Small chunks let an idle design skip more. On a busy design they skip little, and the
+loads, stores and checks are a cost.
+
+Two designs from [LogikBench](https://github.com/zeroasiccorp/logikbench), fed random data on every cycle, show it.
+These are µs per cycle on the M4 Pro, on one thread, each the fastest of several runs:
+
+| Gates per chunk | `fft`, 61,000 cells | `sha256`, 19,000 cells | Rocket |
+|---|---|---|---|
+| 50 | 64 | 8.7 | 1.6 |
+| 200 | 43 | 5.8 | 1.7 |
+| 600 | 32 | 5.4 | 2.2 |
+| 2,000 | 26 | 4.7 | 3.8 |
+| 6,000 | 23 | 6.8 | 6.2 |
+| 20,000 | 23 | 4.1 | 17 |
+| Verilator on the same netlist | 25 | 1.4 | about 106, on another machine |
+
+With large chunks, `fft` goes from 1.7 times slower than Verilator to slightly faster. The outputs match the RTL at
+200 gates and at the largest sizes. Rocket needs small chunks, so no fixed size suits every design.
+
+- Start with small chunks and count how often each runs. After some cycles, merge neighbours that nearly always run
+  together, and compile those again. A design can then have large chunks in its busy parts only.
+- Keep the counts out of the generated code, so that an idle design pays nothing for them.
+- Compiling again takes time. Do it once, and only on runs long enough to repay it.
+
+**Exit:** `fft` no slower than Verilator on one thread; Rocket and the C64 no slower than now; the same outputs.
+
+This comes before X and timing because it is small, and because it changes what a chunk is. X and timing code are
+generated for each chunk, so their costs are only worth measuring afterwards.
+
 ### Phase 3 — X and timing
 
 - X as a compile-time variant. The spike built X only through C++, so measure it with Cranelift first.
@@ -69,14 +101,17 @@ each on the C64 recorded here.
 
 ### Phase 4 — busy designs
 
-The spike's code is slower than Verilator's when everything is active.
+Phase 3a deals with the largest cost. `sha256` stays about three times slower than Verilator even with large chunks,
+and the reason isn't known yet.
 
-- Recover XOR and multiplexer operations from the AIG.
+- Profile `sha256` first.
+- Recover XOR and multiplexer operations from the AIG. This is worth less than expected: a count of the simple cases
+  finds 8% fewer operations on `fft`, 15% on `sha256` and 19% on Rocket.
 - Lay out state so that a chunk's values sit together.
 - Run islands on several threads.
 
-**Exit:** no slower than one-thread Verilator on Rocket with every chunk running, or a recorded reason
-why not.
+**Exit:** no slower than one-thread Verilator on `sha256`, and on Rocket with every chunk running, or a
+recorded reason why not.
 
 ### Later
 
@@ -86,7 +121,7 @@ why not.
 
 ## Risks
 
-- **Activity.** Every measured workload was quiet. Find a busy one before Phase 4, because that
-  decides how much Phase 4 matters.
+- **Activity.** Rocket, NVDLA, Gemmini and the C64 are mostly quiet. `fft` and `sha256` are fully busy, but random data
+  on every cycle is an extreme too. Real workloads lie between, and none of those has been measured.
 - **Cranelift is unproven here beyond two-state on Apple silicon.** Check X, 128-bit words and x86 early.
 - **Two engines.** Each feature needs an equivalence test, or they will drift apart.
