@@ -3,19 +3,19 @@
 use opensta_to_ir::dump::{parse_dump, DumpRecord, Edge, Origin};
 
 const MINIMAL_DUMP: &str = "\
-# format-version: 1
+# format-version: 2
 # generator-tool: opensta-to-ir 0.1.0
 # generator-opensta: OpenSTA fake-version
 # input-files: a.lib, b.v
 CORNER\t0\ttt_25C_1v80\ttt\t1.80\t25.0
-ARC\tu1\tA\tY\t0\t100.0\t120.0\t140.0\t110.0\t130.0\t150.0\t\tAsserted
+ARC\tu1\tA\tY\t0\t100.0\t120.0\t140.0\t110.0\t130.0\t150.0\tPositive\t\tAsserted
 # end
 ";
 
 #[test]
 fn minimal_dump_parses() {
     let doc = parse_dump(MINIMAL_DUMP).expect("parses");
-    assert_eq!(doc.header.format_version, 1);
+    assert_eq!(doc.header.format_version, 2);
     assert_eq!(doc.header.generator_tool, "opensta-to-ir 0.1.0");
     assert_eq!(doc.header.input_files, vec!["a.lib", "b.v"]);
     assert_eq!(doc.records.len(), 2);
@@ -68,7 +68,7 @@ CORNER\t0\tdefault\ttt\t1.0\t25.0
 #[test]
 fn missing_end_marker_fails() {
     let dump = "\
-# format-version: 1
+# format-version: 2
 CORNER\t0\tdefault\ttt\t1.0\t25.0
 ";
     let err = parse_dump(dump).expect_err("missing # end");
@@ -78,7 +78,7 @@ CORNER\t0\tdefault\ttt\t1.0\t25.0
 #[test]
 fn unknown_record_kind_fails() {
     let dump = "\
-# format-version: 1
+# format-version: 2
 WIDGET\tfoo
 # end
 ";
@@ -88,21 +88,21 @@ WIDGET\tfoo
 
 #[test]
 fn arc_wrong_field_count_fails() {
-    // ARC requires 12 fields after the kind; supply 11.
+    // ARC requires 13 fields after the kind; supply 12.
     let dump = "\
-# format-version: 1
-ARC\tu1\tA\tY\t0\t100.0\t120.0\t140.0\t110.0\t130.0\t150.0\tAsserted
+# format-version: 2
+ARC\tu1\tA\tY\t0\t100.0\t120.0\t140.0\t110.0\t130.0\t150.0\tPositive\tAsserted
 # end
 ";
     let err = parse_dump(dump).expect_err("wrong field count");
-    assert!(err.message.contains("expected 12"), "got: {err}");
+    assert!(err.message.contains("expected 13"), "got: {err}");
 }
 
 #[test]
 fn unknown_origin_fails() {
     let dump = "\
-# format-version: 1
-ARC\tu1\tA\tY\t0\t1.0\t2.0\t3.0\t4.0\t5.0\t6.0\t\tBogus
+# format-version: 2
+ARC\tu1\tA\tY\t0\t1.0\t2.0\t3.0\t4.0\t5.0\t6.0\tPositive\t\tBogus
 # end
 ";
     let err = parse_dump(dump).expect_err("unknown origin");
@@ -112,9 +112,9 @@ ARC\tu1\tA\tY\t0\t1.0\t2.0\t3.0\t4.0\t5.0\t6.0\t\tBogus
 #[test]
 fn interconnect_and_setup_hold_records_parse() {
     let dump = "\
-# format-version: 1
+# format-version: 2
 CORNER\t0\tdefault\ttt\t1.0\t25.0
-INTERCONNECT\tnet1\tu1/Y\tu2/A\t0\t10.0\t12.0\t15.0\tComputed
+INTERCONNECT\tnet1\tu1/Y\tu2/A\t0\t10.0\t15.0\t10.0\t15.0\tComputed
 SETUP_HOLD\tu3\tD\tCLK\tPosedge\t0\t80.0\t80.0\t80.0\t20.0\t20.0\t20.0\t\tAsserted
 # end
 ";
@@ -138,7 +138,7 @@ SETUP_HOLD\tu3\tD\tCLK\tPosedge\t0\t80.0\t80.0\t80.0\t20.0\t20.0\t20.0\t\tAssert
 #[test]
 fn clock_arrival_record_parses() {
     let dump = "\
-# format-version: 1
+# format-version: 2
 CORNER\t0\tdefault\ttt\t1.0\t25.0
 CLOCK_ARRIVAL\tu_dff_0\tCLK\t0\t180.0\t195.0\t210.0\tComputed
 # end
@@ -161,7 +161,7 @@ CLOCK_ARRIVAL\tu_dff_0\tCLK\t0\t180.0\t195.0\t210.0\tComputed
 fn clock_arrival_wrong_field_count_fails() {
     // CLOCK_ARRIVAL requires 7 fields after the kind; supply 6.
     let dump = "\
-# format-version: 1
+# format-version: 2
 CLOCK_ARRIVAL\tu_dff_0\tCLK\t0\t180.0\t195.0\tComputed
 # end
 ";
@@ -172,10 +172,10 @@ CLOCK_ARRIVAL\tu_dff_0\tCLK\t0\t180.0\t195.0\tComputed
 #[test]
 fn empty_input_files_list_is_empty_vec() {
     let dump = "\
-# format-version: 1
+# format-version: 2
 # input-files:
 CORNER\t0\tdefault\ttt\t1.0\t25.0
-ARC\tu1\tA\tY\t0\t1.0\t2.0\t3.0\t4.0\t5.0\t6.0\t\tAsserted
+ARC\tu1\tA\tY\t0\t1.0\t2.0\t3.0\t4.0\t5.0\t6.0\tPositive\t\tAsserted
 # end
 ";
     let doc = parse_dump(dump).expect("parses");

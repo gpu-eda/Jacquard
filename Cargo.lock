@@ -1886,6 +1886,7 @@ dependencies = [
  "clap",
  "flatbuffers",
  "indexmap 2.14.0",
+ "sha2",
  "tempfile",
  "timing-ir",
 ]

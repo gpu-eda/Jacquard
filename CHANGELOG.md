@@ -27,6 +27,10 @@ the public contracts in `docs/release-process.md` follow stricter rules).
   the checkpoint edge on. On a resumed run, `--max-clock-edges` is the absolute
   edge to stop at. See `docs/checkpoints.md`.
 
+- **Out-of-date timing IR files can be refreshed.** `opensta-to-ir` now records the inputs of each
+  conversion, and `opensta-to-ir --refresh <file>` runs it again. It leaves the file alone if an input
+  is missing or has changed. Older files have no record, so convert those once more by hand.
+
 ### Performance
 
 - **Runs without timing or X-propagation no longer pay for them.** The simulation kernel is now
@@ -52,6 +56,11 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Fixed
 
+- **Rising and falling delays are told apart.** Each path used to take the slower edge of every gate,
+  so long paths looked slower than they are. On the MCU SoC at 25 ns, Jacquard now fails the same 75
+  flops as OpenSTA instead of about 1,280, and its boot reports 1,819 setup violations instead of
+  27,989 ([#256](https://github.com/gpu-eda/Jacquard/issues/256)). This needs a timing IR file from
+  this version, whose schema is 0.3.0. Older files still load, with a warning. See Decision 0032.
 - **Timed cosim VCDs keep their timestamps in order.** A change that settled after the next clock
   edge used to be written after that edge's changes, which made the file invalid.
 - **Setup violations on long paths are reported.** The kernel forgot arrival times at every

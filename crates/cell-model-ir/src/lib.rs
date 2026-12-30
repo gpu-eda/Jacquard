@@ -79,8 +79,9 @@ pub const SCHEMA_MAJOR: u16 = 0;
 /// alongside the C1 L1+L2 fields, which are unchanged. `3` adds the C4
 /// [`Sequential::clear_preset`] tie-break ([`ClearPreset`]) capturing the
 /// state when async clear and preset are asserted simultaneously — additive,
-/// `skip_serializing_if` absent, so `2`-era documents still read back.
-pub const SCHEMA_MINOR: u16 = 3;
+/// `skip_serializing_if` absent, so `2`-era documents still read back. `4` adds
+/// [`DelayArc::sense`].
+pub const SCHEMA_MINOR: u16 = 4;
 
 /// A whole library's worth of per-cell-type facts: one descriptor per library.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -639,6 +640,41 @@ pub struct DelayArc {
     pub rise: Vec<TimingValue>,
     /// Per-corner falling-output delay (`cell_fall`).
     pub fall: Vec<TimingValue>,
+    /// Which output edge an input edge causes (`timing_sense`).
+    #[serde(default, skip_serializing_if = "ArcSense::is_either")]
+    pub sense: ArcSense,
+}
+
+/// Which output edge an input edge causes. `Either` is Liberty's `non_unate`,
+/// and also stands for a library that doesn't say.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArcSense {
+    /// A rising input makes the output rise.
+    Positive,
+    /// A rising input makes the output fall.
+    Negative,
+    /// Either input edge can cause either output edge.
+    #[default]
+    Either,
+}
+
+impl ArcSense {
+    fn is_either(&self) -> bool {
+        *self == Self::Either
+    }
+
+    /// The sense of a Liberty `timing()` group, from its `timing_sense` and
+    /// `timing_type`. Enabling a three-state output can move it either way,
+    /// whatever the sense given. The sense may still have its quotes.
+    pub fn from_liberty(timing_sense: Option<&str>, timing_type: Option<&str>) -> Self {
+        match (timing_type, timing_sense.map(|s| s.trim_matches('"'))) {
+            (Some("three_state_enable" | "three_state_disable"), _) => Self::Either,
+            (_, Some("positive_unate")) => Self::Positive,
+            (_, Some("negative_unate")) => Self::Negative,
+            _ => Self::Either,
+        }
+    }
 }
 
 /// Whether a [`DelayArc`] is combinational or a sequential clock→output delay.
@@ -859,6 +895,7 @@ mod tests {
                 kind: DelayKind::ClockToOutput,
                 rise: per_corner(120.0),
                 fall: per_corner(130.0),
+                sense: ArcSense::Positive,
             }],
             constraints: vec![
                 ConstraintArc {

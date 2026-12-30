@@ -218,8 +218,8 @@ To see the failing path gate by gate, ask OpenSTA for it with the same netlist, 
 report_checks -path_delay max -to dff_name/D -format full_clock_expanded
 ```
 
-Use `-path_delay min` for hold. Jacquard's setup slack can be lower than OpenSTA's, because Jacquard
-doesn't tell rising delays from falling ones. OpenSTA's is the one to trust.
+Use `-path_delay min` for hold. Jacquard's slack can be lower than OpenSTA's on paths through muxes and
+XORs, and on any path if the timing IR is out of date. OpenSTA's is the one to trust.
 
 ## Common Scenarios
 

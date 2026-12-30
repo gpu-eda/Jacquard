@@ -54,6 +54,7 @@ fn roundtrip_minimal_ir() {
             fall_delay: Some(fall_delay),
             condition: Some(condition),
             provenance: Some(provenance),
+            ..Default::default()
         },
     );
     let arcs_vec = builder.create_vector(&[arc]);
@@ -78,6 +79,7 @@ fn roundtrip_minimal_ir() {
             generator_tool: Some(generator_tool),
             generator_version: Some(generator_version),
             input_files: Some(input_files_vec),
+            ..Default::default()
         },
     );
     finish_timing_ir_buffer(&mut builder, ir);

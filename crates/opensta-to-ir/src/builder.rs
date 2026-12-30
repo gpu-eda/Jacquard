@@ -7,9 +7,10 @@
 use flatbuffers::{FlatBufferBuilder, WIPOffset};
 use timing_ir as ir;
 
+use crate::conversion::Conversion;
 use crate::dump::{
     ArcRecord, ClockArrivalRecord, CornerRecord, DumpDocument, DumpRecord, Edge,
-    InterconnectRecord, Origin, SetupHoldRecord,
+    InterconnectRecord, Origin, Sense, SetupHoldRecord,
 };
 
 /// Counts of records seen during build, useful for the WS5
@@ -27,8 +28,13 @@ pub struct BuildStats {
 /// Build a finished IR buffer from a parsed dump document.
 ///
 /// `generator_version` is the `opensta-to-ir` crate version (typically
-/// `env!("CARGO_PKG_VERSION")` from the binary's `main.rs`).
-pub fn build_ir(doc: &DumpDocument, generator_version: &str) -> (Vec<u8>, BuildStats) {
+/// `env!("CARGO_PKG_VERSION")` from the binary's `main.rs`). `conversion` records
+/// how the dump was made, if it can be made again.
+pub fn build_ir(
+    doc: &DumpDocument,
+    generator_version: &str,
+    conversion: Option<&Conversion>,
+) -> (Vec<u8>, BuildStats) {
     let mut b = FlatBufferBuilder::with_capacity(4096);
     let mut stats = BuildStats::default();
 
@@ -147,12 +153,13 @@ pub fn build_ir(doc: &DumpDocument, generator_version: &str) -> (Vec<u8>, BuildS
 
     let generator_tool = b.create_string(&format!("opensta-to-ir {generator_version}"));
     let generator_version_str = b.create_string(generator_version);
-    let input_file_strs: Vec<_> = doc
-        .header
-        .input_files
-        .iter()
-        .map(|s| b.create_string(s))
-        .collect();
+    // The recorded paths don't depend on where the conversion ran.
+    let input_files: Vec<String> = match conversion {
+        Some(c) => c.inputs.iter().map(|i| path_string(&i.path)).collect(),
+        None => doc.header.input_files.clone(),
+    };
+    let input_file_strs: Vec<_> = input_files.iter().map(|s| b.create_string(s)).collect();
+    let conversion = conversion.map(|c| build_conversion(&mut b, c));
     let input_files_vec = b.create_vector(&input_file_strs);
 
     let schema_version =
@@ -171,11 +178,49 @@ pub fn build_ir(doc: &DumpDocument, generator_version: &str) -> (Vec<u8>, BuildS
             generator_tool: Some(generator_tool),
             generator_version: Some(generator_version_str),
             input_files: Some(input_files_vec),
+            conversion,
         },
     );
     ir::finish_timing_ir_buffer(&mut b, root);
 
     (b.finished_data().to_vec(), stats)
+}
+
+fn path_string(path: &std::path::Path) -> String {
+    path.display().to_string()
+}
+
+fn build_conversion<'a>(
+    b: &mut FlatBufferBuilder<'a>,
+    conversion: &Conversion,
+) -> WIPOffset<ir::Conversion<'a>> {
+    let inputs: Vec<_> = conversion
+        .inputs
+        .iter()
+        .map(|input| {
+            let path = b.create_string(&path_string(&input.path));
+            let corner = b.create_string(&input.corner);
+            let sha256 = b.create_string(&input.sha256);
+            ir::InputFile::create(
+                b,
+                &ir::InputFileArgs {
+                    path: Some(path),
+                    role: input.role,
+                    corner: Some(corner),
+                    sha256: Some(sha256),
+                },
+            )
+        })
+        .collect();
+    let inputs = b.create_vector(&inputs);
+    let top = b.create_string(&conversion.top);
+    ir::Conversion::create(
+        b,
+        &ir::ConversionArgs {
+            top: Some(top),
+            inputs: Some(inputs),
+        },
+    )
 }
 
 fn build_arc<'a>(
@@ -201,6 +246,14 @@ fn build_arc<'a>(
 
     let provenance = build_provenance(b, head.origin);
 
+    // Corners normally agree. If they don't, no single sense covers them all.
+    let sense = match head.sense {
+        _ if arcs.iter().any(|a| a.sense != head.sense) => ir::ArcSense::Either,
+        Sense::Positive => ir::ArcSense::Positive,
+        Sense::Negative => ir::ArcSense::Negative,
+        Sense::Either => ir::ArcSense::Either,
+    };
+
     ir::TimingArc::create(
         b,
         &ir::TimingArcArgs {
@@ -211,6 +264,7 @@ fn build_arc<'a>(
             fall_delay: Some(fall_vec),
             condition: Some(condition),
             provenance: Some(provenance),
+            sense,
         },
     )
 }
@@ -224,11 +278,23 @@ fn build_interconnect<'a>(
     let from_pin = b.create_string(&head.from_pin);
     let to_pin = b.create_string(&head.to_pin);
 
-    let delay: Vec<_> = ics
+    let mut delays = |range: fn(&InterconnectRecord) -> (f64, f64)| {
+        let values: Vec<_> = ics
+            .iter()
+            .map(|ic| {
+                let (min, max) = range(ic);
+                ir::TimingValue::new(ic.corner_index, min, (min + max) / 2.0, max)
+            })
+            .collect();
+        b.create_vector(&values)
+    };
+    let delay_vec = delays(|ic| (ic.rise_min.min(ic.fall_min), ic.rise_max.max(ic.fall_max)));
+    // Most wires have one delay for both edges, and `delay` already gives it.
+    let differs = ics
         .iter()
-        .map(|ic| ir::TimingValue::new(ic.corner_index, ic.min, ic.typ, ic.max))
-        .collect();
-    let delay_vec = b.create_vector(&delay);
+        .any(|ic| (ic.rise_min, ic.rise_max) != (ic.fall_min, ic.fall_max));
+    let rise_delay = differs.then(|| delays(|ic| (ic.rise_min, ic.rise_max)));
+    let fall_delay = differs.then(|| delays(|ic| (ic.fall_min, ic.fall_max)));
 
     let provenance = build_provenance(b, head.origin);
 
@@ -240,6 +306,8 @@ fn build_interconnect<'a>(
             to_pin: Some(to_pin),
             delay: Some(delay_vec),
             provenance: Some(provenance),
+            rise_delay,
+            fall_delay,
         },
     )
 }

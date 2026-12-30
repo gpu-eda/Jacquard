@@ -215,8 +215,14 @@ impl CornerSpec {
     /// internal subprocess in `src/sim/setup.rs`. Process / voltage /
     /// temperature default to `tt / 1.0V / 25C`.
     pub fn single_default(liberty: Vec<PathBuf>) -> Self {
+        Self::named("default", liberty)
+    }
+
+    /// A corner with the default process, voltage and temperature, which
+    /// `--liberty` has no way to set.
+    pub fn named(name: &str, liberty: Vec<PathBuf>) -> Self {
         Self {
-            name: "default".to_string(),
+            name: name.to_string(),
             process: "tt".to_string(),
             voltage: 1.0,
             temperature: 25.0,

@@ -188,9 +188,8 @@ the time goes on four designs:
    - Arrivals are computed on the netlist, not the AIG. An AIG node carries the delay of every buffer
      folded into it, whichever branch the buffer is on, and hold checks need the branch.
    - Launch and capture both use the flop's own clock arrival.
-   - Rise and fall aren't told apart, so setup is pessimistic on long paths. On the MCU SoC at 25 ns,
-     OpenSTA finds 76 failing flops and Jacquard 1,278. Splitting them is
-     [#256](https://github.com/gpu-eda/Jacquard/issues/256).
+   - Rise and fall weren't told apart, so setup was pessimistic on long paths. The
+     [rise and fall plan](rise-fall-timing.md) fixed that.
    - Paths between clock edges get a whole period, so setup violations on them are missed.
    - Cosim had never reported its violations, so it no longer sends timing data to the GPU.
 2. **Read less script per stage.** Each boomerang stage reads 20 KB whatever it holds. Leaving

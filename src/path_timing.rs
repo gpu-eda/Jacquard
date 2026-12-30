@@ -10,12 +10,14 @@
 //! inverters into the pin that drives them, so it can't tell a branch with hold
 //! buffers from one without.
 //!
-//! Rise and fall aren't tracked separately. The latest arrival uses the slower
-//! of the two and the earliest uses the faster, so a check can be pessimistic
-//! but doesn't miss a failure for that reason.
+//! Rising and falling edges have their own arrivals (Decision 0032). An arc's
+//! sense says which input edge causes which output edge. An arc without one lets
+//! either cause either, so a check can be pessimistic but doesn't miss a failure
+//! for that reason.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cell_model_ir::ArcSense;
 use indexmap::IndexMap;
 use netlistdb::{Direction, GeneralHierName, NetlistDB};
 
@@ -23,15 +25,28 @@ use crate::aig::AIG;
 use crate::liberty_parser::{CellTiming, TimingLibrary};
 use crate::timing_report::ViolationKind;
 
-/// A range of times in picoseconds: a delay, or an arrival after the clock edge.
+/// Femtoseconds per picosecond. The walk adds up femtoseconds, because rounding
+/// every delay on a long path to a picosecond could hide a failure.
+const FS_PER_PS: i64 = 1000;
+
+fn fs(ps: f64) -> i64 {
+    (ps * FS_PER_PS as f64).round() as i64
+}
+
+/// To the nearest picosecond.
+fn to_ps(fs: i64) -> i64 {
+    (fs + FS_PER_PS / 2).div_euclid(FS_PER_PS)
+}
+
+/// A range of times in femtoseconds: a delay, or an arrival after the clock edge.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Span {
-    pub earliest: i64,
-    pub latest: i64,
+struct Span {
+    earliest: i64,
+    latest: i64,
 }
 
 impl Span {
-    pub fn new(earliest: i64, latest: i64) -> Self {
+    fn new(earliest: i64, latest: i64) -> Self {
         Self { earliest, latest }
     }
 
@@ -45,29 +60,103 @@ impl Span {
             self.latest.max(other.latest),
         )
     }
+}
 
-    /// The range covering a rise and a fall delay. `None` means that the source
-    /// has no value for that edge.
-    fn of_edges(rise: Option<Span>, fall: Option<Span>) -> Self {
-        match (rise, fall) {
-            (Some(r), Some(f)) => r.union(f),
-            (one, other) => one.or(other).unwrap_or_default(),
+/// One value for a rising edge and one for a falling edge.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Edges<T> {
+    rise: T,
+    fall: T,
+}
+
+impl<T: Copy> Edges<T> {
+    fn both(value: T) -> Self {
+        Self {
+            rise: value,
+            fall: value,
         }
+    }
+
+    fn zip<U: Copy, V>(self, other: Edges<U>, f: impl Fn(T, U) -> V) -> Edges<V> {
+        Edges {
+            rise: f(self.rise, other.rise),
+            fall: f(self.fall, other.fall),
+        }
+    }
+
+    fn swapped(self) -> Self {
+        Self {
+            rise: self.fall,
+            fall: self.rise,
+        }
+    }
+}
+
+impl<T: Copy + Default> Edges<T> {
+    /// Values from a source that may lack one edge, which then takes the other's.
+    fn known(rise: Option<T>, fall: Option<T>) -> Self {
+        Self {
+            rise: rise.or(fall).unwrap_or_default(),
+            fall: fall.or(rise).unwrap_or_default(),
+        }
+    }
+}
+
+/// When a pin can rise and fall. `None` if no clocked path makes that edge.
+type Arrival = Edges<Option<Span>>;
+
+fn either(a: Option<Span>, b: Option<Span>) -> Option<Span> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.union(b)),
+        (one, other) => one.or(other),
     }
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Arc {
     from_pin: usize,
-    delay: Span,
+    /// By output edge.
+    delay: Edges<Span>,
+    sense: ArcSense,
+}
+
+impl Arc {
+    /// The output edges that the input's edges cause.
+    fn carry(&self, input: Arrival) -> Arrival {
+        let cause = match self.sense {
+            ArcSense::Positive => input,
+            ArcSense::Negative => input.swapped(),
+            ArcSense::Either => Edges::both(either(input.rise, input.fall)),
+        };
+        cause.zip(self.delay, |at, delay| Some(at?.after(delay)))
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
 struct SetupHold {
     data_pin: usize,
     clock_pin: usize,
-    setup_ps: i64,
-    hold_ps: i64,
+    /// By data edge, in femtoseconds.
+    setup: Edges<i64>,
+    hold: Edges<i64>,
+}
+
+/// Setup and hold times as they're read, one data edge at a time.
+#[derive(Default)]
+struct CheckTimes {
+    setup: Edges<Option<i64>>,
+    hold: Edges<Option<i64>>,
+}
+
+impl CheckTimes {
+    fn build(self, data_pin: usize, clock_pin: usize) -> SetupHold {
+        SetupHold {
+            data_pin,
+            clock_pin,
+            setup: Edges::known(self.setup.rise, self.setup.fall),
+            hold: Edges::known(self.hold.rise, self.hold.fall),
+        }
+    }
 }
 
 /// The delays of a design, by netlist pin.
@@ -75,7 +164,7 @@ struct DelayTables {
     /// For each output pin, the arcs that reach it through its cell.
     arcs: Vec<Vec<Arc>>,
     /// For each load pin, the wire delay from its driver.
-    wires: Vec<Span>,
+    wires: Vec<Edges<Span>>,
     /// Clock arrival at a clock pin. Empty if the source doesn't have any.
     clock_arrivals: HashMap<usize, Span>,
     /// Setup and hold checks, by cell.
@@ -86,7 +175,7 @@ impl DelayTables {
     fn new(netlistdb: &NetlistDB) -> Self {
         Self {
             arcs: vec![Vec::new(); netlistdb.num_pins],
-            wires: vec![Span::default(); netlistdb.num_pins],
+            wires: vec![Edges::default(); netlistdb.num_pins],
             clock_arrivals: HashMap::new(),
             checks: HashMap::new(),
         }
@@ -122,12 +211,17 @@ impl DelayTables {
                     if !is_delay {
                         continue;
                     }
-                    let edge = |ps: Option<u64>| ps.map(|ps| Span::new(ps as i64, ps as i64));
-                    let delay = Span::of_edges(edge(arc.cell_rise_ps), edge(arc.cell_fall_ps));
+                    let edge =
+                        |ps: Option<u64>| ps.map(|ps| Span::new(fs(ps as f64), fs(ps as f64)));
+                    let delay = Edges::known(edge(arc.cell_rise_ps), edge(arc.cell_fall_ps));
                     // Liberty allows several pins in one `related_pin`.
                     for related in arc.related_pin.split_whitespace() {
                         for from_pin in find_pins(netlistdb, cell, related) {
-                            self.arcs[to].push(Arc { from_pin, delay });
+                            self.arcs[to].push(Arc {
+                                from_pin,
+                                delay,
+                                sense: arc.sense,
+                            });
                         }
                     }
                 }
@@ -138,7 +232,7 @@ impl DelayTables {
 }
 
 fn library_checks(netlistdb: &NetlistDB, cell: usize, timing: &CellTiming) -> Vec<SetupHold> {
-    let mut checks: BTreeMap<(usize, usize), (i64, i64)> = BTreeMap::new();
+    let mut checks: BTreeMap<(usize, usize), CheckTimes> = BTreeMap::new();
     for (name, pin) in &timing.pins {
         for arc in &pin.timing_arcs {
             let is_setup = match arc.timing_type.as_deref() {
@@ -146,27 +240,27 @@ fn library_checks(netlistdb: &NetlistDB, cell: usize, timing: &CellTiming) -> Ve
                 Some("hold_rising" | "hold_falling") => false,
                 _ => continue,
             };
-            let ps = arc
-                .rise_constraint_ps
-                .unwrap_or(0)
-                .max(arc.fall_constraint_ps.unwrap_or(0)) as i64;
+            let time = |ps: Option<u64>| ps.map(|ps| fs(ps as f64));
+            let times = Edges {
+                rise: time(arc.rise_constraint_ps),
+                fall: time(arc.fall_constraint_ps),
+            };
             for data_pin in find_pins(netlistdb, cell, name) {
                 for clock_pin in find_pins(netlistdb, cell, &arc.related_pin) {
                     let entry = checks.entry((data_pin, clock_pin)).or_default();
-                    let slot = if is_setup { &mut entry.0 } else { &mut entry.1 };
-                    *slot = (*slot).max(ps);
+                    let slot = if is_setup {
+                        &mut entry.setup
+                    } else {
+                        &mut entry.hold
+                    };
+                    *slot = slot.zip(times, Option::max);
                 }
             }
         }
     }
     checks
         .into_iter()
-        .map(|((data_pin, clock_pin), (setup_ps, hold_ps))| SetupHold {
-            data_pin,
-            clock_pin,
-            setup_ps,
-            hold_ps,
-        })
+        .map(|((data, clock), times)| times.build(data, clock))
         .collect()
 }
 
@@ -187,13 +281,9 @@ fn find_pins<'a>(
     })
 }
 
-/// The arrival at every pin, or `None` if no clocked path reaches it. Paths from
-/// primary inputs don't count, because nothing says when an input changes.
-fn propagate(
-    netlistdb: &NetlistDB,
-    tables: &DelayTables,
-    sequential: &[bool],
-) -> Vec<Option<Span>> {
+/// The arrivals at every pin. Paths from primary inputs don't count, because
+/// nothing says when an input changes.
+fn propagate(netlistdb: &NetlistDB, tables: &DelayTables, sequential: &[bool]) -> Vec<Arrival> {
     // The first driver of each net, and the rest where there are several.
     let mut driver = vec![usize::MAX; netlistdb.num_nets];
     let mut other_drivers: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -223,13 +313,14 @@ fn propagate(
             out.extend(drivers.filter(|&&d| d != usize::MAX).map(|&from_pin| Arc {
                 from_pin,
                 delay: tables.wires[pin],
+                sense: ArcSense::Positive,
             }));
         }
     };
 
     // When a flop or RAM output changes: the clock's arrival plus clock-to-Q.
     // Arcs from set and reset pins aren't launches.
-    let launch = |pin: usize| -> Option<Span> {
+    let launch = |pin: usize| -> Arrival {
         let cell = netlistdb.pin2cell[pin];
         let checks = tables.checks.get(&cell).map_or(&[][..], Vec::as_slice);
         tables.arcs[pin]
@@ -237,9 +328,10 @@ fn propagate(
             .filter(|arc| checks.is_empty() || checks.iter().any(|c| c.clock_pin == arc.from_pin))
             .map(|arc| {
                 let clock = tables.clock_arrivals.get(&arc.from_pin);
-                clock.copied().unwrap_or_default().after(arc.delay)
+                let clock = Edges::both(clock.copied().unwrap_or_default());
+                clock.zip(arc.delay, |clock, delay| Some(clock.after(delay)))
             })
-            .reduce(Span::union)
+            .fold(Arrival::default(), |a, b| a.zip(b, either))
     };
 
     #[derive(Clone, Copy, PartialEq)]
@@ -249,7 +341,7 @@ fn propagate(
         Done,
     }
     let mut mark = vec![Mark::New; netlistdb.num_pins];
-    let mut arrival: Vec<Option<Span>> = vec![None; netlistdb.num_pins];
+    let mut arrival = vec![Arrival::default(); netlistdb.num_pins];
     let mut loops = 0usize;
     let mut arcs = Vec::new();
     let mut stack: Vec<usize> = Vec::new();
@@ -280,8 +372,8 @@ fn propagate(
             } else {
                 arrival[pin] = arcs
                     .iter()
-                    .filter_map(|arc| Some(arrival[arc.from_pin]?.after(arc.delay)))
-                    .reduce(Span::union);
+                    .map(|arc| arc.carry(arrival[arc.from_pin]))
+                    .fold(Arrival::default(), |a, b| a.zip(b, either));
                 mark[pin] = Mark::Done;
                 stack.pop();
             }
@@ -306,7 +398,7 @@ pub struct EndpointCheck {
     pub slack_ps: i64,
 }
 
-/// A flop's worst setup and hold checks. `None` if no clocked path reaches it.
+/// A flop's worst setup and hold checks, over both data edges. `None` if no clocked path reaches it.
 #[derive(Debug, Clone)]
 pub struct FlopTiming {
     /// The flop's hierarchical name.
@@ -374,6 +466,7 @@ impl PathTiming {
         let span = |values| ir_corner(values, corner_index);
         let mut covered = vec![false; netlistdb.num_cells];
 
+        let mut check_times: BTreeMap<(usize, usize, usize), CheckTimes> = BTreeMap::new();
         for check in ir.setup_hold_checks().iter().flatten() {
             let Some(&cell) = check.cell_instance().and_then(|c| cells.get(c)) else {
                 continue;
@@ -381,17 +474,26 @@ impl PathTiming {
             let (Some(data), Some(clock)) = (check.d_pin(), check.clk_pin()) else {
                 continue;
             };
-            let worst = |values| span(values).map_or(0, |s: Span| s.latest);
+            let worst = |values| span(values).map(|s: Span| s.latest);
+            let (setup, hold) = (worst(check.setup()), worst(check.hold()));
             for data_pin in find_pins(netlistdb, cell, data) {
                 for clock_pin in find_pins(netlistdb, cell, clock) {
-                    tables.checks.entry(cell).or_default().push(SetupHold {
-                        data_pin,
-                        clock_pin,
-                        setup_ps: worst(check.setup()),
-                        hold_ps: worst(check.hold()),
-                    });
+                    let times = check_times.entry((cell, data_pin, clock_pin)).or_default();
+                    // The record's edge is the data edge.
+                    let (on_setup, on_hold) = match check.edge() {
+                        timing_ir::CheckEdge::Negedge => {
+                            (&mut times.setup.fall, &mut times.hold.fall)
+                        }
+                        _ => (&mut times.setup.rise, &mut times.hold.rise),
+                    };
+                    *on_setup = (*on_setup).max(setup);
+                    *on_hold = (*on_hold).max(hold);
                 }
             }
+        }
+        for ((cell, data_pin, clock_pin), times) in check_times {
+            let checks = tables.checks.entry(cell).or_default();
+            checks.push(times.build(data_pin, clock_pin));
         }
         for arc in ir.timing_arcs().iter().flatten() {
             let Some(&cell) = arc.cell_instance().and_then(|c| cells.get(c)) else {
@@ -400,10 +502,19 @@ impl PathTiming {
             let (Some(from), Some(to)) = (arc.driver_pin(), arc.load_pin()) else {
                 continue;
             };
-            let delay = Span::of_edges(span(arc.rise_delay()), span(arc.fall_delay()));
+            let delay = Edges::known(span(arc.rise_delay()), span(arc.fall_delay()));
+            let sense = match arc.sense() {
+                timing_ir::ArcSense::Positive => ArcSense::Positive,
+                timing_ir::ArcSense::Negative => ArcSense::Negative,
+                _ => ArcSense::Either,
+            };
             for to_pin in find_pins(netlistdb, cell, to) {
                 for from_pin in find_pins(netlistdb, cell, from) {
-                    tables.arcs[to_pin].push(Arc { from_pin, delay });
+                    tables.arcs[to_pin].push(Arc {
+                        from_pin,
+                        delay,
+                        sense,
+                    });
                     covered[cell] = true;
                 }
             }
@@ -418,13 +529,17 @@ impl PathTiming {
             let (Some(cell), Some(delay)) = (cell, span(wire.delay())) else {
                 continue;
             };
+            let delay = Edges {
+                rise: span(wire.rise_delay()).unwrap_or(delay),
+                fall: span(wire.fall_delay()).unwrap_or(delay),
+            };
             for pin in find_pins(netlistdb, cell, name) {
                 // A net with several drivers has a record for each.
                 let wire = &mut tables.wires[pin];
-                *wire = if *wire == Span::default() {
+                *wire = if *wire == Edges::default() {
                     delay
                 } else {
-                    wire.union(delay)
+                    wire.zip(delay, Span::union)
                 };
             }
         }
@@ -497,31 +612,43 @@ impl PathTiming {
                 hold: None,
             };
             for check in tables.checks.get(&cell).into_iter().flatten() {
-                let Some(data) = arrival[check.data_pin] else {
+                let data = arrival[check.data_pin];
+                if data == Arrival::default() {
                     continue;
-                };
+                }
                 let clock = tables.clock_arrivals.get(&check.clock_pin).copied();
                 unskewed += usize::from(clock.is_none());
                 let clock = clock.unwrap_or_default();
 
-                let latest = data.latest - clock.earliest;
-                keep_worst(
-                    &mut flop.setup,
-                    EndpointCheck {
-                        arrival_ps: latest,
-                        constraint_ps: check.setup_ps,
-                        slack_ps: clock_period_ps as i64 - latest - check.setup_ps,
-                    },
-                );
-                let earliest = data.earliest - clock.latest;
-                keep_worst(
-                    &mut flop.hold,
-                    EndpointCheck {
-                        arrival_ps: earliest,
-                        constraint_ps: check.hold_ps,
-                        slack_ps: earliest - check.hold_ps,
-                    },
-                );
+                for (data, setup, hold) in [
+                    (data.rise, check.setup.rise, check.hold.rise),
+                    (data.fall, check.setup.fall, check.hold.fall),
+                ] {
+                    let Some(data) = data else { continue };
+                    // Round the slack down, so that a failure stays one, and make
+                    // the arrival agree with it.
+                    let latest = data.latest - clock.earliest;
+                    let slack = clock_period_ps as i64 * FS_PER_PS - latest - setup;
+                    let (slack_ps, setup_ps) = (slack.div_euclid(FS_PER_PS), to_ps(setup));
+                    keep_worst(
+                        &mut flop.setup,
+                        EndpointCheck {
+                            arrival_ps: clock_period_ps as i64 - setup_ps - slack_ps,
+                            constraint_ps: setup_ps,
+                            slack_ps,
+                        },
+                    );
+                    let slack = data.earliest - clock.latest - hold;
+                    let (slack_ps, hold_ps) = (slack.div_euclid(FS_PER_PS), to_ps(hold));
+                    keep_worst(
+                        &mut flop.hold,
+                        EndpointCheck {
+                            arrival_ps: slack_ps + hold_ps,
+                            constraint_ps: hold_ps,
+                            slack_ps,
+                        },
+                    );
+                }
             }
             flops.push(flop);
         }
@@ -537,7 +664,7 @@ impl PathTiming {
 
         let latest = arrival
             .iter()
-            .map(|a| a.map_or(0, |s| s.latest.max(0) as u64))
+            .map(|a| either(a.rise, a.fall).map_or(0, |s| to_ps(s.latest).max(0) as u64))
             .collect();
         let timing = Self {
             clock_period_ps,
@@ -626,8 +753,8 @@ fn is_sequential(aig: &AIG, cell: usize) -> bool {
     aig.dffs.contains_key(&cell) || aig.srams.contains_key(&cell)
 }
 
-/// Gate outputs with no delays pass signals through in 0 ps, so that the paths
-/// through them are still checked. Paths from a flop or RAM with none can't be.
+/// Gate outputs with no delays pass either edge through in 0 ps, so that the
+/// paths through them are still checked. Paths from a flop or RAM with none can't be.
 fn handle_untimed(tables: &mut DelayTables, netlistdb: &NetlistDB, aig: &AIG) {
     let (mut gates, mut launches) = (BTreeSet::new(), BTreeSet::new());
     for to in 0..netlistdb.num_pins {
@@ -646,7 +773,8 @@ fn handle_untimed(tables: &mut DelayTables, netlistdb: &NetlistDB, aig: &AIG) {
             .filter(|&pin| netlistdb.pindirect[pin] == Direction::I)
             .map(|from_pin| Arc {
                 from_pin,
-                delay: Span::default(),
+                delay: Edges::default(),
+                sense: ArcSense::Either,
             })
             .collect();
         if !tables.arcs[to].is_empty() {
@@ -699,7 +827,7 @@ fn ir_cell_ids(netlistdb: &NetlistDB, ir: &timing_ir::TimingIR<'_>) -> HashMap<S
     paths.into_iter().collect()
 }
 
-/// The value at a corner in picoseconds. A record that lacks the corner uses its
+/// The value at a corner. A record that lacks the corner uses its
 /// first one, so that single-corner records work with any corner choice.
 fn ir_corner(
     values: Option<timing_ir::Vector<'_, timing_ir::TimingValue>>,
@@ -712,7 +840,7 @@ fn ir_corner(
         .or_else(|| values.iter().next())?;
     // `min` and `max` are the fast and slow conditions, not the sizes of the
     // values. A hold time is often larger in the fast one.
-    let (fast, slow) = (value.min().round() as i64, value.max().round() as i64);
+    let (fast, slow) = (fs(value.min()), fs(value.max()));
     Some(Span::new(fast.min(slow), fast.max(slow)))
 }
 

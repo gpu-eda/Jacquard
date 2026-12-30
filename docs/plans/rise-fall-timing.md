@@ -2,7 +2,7 @@
 
 **Status:** Active. [Decision 0032](../architecture/decisions/0032-rise-and-fall-times.md), for Phase 1, and
 [Decision 0033](../architecture/decisions/0033-value-check-for-timing-reports.md), for Phase 2, were accepted on
-2026-12-30. Neither phase is built yet.
+2026-12-30. Phase 1 is built. Phase 2 isn't started.
 
 **Goal:** a timing report that means something is late. Phase 1 makes static slack match OpenSTA's and
 closes [#256](https://github.com/gpu-eda/Jacquard/issues/256). Phase 2 drops reports that the cycle's
@@ -60,6 +60,30 @@ matter a lot, and there the sense of each arc is what's missing.
 
 CI compares the SoC with OpenSTA from then on. The job that makes the SoC's timing IR already runs OpenSTA,
 but without a clock constraint, so the comparison has to add one.
+
+**Measured (2026-12-30).** Negative differences mean less slack than OpenSTA.
+
+| | Flops | Setup, worst | Hold, worst | Same failing flops |
+|---|---|---|---|---|
+| MCU SoC at 25, 20 and 15 ns | 3,740 | -1 ps | 0 ps | Yes: 75, 1,672 and 1,852 for setup |
+| JTAG debug module, 40 ns | 342 | -124 ps | -24 ps | Yes: 80 for hold |
+
+- No flop has more slack than in OpenSTA. The SoC's boot gives 1,819 reports and the same output VCD as before.
+- With an IR file from before 0.3.0, 1,275 of the SoC's flops fail and the boot gives 27,940 reports.
+- The inverter chain takes 1,542 ps in both Jacquard and CVC.
+- Both planted faults fail the comparison: NANDs marked positive, and rise swapped with fall at a check.
+
+**Where Phase 1 departed from the plan:**
+
+- The walk adds up femtoseconds and rounds the slack down. Whole picoseconds gave a few JTAG flops up to 2 ps
+  more slack than OpenSTA.
+- OpenSTA fails 75 of the SoC's flops, not 76. The spike's extra flop has 0 ps of slack.
+- The JTAG module's larger differences come from muxes and XORs. One input has a delay for each pair of edges,
+  and the IR keeps one per output edge.
+- The CVC comparison compared typical delays in CVC with maximum ones in Jacquard, so it always warned. Both use
+  the maximum now.
+- The comparison with OpenSTA runs in CI's `opensta-to-ir-tests` job, so that the SoC simulation doesn't wait for
+  it.
 
 ## Phase 2 — the value check
 

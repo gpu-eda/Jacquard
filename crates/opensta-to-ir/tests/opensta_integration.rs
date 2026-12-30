@@ -333,6 +333,13 @@ fn chain_with_sdf_emits_interconnect_delay() {
         "interconnect max {} ps outside expected 40..70 ps from SDF",
         v.max()
     );
+    // Each edge has its own delay in the SDF.
+    let edge = |d: Option<timing_ir::Vector<timing_ir::TimingValue>>| {
+        let v = d.expect("edge delay").get(0);
+        (v.min().round(), v.max().round())
+    };
+    assert_eq!(edge(ic.rise_delay()), (40.0, 60.0));
+    assert_eq!(edge(ic.fall_delay()), (45.0, 65.0));
 }
 
 #[test]
@@ -699,4 +706,67 @@ fn gf180mcu_multi_corner_emits_per_corner_values() {
             "typ setup ({setup_typ} ps) should be >= fast ({setup_fast} ps) on record {i}",
         );
     }
+}
+
+#[test]
+fn senses_come_from_the_arcs_and_a_refresh_repeats_them() {
+    let Some(_sta) = find_opensta(None) else {
+        eprintln!("skipping: OpenSTA not built; run scripts/build-opensta.sh");
+        return;
+    };
+
+    let dir = TempDir::new().unwrap();
+    let verilog = "module senses(CLK, A, B, X, Y);
+  input CLK, A, B;
+  output X, Y;
+  wire q;
+  DFF d1 (.CLK(CLK), .D(A), .Q(q));
+  INV i1 (.A(q), .Y(X));
+  AND2_00_0 a1 (.A(q), .B(B), .Y(Y));
+endmodule
+";
+    std::fs::write(dir.path().join("senses.v"), verilog).unwrap();
+    std::fs::write(dir.path().join("senses.sdc"), DFF_SDC).unwrap();
+    std::fs::create_dir(dir.path().join("out")).unwrap();
+    // Relative inputs, so that the whole directory can move.
+    let status = Command::new(bin())
+        .current_dir(dir.path())
+        .arg("--liberty")
+        .arg(aigpdk_lib())
+        .args(["--verilog", "senses.v", "--sdc", "senses.sdc"])
+        .args(["--top", "senses", "--output", "out/senses.jtir"])
+        .status()
+        .expect("run opensta-to-ir");
+    assert!(status.success());
+
+    let moved = TempDir::new().unwrap();
+    let moved = moved.path().join("moved");
+    std::fs::rename(dir.path(), &moved).unwrap();
+    let ir_path = moved.join("out/senses.jtir");
+    let buf = std::fs::read(&ir_path).unwrap();
+    let ir = root_as_timing_ir(&buf).unwrap();
+    let sense = |cell: &str| {
+        let mut arcs = ir.timing_arcs().unwrap().iter();
+        arcs.find(|a| a.cell_instance() == Some(cell))
+            .unwrap()
+            .sense()
+    };
+    assert_eq!(sense("i1"), timing_ir::ArcSense::Negative);
+    assert_eq!(sense("a1"), timing_ir::ArcSense::Positive);
+    assert_eq!(sense("d1"), timing_ir::ArcSense::Either);
+    let inputs = ir.conversion().unwrap().inputs().unwrap();
+    let paths: Vec<_> = inputs.iter().map(|i| i.path().unwrap()).collect();
+    assert_eq!(paths[1..], ["../senses.v", "../senses.sdc"]);
+
+    // Through a symlink in another directory, too.
+    let link = moved.join("latest.jtir");
+    std::os::unix::fs::symlink("out/senses.jtir", &link).unwrap();
+    let status = Command::new(bin())
+        .arg("--refresh")
+        .arg(&link)
+        .status()
+        .expect("run opensta-to-ir");
+    assert!(status.success());
+    assert_eq!(std::fs::read(&ir_path).unwrap(), buf);
+    assert!(link.is_symlink());
 }

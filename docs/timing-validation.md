@@ -66,7 +66,7 @@ uv run tests/mcu_soc/cvc/compare_outputs.py \
 ```bash
 # Generate CVC reference
 cd tests/timing_test/inv_chain_pnr
-cvc64 +typdelays tb_cvc.v inv_chain.v 2>&1 | tee cvc.log
+cvc64 +maxdelays tb_cvc.v inv_chain.v 2>&1 | tee cvc.log
 ./cvcsim 2>&1 | grep "RESULT:" # Extract: clk_to_q, chain_delay, total_delay
 
 # Generate GEM output

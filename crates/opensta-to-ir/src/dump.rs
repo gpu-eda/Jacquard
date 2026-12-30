@@ -14,7 +14,7 @@ use std::str::FromStr;
 
 /// The format version this parser understands. Bumped together with the
 /// Tcl driver when the dump shape changes incompatibly.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 /// Origin label as emitted by the Tcl driver. Mirrors `timing_ir.fbs`'s
 /// `Origin` enum for direct mapping during IR build.
@@ -55,6 +55,26 @@ impl FromStr for Edge {
     }
 }
 
+/// Arc sense as emitted by the Tcl driver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sense {
+    Positive,
+    Negative,
+    Either,
+}
+
+impl FromStr for Sense {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "Positive" => Ok(Sense::Positive),
+            "Negative" => Ok(Sense::Negative),
+            "Either" => Ok(Sense::Either),
+            other => Err(format!("unknown sense {other:?}")),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CornerRecord {
     pub index: u32,
@@ -76,6 +96,7 @@ pub struct ArcRecord {
     pub fall_min: f64,
     pub fall_typ: f64,
     pub fall_max: f64,
+    pub sense: Sense,
     pub condition: String,
     pub origin: Origin,
 }
@@ -86,9 +107,10 @@ pub struct InterconnectRecord {
     pub from_pin: String,
     pub to_pin: String,
     pub corner_index: u32,
-    pub min: f64,
-    pub typ: f64,
-    pub max: f64,
+    pub rise_min: f64,
+    pub rise_max: f64,
+    pub fall_min: f64,
+    pub fall_max: f64,
     pub origin: Origin,
 }
 
@@ -279,8 +301,8 @@ fn parse_corner(fields: &[&str], lineno: usize) -> Result<CornerRecord, ParseErr
 }
 
 fn parse_arc(fields: &[&str], lineno: usize) -> Result<ArcRecord, ParseError> {
-    let [cell_instance, driver_pin, load_pin, corner_index, rise_min, rise_typ, rise_max, fall_min, fall_typ, fall_max, condition, origin] =
-        field_array::<12>(fields, "ARC", lineno)?;
+    let [cell_instance, driver_pin, load_pin, corner_index, rise_min, rise_typ, rise_max, fall_min, fall_typ, fall_max, sense, condition, origin] =
+        field_array::<13>(fields, "ARC", lineno)?;
     Ok(ArcRecord {
         cell_instance: cell_instance.to_string(),
         driver_pin: driver_pin.to_string(),
@@ -292,22 +314,24 @@ fn parse_arc(fields: &[&str], lineno: usize) -> Result<ArcRecord, ParseError> {
         fall_min: parse_field(fall_min, "fall_min", lineno)?,
         fall_typ: parse_field(fall_typ, "fall_typ", lineno)?,
         fall_max: parse_field(fall_max, "fall_max", lineno)?,
+        sense: parse_field(sense, "sense", lineno)?,
         condition: condition.to_string(),
         origin: parse_field(origin, "origin", lineno)?,
     })
 }
 
 fn parse_interconnect(fields: &[&str], lineno: usize) -> Result<InterconnectRecord, ParseError> {
-    let [net, from_pin, to_pin, corner_index, min, typ, max, origin] =
-        field_array::<8>(fields, "INTERCONNECT", lineno)?;
+    let [net, from_pin, to_pin, corner_index, rise_min, rise_max, fall_min, fall_max, origin] =
+        field_array::<9>(fields, "INTERCONNECT", lineno)?;
     Ok(InterconnectRecord {
         net: net.to_string(),
         from_pin: from_pin.to_string(),
         to_pin: to_pin.to_string(),
         corner_index: parse_field(corner_index, "corner_index", lineno)?,
-        min: parse_field(min, "min", lineno)?,
-        typ: parse_field(typ, "typ", lineno)?,
-        max: parse_field(max, "max", lineno)?,
+        rise_min: parse_field(rise_min, "rise_min", lineno)?,
+        rise_max: parse_field(rise_max, "rise_max", lineno)?,
+        fall_min: parse_field(fall_min, "fall_min", lineno)?,
+        fall_max: parse_field(fall_max, "fall_max", lineno)?,
         origin: parse_field(origin, "origin", lineno)?,
     })
 }

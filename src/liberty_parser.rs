@@ -18,6 +18,7 @@
 //! The public `TimingLibrary` / `CellTiming` / `PinTiming` / `TimingArc`
 //! API is unchanged; only the parsing internals moved.
 
+use cell_model_ir::ArcSense;
 use indexmap::IndexMap;
 use std::fs;
 use std::path::Path;
@@ -37,6 +38,8 @@ pub struct TimingArc {
     pub rise_constraint_ps: Option<u64>,
     /// Fall constraint (for setup/hold) in picoseconds
     pub fall_constraint_ps: Option<u64>,
+    /// Which output edge an input edge causes
+    pub sense: ArcSense,
 }
 
 /// Timing information for a single pin.
@@ -276,6 +279,7 @@ impl TimingLibrary {
                     cell_fall_ps: pick(&arc.fall),
                     rise_constraint_ps: None,
                     fall_constraint_ps: None,
+                    sense: arc.sense,
                 });
             }
 
@@ -312,6 +316,7 @@ impl TimingLibrary {
                     cell_fall_ps: None,
                     rise_constraint_ps: pick(&arc.rise),
                     fall_constraint_ps: pick(&arc.fall),
+                    sense: ArcSense::Either,
                 });
             }
 
@@ -357,6 +362,7 @@ impl TimingLibrary {
                 cell_fall_ps: Some(50),
                 rise_constraint_ps: None,
                 fall_constraint_ps: None,
+                sense: ArcSense::Either,
             }],
         };
         and_cell.pins.insert("X".to_string(), and_out);
@@ -378,6 +384,7 @@ impl TimingLibrary {
                 cell_fall_ps: Some(50),
                 rise_constraint_ps: None,
                 fall_constraint_ps: None,
+                sense: ArcSense::Either,
             }],
         };
         and_compat.pins.insert("Y".to_string(), and_compat_out);
@@ -401,6 +408,7 @@ impl TimingLibrary {
                     cell_fall_ps: None,
                     rise_constraint_ps: Some(80),
                     fall_constraint_ps: Some(80),
+                    sense: ArcSense::Either,
                 },
                 TimingArc {
                     related_pin: "CLK".to_string(),
@@ -409,6 +417,7 @@ impl TimingLibrary {
                     cell_fall_ps: None,
                     rise_constraint_ps: Some(20),
                     fall_constraint_ps: Some(20),
+                    sense: ArcSense::Either,
                 },
             ],
         };
@@ -425,6 +434,7 @@ impl TimingLibrary {
                 cell_fall_ps: Some(150),
                 rise_constraint_ps: None,
                 fall_constraint_ps: None,
+                sense: ArcSense::Either,
             }],
         };
         dff_cell.pins.insert("Q".to_string(), q_pin);
@@ -446,6 +456,7 @@ impl TimingLibrary {
                 cell_fall_ps: Some(500),
                 rise_constraint_ps: None,
                 fall_constraint_ps: None,
+                sense: ArcSense::Either,
             }],
         };
         sram_cell
@@ -689,6 +700,8 @@ mod walk {
         if let Some(tt) = timing.attr("timing_type").and_then(|a| a.first_string()) {
             arc.timing_type = Some(tt.trim_matches('"').to_string());
         }
+        let sense = timing.attr("timing_sense").and_then(|a| a.first_string());
+        arc.sense = cell_model_ir::ArcSense::from_liberty(sense, arc.timing_type.as_deref());
 
         // Timing tables are nested groups: cell_rise / cell_fall /
         // rise_constraint / fall_constraint. Use the FIRST of each (the old
@@ -995,6 +1008,7 @@ library ("sky130_fd_sc_hd__tt_025C_1v80") {
                     kind: DelayKind::ClockToOutput,
                     rise: vec![tv(0, 300.0), tv(1, 150.4)],
                     fall: vec![tv(0, 280.0), tv(1, 140.6)],
+                    sense: ArcSense::Either,
                 }],
                 constraints: vec![
                     ConstraintArc {

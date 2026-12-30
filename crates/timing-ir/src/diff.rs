@@ -457,6 +457,9 @@ fn diff_arcs(a: &ir::TimingIR, b: &ir::TimingIR, opts: &DiffOptions) -> Category
         let b_fall = collect_timing_values(b_arc.fall_delay());
         let mut reasons = compare_value_lists("rise_delay", &a_rise, &b_rise, opts);
         reasons.extend(compare_value_lists("fall_delay", &a_fall, &b_fall, opts));
+        if a_arc.sense() != b_arc.sense() {
+            reasons.push(format!("sense: {:?} vs {:?}", a_arc.sense(), b_arc.sense()));
+        }
         reasons
     })
 }
@@ -471,7 +474,20 @@ fn diff_interconnects(
     finalize_diff(&a_map, &b_map, |a_d, b_d| {
         let a_v = collect_timing_values(a_d.delay());
         let b_v = collect_timing_values(b_d.delay());
-        compare_value_lists("delay", &a_v, &b_v, opts)
+        let mut reasons = compare_value_lists("delay", &a_v, &b_v, opts);
+        // A missing edge delay means that `delay` covers it.
+        let edges = [
+            ("rise_delay", a_d.rise_delay(), b_d.rise_delay()),
+            ("fall_delay", a_d.fall_delay(), b_d.fall_delay()),
+        ];
+        for (label, a_edge, b_edge) in edges {
+            if a_edge.is_some() || b_edge.is_some() {
+                let a_v = collect_timing_values(a_edge.or(a_d.delay()));
+                let b_v = collect_timing_values(b_edge.or(b_d.delay()));
+                reasons.extend(compare_value_lists(label, &a_v, &b_v, opts));
+            }
+        }
+        reasons
     })
 }
 

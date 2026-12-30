@@ -85,12 +85,11 @@ The design is accepted in full; the pillars are built in the order the
 sequencing constraint above sets.
 
 **Implemented:** Pillar B Stages 1+2, per-DFF clock arrival from OpenSTA
-(`c403cc8` producer, `6767c3e` consumer).
+(`c403cc8` producer, `6767c3e` consumer). Pillar C Tier 1, per-receiver wire delay
+with rise/fall ([Decision 0032](0032-rise-and-fall-times.md)).
 
 **Not yet built:**
 
-- Pillar C Tier 1, per-receiver wire delay with rise/fall:
-  [#256](https://github.com/gpu-eda/Jacquard/issues/256). This is next.
 - Pillar B Stage 3 (bucketed packing, CRPR): only if measurement shows the
   per-DFF baseline is too pessimistic.
 - Pillar C Tiers 2–3 and Pillar A Stages 1–2: demand-driven, as sequenced above.

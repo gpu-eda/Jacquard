@@ -79,6 +79,16 @@ struct TimingValue {
 // Timing annotations — the core payload
 // -----------------------------------------------------------------------------
 
+// Which output edge an input edge causes. `Either` covers arcs whose sense
+// depends on another input, such as an XOR's. Treat `Unknown` as `Either`: it
+// means that the producer didn't say, as in files older than 0.3.
+enum ArcSense : byte {
+    Unknown = 0,
+    Positive = 1,    // A rising input makes the output rise.
+    Negative = 2,    // A rising input makes the output fall.
+    Either = 3,
+}
+
 // A timing arc through a cell (e.g., input pin -> output pin through a
 // combinational cell, or clock pin -> output pin through a flip-flop).
 //
@@ -95,6 +105,7 @@ table TimingArc {
     fall_delay: [TimingValue]; // Per-corner fall delay
     condition: string;         // Conditional expression, or "" for unconditional
     provenance: Provenance;
+    sense: ArcSense = Unknown; // Added in 0.3
 }
 
 // Interconnect delay for a net segment. Used when SDF provides
@@ -104,11 +115,15 @@ table InterconnectDelay {
     net: string;
     from_pin: string;
     to_pin: string;
-    delay: [TimingValue];      // Per-corner delay
+    delay: [TimingValue];      // Per-corner delay, covering both edges
     provenance: Provenance;
+    // Added in 0.3. Present only where the two edges have different delays.
+    rise_delay: [TimingValue]; // Per-corner delay of a rising edge
+    fall_delay: [TimingValue]; // Per-corner delay of a falling edge
 }
 
-// Edge type for setup/hold checks.
+// The data edge that a setup or hold check applies to: `Posedge` for rising data.
+// It isn't the clock's edge.
 enum CheckEdge : byte {
     Posedge = 0,
     Negedge = 1,
@@ -175,6 +190,30 @@ table VendorExtension {
 }
 
 // -----------------------------------------------------------------------------
+// Conversion — how the document was made, so that it can be made again
+// -----------------------------------------------------------------------------
+
+enum InputRole : byte {
+    Liberty = 0,
+    Verilog = 1,
+    Sdf = 2,
+    Spef = 3,
+    Sdc = 4,
+}
+
+table InputFile {
+    path: string;              // Relative to this document's directory, or absolute
+    role: InputRole;
+    corner: string;            // Liberty only: the corner it belongs to
+    sha256: string;            // Lower-case hex digest of the contents
+}
+
+table Conversion {
+    top: string;               // Top-level module name
+    inputs: [InputFile];       // In the order they were read
+}
+
+// -----------------------------------------------------------------------------
 // Root — a complete timing-IR document
 // -----------------------------------------------------------------------------
 
@@ -198,6 +237,7 @@ table TimingIR {
     generator_tool: string;    // e.g. "opensta-to-ir 0.1.0"
     generator_version: string; // Version of this schema used to produce the IR
     input_files: [string];     // What was parsed to produce this IR (for audit)
+    conversion: Conversion;    // Added in 0.3. Absent if the producer can't repeat it.
 }
 
 root_type TimingIR;

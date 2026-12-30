@@ -96,12 +96,18 @@ aren't in the loaded design. Picking the right netlist stays the caller's
 job. [Decision 0009](decisions/0009-opensta-verilog-reader-inputs.md).
 
 Once the IR is loaded, `src/path_timing.rs` computes the earliest and latest
-arrival at every pin, and the slack of every flop. It works on the netlist rather
+arrival at every pin, for rising and falling changes separately, and the slack of
+every flop. It works on the netlist rather
 than the AIG, because the AIG merges buffers and inverters into the gates they
 drive. That would lose which branch a hold buffer is on. The kernel gets only two
 bit masks per state word: the flops that fail setup, and those that fail hold. It
 reports one when its value changes.
-[Decision 0031](decisions/0031-arrival-times-computed-once.md).
+[Decision 0031](decisions/0031-arrival-times-computed-once.md),
+[Decision 0032](decisions/0032-rise-and-fall-times.md).
+
+The IR records the inputs it was converted from. `opensta-to-ir --refresh` uses that
+to convert an out-of-date file again. `sim` and `cosim` only warn, because a refresh
+needs OpenSTA.
 
 [`../timing-simulation.md`](../timing-simulation.md) has the formulas, what the model
 leaves out, and a comparison with OpenSTA on two designs.
@@ -128,10 +134,10 @@ Metal, CUDA, and HIP. [Decision 0008](decisions/0008-structured-timing-output.md
   wrong-design-stage substitution, since a synthesis netlist and a P&R
   netlist can share a module name while differing by orders of magnitude in
   cell count. [Decision 0009](decisions/0009-opensta-verilog-reader-inputs.md).
-- **The timing model is conservative, with one exception.** Not telling rise
-  from fall makes setup slack lower than OpenSTA's. Paths between rising-edge
-  and falling-edge flops are the exception: they get a whole clock period, so
-  setup violations on them are missed. See [`../timing-simulation.md`](../timing-simulation.md).
+- **The timing model is conservative, with one exception.** Slack is the same as
+  OpenSTA's or lower, and CI checks this on the MCU SoC. Paths between
+  rising-edge and falling-edge flops are the exception: they get a whole clock
+  period, so setup violations on them are missed. See [`../timing-simulation.md`](../timing-simulation.md).
 - **Violation checks and `--timing-report` are `sim`-only.** Timed VCDs work in
   `cosim` on every backend.
 - **Synchronous, edge-triggered logic only**, inherited from the
@@ -170,8 +176,7 @@ Decided but not yet built:
   [#246](https://github.com/gpu-eda/Jacquard/issues/246).
   [Decision 0019](decisions/0019-cell-model-ir.md).
 - **The timing-model fidelity roadmap** (Decision 0007) — Accepted, partly
-  built. Pillar B has landed. Still open: the other half of Pillar C Tier 1, separate
-  rise and fall delays ([#256](https://github.com/gpu-eda/Jacquard/issues/256)), Pillar A (dynamic per-gate delay, δ(T), gated on per-cell
+  built. Pillar B and Pillar C Tier 1 have landed. Still open: Pillar A (dynamic per-gate delay, δ(T), gated on per-cell
   SPICE characterisation and explicitly scheduled after Pillars B and C),
   and Pillar C Tiers 2–3 (inter-partition wire delay, NoC-aware partitioning
   hints). Sequencing is in the decision.
@@ -204,6 +209,8 @@ Decided but not yet built:
 - [Decision 0031](decisions/0031-arrival-times-computed-once.md) — arrival times
   are computed once on the host, and the kernel reports when a failing flop's
   value changes.
+- [Decision 0032](decisions/0032-rise-and-fall-times.md) — rising and falling
+  changes have separate arrival times, and an IR file records how it was made.
 - [Decision 0007](decisions/0007-timing-model-fidelity-roadmap.md) —
   Accepted (partial): the three-pillar roadmap (dynamic delay, clock-tree skew, wire
   delay at scale) for closing the accuracy gap with an event-driven

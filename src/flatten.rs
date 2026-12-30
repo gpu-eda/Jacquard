@@ -1650,6 +1650,7 @@ mod corner_resolution_tests {
                 generator_tool: Some(tool),
                 generator_version: Some(ver),
                 input_files: Some(inputs_vec),
+                ..Default::default()
             },
         );
         finish_timing_ir_buffer(&mut b, root);

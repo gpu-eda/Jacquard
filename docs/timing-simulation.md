@@ -21,7 +21,7 @@ Phase 1 closed 2026-05-02; see [`plans/archive/post-phase-0-roadmap.md`](plans/a
 | Multi-corner timing IR (`--timing-corner <name>`) | ✅ |
 | `--sdf-corner` (min/typ/max selection from one SDF) | ⚠ One corner at a time |
 | Per-receiver wire delay | ✅ |
-| Separate rise and fall delays ([#256](https://github.com/gpu-eda/Jacquard/issues/256)) | ❌ |
+| Separate rise and fall delays | ✅ |
 
 **What "HIP" means above.** HIP is two quite different things, and for most of
 this project's life the table only ever meant the first:
@@ -236,6 +236,9 @@ that a change can reach it:
   clock-to-Q or read delay.
 - **Gates and wires.** Each gate adds the delay from the input pin in question, and each wire adds
   the delay to the pin in question. Buffers and inverters count on the branch they're on.
+- **Rise and fall.** Rising and falling changes have separate times. The library says which input edge
+  causes which output edge: through an inverter, a rising output starts from the falling input.
+  [Decision 0032](architecture/decisions/0032-rise-and-fall-times.md).
 - **Capture.** A path ends at a flop's data input, and is measured against that flop's own clock
   arrival.
 
@@ -245,6 +248,9 @@ For each flop, with times in picoseconds:
 setup slack = clock period + capture clock (earliest) - latest arrival - setup time
 hold slack  = earliest arrival - capture clock (latest) - hold time
 ```
+
+Rising and falling data each have their own arrival, setup time and hold time. The flop's slack is the
+worse of the two, rounded down to a picosecond.
 
 `--clock-period <ps>` sets the period. Without it, Jacquard checks against 25,000 ps and warns.
 
@@ -267,8 +273,10 @@ inputs change on the edge.
 
 ## What the model leaves out
 
-- **Rise and fall aren't told apart.** A gate's latest delay is the slower of the two and its earliest
-  is the faster. A long path through inverting gates is therefore reported as slower than it is.
+- **Some gates have one delay where the library has two.** Either edge on a mux select or an XOR input
+  can raise the output, each with its own delay. The timing IR keeps one range for both, so the check
+  uses the worse. An IR file from before 0.3.0 doesn't say which input edge causes which output edge.
+  Every gate is then treated this way, which reports many paths as slower than they are.
 - **Glitches aren't modelled.** If a late signal glitches and settles back to the value the flop
   already held, nothing is reported.
 - **Every path gets one clock period.** A path from a rising-edge flop to a falling-edge one really
@@ -286,18 +294,20 @@ safe side.
 
 | Design | Flops | Setup, median | Setup, worst | Hold, median | Hold, worst |
 |---|---|---|---|---|---|
-| MCU SoC, SKY130, 25 ns | 3,740 | -1,816 ps | -3,986 ps | -2 ps | -372 ps |
-| JTAG debug module, GF180, 40 ns | 342 | -265 ps | -701 ps | -103 ps | -321 ps |
+| MCU SoC, SKY130, 25 ns | 3,740 | 0 ps | -1 ps | 0 ps | 0 ps |
+| JTAG debug module, GF180, 40 ns | 342 | -0.5 ps | -124 ps | -0.5 ps | -24 ps |
 
-None of these flops has more slack in Jacquard than in OpenSTA, to within 1 ps. The JTAG design's one
-falling-edge flop is left out, because of the half-period limit above.
+None of these flops has more slack in Jacquard than in OpenSTA, and both tools fail the same ones: 75
+for setup in the SoC, and 80 for hold in the JTAG design. The JTAG design's one falling-edge flop is
+left out, because of the half-period limit above. Its larger differences come from muxes and XORs with
+one delay for two edges.
 
-The setup figures show the cost of not telling rise from fall. The SoC's paths are up to 80 gates
-long. OpenSTA finds 76 flops that fail setup and Jacquard finds 1,278, which include those 76. To
-confirm a failure, check its path in OpenSTA. For hold the two agree: both find 80 failing flops in the
-JTAG design and none in the SoC.
+CI repeats the SoC comparison with `scripts/ci/opensta_slack_check.sh`. To compare your own design, use
+the three parts of that script: `examples/flop_slack.rs`, `scripts/opensta_slack.tcl` and
+`scripts/compare_slack.py`.
 
 `scripts/compare_timing.py` compares a 16-inverter chain with CVC, an event-driven simulator, in CI.
+With the SDF's maximum delays, both give 1,542 ps.
 To run CVC locally, use `bash tests/timing_test/cvc/run_cvc.sh`. It needs Docker.
 
 ## References
