@@ -78,11 +78,11 @@ regenerate_entry() {
 
     local args=()
     while IFS= read -r lib; do
-        [[ -n "$lib" ]] && args+=(--liberty "${entry_dir}/${lib}")
+        [[ -n "$lib" ]] && args+=(--liberty "$lib")
     done < <(read_manifest "$manifest" "opensta_to_ir.liberty[]")
 
     while IFS= read -r v; do
-        [[ -n "$v" ]] && args+=(--verilog "${entry_dir}/${v}")
+        [[ -n "$v" ]] && args+=(--verilog "$v")
     done < <(read_manifest "$manifest" "opensta_to_ir.verilog[]")
 
     local sdf sdc spef top
@@ -91,12 +91,13 @@ regenerate_entry() {
     spef=$(read_manifest "$manifest" "opensta_to_ir.spef" 2>/dev/null || true)
     top=$(read_manifest "$manifest" "opensta_to_ir.top")
 
-    [[ -n "$sdf"  ]] && args+=(--sdf  "${entry_dir}/${sdf}")
-    [[ -n "$sdc"  ]] && args+=(--sdc  "${entry_dir}/${sdc}")
-    [[ -n "$spef" ]] && args+=(--spef "${entry_dir}/${spef}")
-    args+=(--top "$top" --output "${entry_dir}/expected.jtir")
+    [[ -n "$sdf"  ]] && args+=(--sdf  "$sdf")
+    [[ -n "$sdc"  ]] && args+=(--sdc  "$sdc")
+    [[ -n "$spef" ]] && args+=(--spef "$spef")
+    args+=(--top "$top" --output expected.jtir)
 
-    "$OPENSTA_TO_IR" "${args[@]}"
+    # From the entry, so that the IR records relative paths.
+    (cd "$entry_dir" && "$OPENSTA_TO_IR" "${args[@]}")
 
     # Refresh the JSON sidecar via flatc.
     flatc --json --strict-json --raw-binary --defaults-json \

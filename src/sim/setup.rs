@@ -718,7 +718,7 @@ pub fn load_sdf_via_opensta_to_ir(
     let doc = opensta_to_ir::opensta::run(&located.binary, &invocation, false, false)
         .unwrap_or_else(|e| panic!("opensta-to-ir failed processing {sdf_path:?}: {e}"));
 
-    let (ir_buf, _stats) = opensta_to_ir::builder::build_ir(&doc, env!("CARGO_PKG_VERSION"));
+    let (ir_buf, _stats) = opensta_to_ir::builder::build_ir(&doc, env!("CARGO_PKG_VERSION"), None);
     let ir_file = crate::sim::timing_ir_loader::TimingIrFile::from_bytes(ir_buf)
         .unwrap_or_else(|e| panic!("opensta-to-ir produced invalid IR: {e}"));
 
@@ -771,6 +771,8 @@ pub fn load_timing_ir(
         }
     };
 
+    warn_if_outdated(&ir_file.view(), ir_path);
+
     apply_timing_ir(
         script,
         aig,
@@ -783,6 +785,29 @@ pub fn load_timing_ir(
         bundled_descriptor,
         l4_corner,
         debug,
+    );
+}
+
+/// Warn about an IR file from an older `opensta-to-ir`, and say how to replace it.
+fn warn_if_outdated(ir: &timing_ir::TimingIR<'_>, path: &Path) {
+    let version = ir
+        .schema_version()
+        .map(|v| (v.major(), v.minor(), v.patch()));
+    let problem = match version {
+        Some(v) if v >= (0, 3, 0) => return,
+        Some(v) if v >= (0, 2, 1) => {
+            "doesn't say which way each gate switches, so long paths look slower than they are"
+        }
+        _ => "can have wrong minimum delays and clock arrivals",
+    };
+    let remedy = if ir.conversion().is_some() {
+        format!("Run `opensta-to-ir --refresh {}`", path.display())
+    } else {
+        "Convert the SDF again with `opensta-to-ir`".to_string()
+    };
+    clilog::warn!(
+        "{} comes from an older opensta-to-ir and {problem}. {remedy}, or expect false violations.",
+        path.display()
     );
 }
 
@@ -813,15 +838,6 @@ fn apply_timing_ir(
     ));
 
     let ir = ir_file.view();
-    let version = ir
-        .schema_version()
-        .map(|v| (v.major(), v.minor(), v.patch()));
-    if version.is_none_or(|v| v < (0, 2, 1)) {
-        clilog::warn!(
-            "This timing IR comes from an older opensta-to-ir, whose minimum delays and clock \
-             arrivals can be wrong. Convert the SDF again, or expect false violations."
-        );
-    }
     let corner_index = crate::flatten::resolve_corner_index(&ir, corner_name)
         .unwrap_or_else(|e| panic!("--timing-corner: {e}"));
     script.path_timing = Some(PathTiming::from_ir(

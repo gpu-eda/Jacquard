@@ -3,6 +3,7 @@ use super::*;
 use crate::aigpdk::AIGPDKLeafPins;
 use crate::liberty_parser::{PinTiming, TimingArc as LibraryArc};
 use crate::sky130::SKY130LeafPins;
+use cell_model_ir::ArcSense; // rather than the timing IR's
 use timing_ir::*;
 
 /// Give each distinct pair of flop input and enable a state bit, as the script
@@ -66,6 +67,84 @@ fn test_library() -> TimingLibrary {
         ]),
     );
     library
+}
+
+/// `launch` drives `capture` through a chain of gates. Clock-to-Q is 300 ps
+/// rising and 200 falling, a gate's output takes 1000 rising and 800 falling, and
+/// setup is 100 rising and 400 falling.
+fn chain_timing(gate: &str, senses: &[ArcSense], depth: usize) -> FlopTiming {
+    let mut library = test_library();
+    let mut cell = library.cells["BUF"].clone();
+    let arcs = &mut cell.pins.get_mut("Y").unwrap().timing_arcs;
+    let arc = arcs[0].clone();
+    *arcs = senses
+        .iter()
+        .map(|&sense| LibraryArc {
+            sense,
+            ..arc.clone()
+        })
+        .collect();
+    library.cells.insert(gate.to_string(), cell);
+    let checks = &mut library.cells["DFF"].pins["D"].timing_arcs;
+    checks[0].fall_constraint_ps = Some(400);
+
+    let mut source = "module top(clk, d, o);
+  input clk, d;
+  output o;
+  wire n0;
+  DFF launch (.CLK(clk), .D(d), .Q(n0));
+"
+    .to_string();
+    for i in 0..depth {
+        let next = i + 1;
+        source += &format!("  wire n{next};\n  {gate} g{i} (.A(n{i}), .Y(n{next}));\n");
+    }
+    source += &format!("  DFF capture (.CLK(clk), .D(n{depth}), .Q(o));\nendmodule\n");
+    let netlistdb = NetlistDB::from_sverilog_source(&source, None, &AIGPDKLeafPins()).unwrap();
+    let aig = AIG::from_netlistdb(&netlistdb);
+    let map = place_flops(&aig);
+    let timing = PathTiming::from_library(&aig, &netlistdb, &map, &library, 25_000);
+    flop(&timing, "capture").clone()
+}
+
+#[test]
+fn an_inverter_chain_alternates_edges() {
+    let capture = chain_timing("INV", &[ArcSense::Negative], 2);
+    // Rising: 300 + 800 + 1000, then 100 of setup. Falling: 200 + 1000 + 800,
+    // then 400, which is the worse of the two.
+    let setup = capture.setup.unwrap();
+    assert_eq!((setup.arrival_ps, setup.constraint_ps), (2000, 400));
+    // Both edges need the same hold time, so the earlier one is worse.
+    assert_eq!(capture.hold.unwrap().arrival_ps, 2000);
+
+    // With one more inverter, falling comes from the rising launch.
+    let setup = chain_timing("INV", &[ArcSense::Negative], 3).setup.unwrap();
+    assert_eq!((setup.arrival_ps, setup.constraint_ps), (2900, 400));
+}
+
+#[test]
+fn a_buffer_chain_keeps_its_edges() {
+    let capture = chain_timing("BUF", &[ArcSense::Positive], 2);
+    // Rising: 300 + 2000 + 100. Falling: 200 + 1600 + 400.
+    let setup = capture.setup.unwrap();
+    assert_eq!((setup.arrival_ps, setup.constraint_ps), (2300, 100));
+    assert_eq!(capture.hold.unwrap().arrival_ps, 1800);
+}
+
+/// An arc with no sense takes the worst of both input edges, and so does a gate
+/// such as an XOR that has an arc of each sense.
+#[test]
+fn an_arc_without_a_sense_takes_the_worst_edge() {
+    for senses in [
+        &[ArcSense::Either][..],
+        &[ArcSense::Positive, ArcSense::Negative],
+    ] {
+        let capture = chain_timing("INV", senses, 2);
+        // Latest falling: 300 + 1000 + 800. Earliest falling: 200 + 800 + 800.
+        let setup = capture.setup.unwrap();
+        assert_eq!((setup.arrival_ps, setup.constraint_ps), (2100, 400));
+        assert_eq!(capture.hold.unwrap().arrival_ps, 1800);
+    }
 }
 
 /// `launch` drives `near` directly, `held` through two buffers and `far`
@@ -156,16 +235,17 @@ fn paths_from_inputs_are_not_checked() {
 fn inv_chain_timing(clock_arrivals: &[(&str, f64)], clock_period_ps: u64) -> PathTiming {
     let path = std::path::Path::new("tests/timing_test/sky130_timing/inv_chain.v");
     let netlistdb = NetlistDB::from_sverilog_file(path, None, &SKY130LeafPins).unwrap();
-    ir_chain(&netlistdb, clock_arrivals, clock_period_ps)
+    ir_chain(&netlistdb, clock_arrivals, false, clock_period_ps)
 }
 
 fn ir_chain(
     netlistdb: &NetlistDB,
     clock_arrivals: &[(&str, f64)],
+    per_edge: bool,
     clock_period_ps: u64,
 ) -> PathTiming {
     let aig = AIG::from_netlistdb(netlistdb);
-    let buffer = build_inv_chain_ir_with_arrivals(clock_arrivals);
+    let buffer = build_inv_chain_ir(clock_arrivals, per_edge);
     let ir = root_as_timing_ir(&buffer).unwrap();
     let map = place_flops(&aig);
     PathTiming::from_ir(&aig, netlistdb, &map, &ir, clock_period_ps, 0, None, false)
@@ -248,6 +328,21 @@ fn ir_chain_adds_up_cells_and_wires() {
     );
 }
 
+/// The same chain with senses, a last wire that is 10 ps slower to fall, and a
+/// check for falling data of 120 ps setup and -40 ps hold.
+#[test]
+fn ir_edges_are_timed_separately() {
+    let path = std::path::Path::new("tests/timing_test/sky130_timing/inv_chain.v");
+    let netlistdb = NetlistDB::from_sverilog_file(path, None, &SKY130LeafPins).unwrap();
+    let timing = ir_chain(&netlistdb, &[], true, 10_000);
+    let out = flop(&timing, "dff_out");
+    // Rising: 350 + 747 + 161. Falling: 330 + 747 + 171.
+    let setup = out.setup.unwrap();
+    assert_eq!((setup.arrival_ps, setup.constraint_ps), (1248, 120));
+    let hold = out.hold.unwrap();
+    assert_eq!((hold.arrival_ps, hold.constraint_ps), (1258, -28));
+}
+
 /// A cell that the IR leaves out must not affect others of the same type.
 #[test]
 fn an_uncovered_cell_leaves_its_type_alone() {
@@ -257,7 +352,7 @@ fn an_uncovered_cell_leaves_its_type_alone() {
         "  wire spare;\n  sky130_fd_sc_hd__inv_1 spare_inv (.A(CLK), .Y(spare));\nendmodule";
     let source = source.replacen("endmodule", spare, 1);
     let netlistdb = NetlistDB::from_sverilog_source(&source, None, &SKY130LeafPins).unwrap();
-    let timing = ir_chain(&netlistdb, &[], 10_000);
+    let timing = ir_chain(&netlistdb, &[], false, 10_000);
     assert_eq!(flop(&timing, "dff_out").setup.unwrap().arrival_ps, 1338);
 }
 
@@ -274,8 +369,9 @@ fn clock_skew_counts_at_both_ends() {
 }
 
 /// An IR with the delays of `tests/timing_test/inv_chain_pnr/inv_chain_test.sdf`,
-/// and a clock arrival for each flop given.
-fn build_inv_chain_ir_with_arrivals(clock_arrivals: &[(&str, f64)]) -> Vec<u8> {
+/// and a clock arrival for each flop given. `per_edge` adds what IR 0.3 can say
+/// about edges; see `ir_edges_are_timed_separately`.
+fn build_inv_chain_ir(clock_arrivals: &[(&str, f64)], per_edge: bool) -> Vec<u8> {
     // SDF typ values per inverter, picosecond IOPATH (rise, fall):
     // index → (rise_typ_ps, fall_typ_ps)
     let inv_iopath: [(f64, f64); 16] = [
@@ -373,6 +469,11 @@ fn build_inv_chain_ir_with_arrivals(clock_arrivals: &[(&str, f64)]) -> Vec<u8> {
                 fall_delay: Some(fv),
                 condition: Some(cond_empty),
                 provenance: Some(prov),
+                sense: if per_edge {
+                    timing_ir::ArcSense::Negative
+                } else {
+                    timing_ir::ArcSense::Unknown
+                },
             },
         ));
     }
@@ -393,6 +494,7 @@ fn build_inv_chain_ir_with_arrivals(clock_arrivals: &[(&str, f64)]) -> Vec<u8> {
                 fall_delay: Some(fv),
                 condition: Some(cond_empty),
                 provenance: Some(prov),
+                ..Default::default()
             },
         ));
     }
@@ -413,6 +515,7 @@ fn build_inv_chain_ir_with_arrivals(clock_arrivals: &[(&str, f64)]) -> Vec<u8> {
                 fall_delay: Some(fv),
                 condition: Some(cond_empty),
                 provenance: Some(prov),
+                ..Default::default()
             },
         ));
     }
@@ -425,6 +528,9 @@ fn build_inv_chain_ir_with_arrivals(clock_arrivals: &[(&str, f64)]) -> Vec<u8> {
         let fp = b.create_string(from);
         let tp = b.create_string(to);
         let dv = tv_vec!(b, *delay_ps);
+        let slow_fall = per_edge && *to == "dff_out/D";
+        let rise_delay = slow_fall.then(|| tv_vec!(b, *delay_ps));
+        let fall_delay = slow_fall.then(|| tv_vec!(b, *delay_ps + 10.0));
         ic_offsets.push(InterconnectDelay::create(
             &mut b,
             &InterconnectDelayArgs {
@@ -433,6 +539,8 @@ fn build_inv_chain_ir_with_arrivals(clock_arrivals: &[(&str, f64)]) -> Vec<u8> {
                 to_pin: Some(tp),
                 delay: Some(dv),
                 provenance: Some(prov),
+                rise_delay,
+                fall_delay,
             },
         ));
     }
@@ -441,10 +549,14 @@ fn build_inv_chain_ir_with_arrivals(clock_arrivals: &[(&str, f64)]) -> Vec<u8> {
     // Build setup/hold checks (dff_in: setup=80, hold=-30; dff_out:
     // setup=85, hold=-28).
     let mut sh_offsets = Vec::new();
-    for (cell, setup_ps, hold_ps) in [
-        ("dff_in", 80.0_f64, -30.0_f64),
-        ("dff_out", 85.0_f64, -28.0_f64),
-    ] {
+    let mut checks = vec![
+        ("dff_in", CheckEdge::Posedge, 80.0_f64, -30.0_f64),
+        ("dff_out", CheckEdge::Posedge, 85.0_f64, -28.0_f64),
+    ];
+    if per_edge {
+        checks.push(("dff_out", CheckEdge::Negedge, 120.0, -40.0));
+    }
+    for (cell, edge, setup_ps, hold_ps) in checks {
         let ci = b.create_string(cell);
         let dp = b.create_string("D");
         let cp = b.create_string("CLK");
@@ -457,7 +569,7 @@ fn build_inv_chain_ir_with_arrivals(clock_arrivals: &[(&str, f64)]) -> Vec<u8> {
                 cell_instance: Some(ci),
                 d_pin: Some(dp),
                 clk_pin: Some(cp),
-                edge: CheckEdge::Posedge,
+                edge,
                 setup: Some(sv),
                 hold: Some(hv),
                 condition: Some(cond),
@@ -505,8 +617,25 @@ fn build_inv_chain_ir_with_arrivals(clock_arrivals: &[(&str, f64)]) -> Vec<u8> {
             generator_tool: Some(gt),
             generator_version: Some(gv),
             input_files: Some(if_vec),
+            ..Default::default()
         },
     );
     finish_timing_ir_buffer(&mut b, ir);
     b.finished_data().to_vec()
+}
+
+/// Rounding goes against the flop: a failure by a fraction of a picosecond is
+/// still one.
+#[test]
+fn slack_rounds_down() {
+    assert_eq!((fs(0.4), fs(-0.4)), (400, -400));
+    assert_eq!((to_ps(499), to_ps(500), to_ps(-501)), (0, 1, -1));
+    // The latest arrival is 1338 ps, and setup takes 85.
+    let slack = |skew| {
+        let arrivals = [("dff_in", skew), ("dff_out", 0.0)];
+        let timing = inv_chain_timing(&arrivals, 1423);
+        flop(&timing, "dff_out").setup.unwrap().slack_ps
+    };
+    assert_eq!(slack(0.0), 0);
+    assert_eq!(slack(0.3), -1);
 }

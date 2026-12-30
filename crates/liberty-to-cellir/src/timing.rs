@@ -28,7 +28,8 @@
 //! `liberty_parser::extract_scalar_ps` consumes today.
 
 use cell_model_ir::{
-    CellTiming, ClockEdge, ConstraintArc, ConstraintKind, Corner, DelayArc, DelayKind, TimingValue,
+    ArcSense, CellTiming, ClockEdge, ConstraintArc, ConstraintKind, Corner, DelayArc, DelayKind,
+    TimingValue,
 };
 use liberty_parse::LibertyGroup;
 
@@ -330,12 +331,14 @@ pub fn build_cell_timing(
             } else {
                 DelayKind::Combinational
             };
+            let sense = timing.attr("timing_sense").and_then(|a| a.first_string());
             delays.push(DelayArc {
                 from_pin: related_pin,
                 to_pin: pin_name.to_string(),
                 kind,
                 rise,
                 fall,
+                sense: ArcSense::from_liberty(sense, timing_type.as_deref()),
             });
         }
     }
@@ -526,7 +529,7 @@ mod tests {
             pin(Y) {
               direction : output ;
               timing() {
-                related_pin : "A" ;
+                related_pin : "A" ; timing_sense : negative_unate ;
                 cell_rise(scalar) { values("0.05"); }
                 cell_fall(scalar) { values("0.04"); }
               }
@@ -541,6 +544,7 @@ mod tests {
         assert_eq!(arc.from_pin, "A");
         assert_eq!(arc.to_pin, "Y");
         assert_eq!(arc.kind, DelayKind::Combinational);
+        assert_eq!(arc.sense, ArcSense::Negative);
         // 0.05 ns -> 50 ps.
         assert!((arc.rise[0].typ - 50.0).abs() < 1e-9);
         assert_eq!(arc.rise[0].corner_index, 0);

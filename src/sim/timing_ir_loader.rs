@@ -29,9 +29,9 @@ impl TimingIrFile {
         Ok(Self { buf })
     }
 
-    /// Borrow a typed view of the IR. Cheap (no copy).
+    /// Borrow a typed view of the IR. Cheap: no copy, and no second check.
     pub fn view(&self) -> timing_ir::TimingIR<'_> {
-        // Already verified in `from_bytes`; safe to unwrap.
-        timing_ir::root_as_timing_ir(&self.buf).expect("verified at construction")
+        // SAFETY: `from_bytes` verified the buffer, and nothing changes it.
+        unsafe { timing_ir::root_as_timing_ir_unchecked(&self.buf) }
     }
 }

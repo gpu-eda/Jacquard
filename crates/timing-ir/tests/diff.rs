@@ -63,6 +63,7 @@ fn build_ir_with_arcs(arcs: &[(&str, &str, f64, f64)]) -> Vec<u8> {
                 fall_delay: Some(fall_vec),
                 condition: Some(cond),
                 provenance: Some(provenance),
+                ..Default::default()
             },
         );
         arc_offsets.push(arc);
@@ -86,6 +87,7 @@ fn build_ir_with_arcs(arcs: &[(&str, &str, f64, f64)]) -> Vec<u8> {
             generator_tool: Some(gen_tool),
             generator_version: Some(gen_version),
             input_files: None,
+            ..Default::default()
         },
     );
     finish_timing_ir_buffer(&mut b, ir);

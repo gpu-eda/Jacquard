@@ -129,7 +129,9 @@ if { [string length $sdc_file] > 0 } { lappend input_files $sdc_file }
 # (input_transition, output_transition) pair. We bucket by the output
 # transition (rise/fall) and, across input transitions, take the smallest
 # `min` (for hold) and the largest `max` (for setup). Per-input-transition
-# detail is a richer feature for a future phase.
+# detail is a richer feature for a future phase. The pairs seen give the arc's
+# sense: Positive if input and output move the same way, Negative if they move
+# opposite ways, and Either if both occur.
 # ---------------------------------------------------------------------------
 
 # arcs:      cell-internal delay arcs, keyed "cell|from|to|corner_idx".
@@ -200,27 +202,21 @@ while { [$vit has_next] } {
             set from_full [get_full_name $ef_pin]
             set to_full [get_full_name $et_pin]
             for { set ci 0 } { $ci < $num_corners } { incr ci } {
-                set d_min ""
-                set d_max ""
+                set wkey "$net_name|$from_full|$to_full|$ci"
                 foreach arc [$edge timing_arcs] {
                     set delays [$edge arc_delays $arc]
-                    set arc_min [expr {[lindex $delays [expr {$ci * 2}]] * $SECONDS_TO_PS}]
-                    set arc_max [expr {[lindex $delays [expr {$ci * 2 + 1}]] * $SECONDS_TO_PS}]
-                    set d_min [min_or_set $d_min $arc_min]
-                    set d_max [max_or_set $d_max $arc_max]
-                }
-                if { $d_min eq "" } continue
-                set wkey "$net_name|$from_full|$to_full|$ci"
-                if { ![dict exists $wires $wkey] } {
-                    dict set wires $wkey net $net_name
-                    dict set wires $wkey from_pin $from_full
-                    dict set wires $wkey to_pin $to_full
-                    dict set wires $wkey corner_idx $ci
-                    dict set wires $wkey min $d_min
-                    dict set wires $wkey max $d_max
-                } else {
-                    dict set wires $wkey min [min_or_set [dict get $wires $wkey min] $d_min]
-                    dict set wires $wkey max [max_or_set [dict get $wires $wkey max] $d_max]
+                    set d_min [expr {[lindex $delays [expr {$ci * 2}]] * $SECONDS_TO_PS}]
+                    set d_max [expr {[lindex $delays [expr {$ci * 2 + 1}]] * $SECONDS_TO_PS}]
+                    if { ![dict exists $wires $wkey] } {
+                        dict set wires $wkey [dict create net $net_name \
+                            from_pin $from_full to_pin $to_full corner_idx $ci \
+                            rise_min "" rise_max "" fall_min "" fall_max ""]
+                    }
+                    set to_edge [$arc to_edge_name]
+                    dict set wires $wkey ${to_edge}_min \
+                        [min_or_set [dict get $wires $wkey ${to_edge}_min] $d_min]
+                    dict set wires $wkey ${to_edge}_max \
+                        [max_or_set [dict get $wires $wkey ${to_edge}_max] $d_max]
                 }
             }
             continue
@@ -272,6 +268,14 @@ while { [$vit has_next] } {
         # those land in a later slice if needed.
         if { [::sta::timing_role_is_check $role] } continue
 
+        set edge_sense ""
+        foreach arc [$edge timing_arcs] {
+            set sense "Negative"
+            if { [$arc from_edge_name] eq [$arc to_edge_name] } { set sense "Positive" }
+            if { $edge_sense ne "" && $edge_sense ne $sense } { set sense "Either" }
+            set edge_sense $sense
+        }
+
         # Delay arc — emit one entry per (cell, from, to, corner_idx).
         for { set ci 0 } { $ci < $num_corners } { incr ci } {
             set key "$cell_inst|$from_name|$to_name|$ci"
@@ -284,6 +288,9 @@ while { [$vit has_next] } {
                 dict set arcs $key rise_max ""
                 dict set arcs $key fall_min ""
                 dict set arcs $key fall_max ""
+                dict set arcs $key sense $edge_sense
+            } elseif { [dict get $arcs $key sense] ne $edge_sense } {
+                dict set arcs $key sense "Either"
             }
             foreach arc [$edge timing_arcs] {
                 set delays [$edge arc_delays $arc]
@@ -368,7 +375,7 @@ foreach clk_pin [all_registers -clock_pins] {
 # ---------------------------------------------------------------------------
 
 set fh [open $dump_path "w"]
-puts $fh "# format-version: 1"
+puts $fh "# format-version: 2"
 puts $fh "# generator-tool: opensta-to-ir $generator_version"
 puts $fh "# generator-opensta: OpenSTA"
 puts $fh "# input-files: [join $input_files {, }]"
@@ -402,10 +409,11 @@ dict for {key data} $arcs {
     set rise_typ [expr {($rise_min + $rise_max) / 2.0}]
     set fall_typ [expr {($fall_min + $fall_max) / 2.0}]
 
-    puts $fh [format "ARC\t%s\t%s\t%s\t%d\t%g\t%g\t%g\t%g\t%g\t%g\t\t%s" \
+    puts $fh [format "ARC\t%s\t%s\t%s\t%d\t%g\t%g\t%g\t%g\t%g\t%g\t%s\t\t%s" \
         $cell_inst $from_pin $to_pin $corner_idx \
         $rise_min $rise_typ $rise_max \
         $fall_min $fall_typ $fall_max \
+        [dict get $data sense] \
         $origin]
 }
 
@@ -438,13 +446,15 @@ dict for {key data} $wires {
     set from_pin [dict get $data from_pin]
     set to_pin [dict get $data to_pin]
     set corner_idx [dict get $data corner_idx]
-    set d_min [dict get $data min]
-    set d_max [dict get $data max]
-    set d_typ [expr {($d_min + $d_max) / 2.0}]
+    # An edge that the wire has no delay for takes the other's.
+    foreach field {rise_min rise_max fall_min fall_max} other {fall_min fall_max rise_min rise_max} {
+        set $field [dict get $data $field]
+        if { [set $field] eq "" } { set $field [dict get $data $other] }
+    }
 
-    puts $fh [format "INTERCONNECT\t%s\t%s\t%s\t%d\t%g\t%g\t%g\t%s" \
+    puts $fh [format "INTERCONNECT\t%s\t%s\t%s\t%d\t%g\t%g\t%g\t%g\t%s" \
         $net_name $from_pin $to_pin $corner_idx \
-        $d_min $d_typ $d_max \
+        $rise_min $rise_max $fall_min $fall_max \
         $origin]
 }
 

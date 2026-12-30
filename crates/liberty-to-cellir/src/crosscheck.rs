@@ -537,6 +537,7 @@ mod tests {
                     max: 1.0,
                 }],
                 fall: vec![],
+                sense: Default::default(),
             })
             .collect();
         CellModel {

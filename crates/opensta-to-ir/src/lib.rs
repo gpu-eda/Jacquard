@@ -9,6 +9,7 @@
 //! without invoking the binary.
 
 pub mod builder;
+pub mod conversion;
 pub mod dump;
 pub mod opensta;
 pub mod verilog_filter;

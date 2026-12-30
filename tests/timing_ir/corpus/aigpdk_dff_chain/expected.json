@@ -1,7 +1,7 @@
 {
   "schema_version": {
     "major": 0,
-    "minor": 2,
+    "minor": 3,
     "patch": 0
   },
   "corners": [
@@ -38,7 +38,8 @@
         "source_tool": "opensta-to-ir",
         "source_file": "",
         "origin": "Asserted"
-      }
+      },
+      "sense": "Positive"
     },
     {
       "cell_instance": "a1",
@@ -65,7 +66,8 @@
         "source_tool": "opensta-to-ir",
         "source_file": "",
         "origin": "Asserted"
-      }
+      },
+      "sense": "Positive"
     },
     {
       "cell_instance": "d1",
@@ -92,7 +94,8 @@
         "source_tool": "opensta-to-ir",
         "source_file": "",
         "origin": "Asserted"
-      }
+      },
+      "sense": "Either"
     }
   ],
   "interconnect_delays": [
@@ -103,8 +106,8 @@
       "delay": [
         {
           "corner_index": 0,
-          "min": 45.0,
-          "typ": 55.0,
+          "min": 40.0,
+          "typ": 52.5,
           "max": 65.0
         }
       ],
@@ -112,7 +115,23 @@
         "source_tool": "opensta-to-ir",
         "source_file": "",
         "origin": "Asserted"
-      }
+      },
+      "rise_delay": [
+        {
+          "corner_index": 0,
+          "min": 40.0,
+          "typ": 50.0,
+          "max": 60.0
+        }
+      ],
+      "fall_delay": [
+        {
+          "corner_index": 0,
+          "min": 45.0,
+          "typ": 55.0,
+          "max": 65.0
+        }
+      ]
     },
     {
       "net": "Q",
@@ -199,8 +218,8 @@
         {
           "corner_index": 0,
           "min": 0.0,
-          "typ": 2.5,
-          "max": 5.0
+          "typ": 0.0,
+          "max": 0.0
         }
       ],
       "provenance": {
@@ -213,12 +232,41 @@
   "vendor_extensions": [
 
   ],
-  "generator_tool": "opensta-to-ir 0.1.0",
-  "generator_version": "0.1.0",
+  "generator_tool": "opensta-to-ir 0.3.0",
+  "generator_version": "0.3.0",
   "input_files": [
-    "/Users/roberttaylor/Code/Jacquard/tests/timing_ir/corpus/aigpdk_dff_chain/../../../../aigpdk/aigpdk_nomem.lib",
-    "/Users/roberttaylor/Code/Jacquard/tests/timing_ir/corpus/aigpdk_dff_chain/inputs/dff_chain.v",
-    "/Users/roberttaylor/Code/Jacquard/tests/timing_ir/corpus/aigpdk_dff_chain/inputs/dff_chain.sdf",
-    "/Users/roberttaylor/Code/Jacquard/tests/timing_ir/corpus/aigpdk_dff_chain/inputs/dff_chain.sdc"
-  ]
+    "../../../../aigpdk/aigpdk_nomem.lib",
+    "inputs/dff_chain.v",
+    "inputs/dff_chain.sdf",
+    "inputs/dff_chain.sdc"
+  ],
+  "conversion": {
+    "top": "dff_chain",
+    "inputs": [
+      {
+        "path": "../../../../aigpdk/aigpdk_nomem.lib",
+        "role": "Liberty",
+        "corner": "default",
+        "sha256": "ad7252d3e2884c3a94453d27771762cb4bbf24e27516d25bc494cbfb2a252a10"
+      },
+      {
+        "path": "inputs/dff_chain.v",
+        "role": "Verilog",
+        "corner": "",
+        "sha256": "ae06c3bde6c33524beb9a55885f43dfcd4587922d7d5749fec1aa9cf5b91f9aa"
+      },
+      {
+        "path": "inputs/dff_chain.sdf",
+        "role": "Sdf",
+        "corner": "",
+        "sha256": "f8eccf6753205c4b7a0f5a0fcac8ff3f8230001897847fbfaea407680ced7bfd"
+      },
+      {
+        "path": "inputs/dff_chain.sdc",
+        "role": "Sdc",
+        "corner": "",
+        "sha256": "c706e78cda18c25b6b00f53dea61aed7a1505378f674159ff11614b4bc8dad92"
+      }
+    ]
+  }
 }

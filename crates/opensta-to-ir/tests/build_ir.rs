@@ -5,20 +5,20 @@ use opensta_to_ir::dump::parse_dump;
 use timing_ir::root_as_timing_ir;
 
 const FIXTURE: &str = "\
-# format-version: 1
+# format-version: 2
 # generator-tool: opensta-to-ir 0.1.0
 # generator-opensta: OpenSTA fake-version
 # input-files: a.lib, b.v
 CORNER\t0\ttt_25C_1v80\ttt\t1.80\t25.0
-ARC\tu1\tA\tY\t0\t100.0\t120.0\t140.0\t110.0\t130.0\t150.0\t\tAsserted
-ARC\tu2\tA\tY\t0\t90.0\t110.0\t130.0\t100.0\t120.0\t140.0\t\tAsserted
+ARC\tu1\tA\tY\t0\t100.0\t120.0\t140.0\t110.0\t130.0\t150.0\tPositive\t\tAsserted
+ARC\tu2\tA\tY\t0\t90.0\t110.0\t130.0\t100.0\t120.0\t140.0\tPositive\t\tAsserted
 # end
 ";
 
 #[test]
 fn dump_to_ir_roundtrip_via_flatbuffers() {
     let doc = parse_dump(FIXTURE).expect("dump parses");
-    let (buf, stats) = build_ir(&doc, "0.1.0");
+    let (buf, stats) = build_ir(&doc, "0.1.0", None);
     assert_eq!(stats.corners, 1);
     assert_eq!(stats.arcs, 2);
 
@@ -49,15 +49,15 @@ fn dump_to_ir_roundtrip_via_flatbuffers() {
 #[test]
 fn interconnect_records_are_emitted_to_ir() {
     let dump = "\
-# format-version: 1
+# format-version: 2
 CORNER\t0\tdefault\ttt\t1.0\t25.0
-ARC\tu1\tA\tY\t0\t100.0\t120.0\t140.0\t110.0\t130.0\t150.0\t\tAsserted
-INTERCONNECT\tn1\tu1/Y\tu2/A\t0\t10.0\t15.0\t20.0\tAsserted
-INTERCONNECT\tn2\tu2/Y\tu3/A\t0\t5.5\t8.0\t12.5\tAsserted
+ARC\tu1\tA\tY\t0\t100.0\t120.0\t140.0\t110.0\t130.0\t150.0\tPositive\t\tAsserted
+INTERCONNECT\tn1\tu1/Y\tu2/A\t0\t10.0\t20.0\t10.0\t20.0\tAsserted
+INTERCONNECT\tn2\tu2/Y\tu3/A\t0\t5.5\t12.5\t5.5\t12.5\tAsserted
 # end
 ";
     let doc = parse_dump(dump).expect("parses");
-    let (buf, stats) = build_ir(&doc, "0.1.0");
+    let (buf, stats) = build_ir(&doc, "0.1.0", None);
     assert_eq!(stats.interconnects, 2);
 
     let ir = root_as_timing_ir(&buf).expect("readable IR");
@@ -80,20 +80,20 @@ INTERCONNECT\tn2\tu2/Y\tu3/A\t0\t5.5\t8.0\t12.5\tAsserted
 
     let ic1 = ics.get(1);
     assert_eq!(ic1.net(), Some("n2"));
-    assert!((ic1.delay().unwrap().get(0).typ() - 8.0).abs() < 1e-6);
+    assert!((ic1.delay().unwrap().get(0).typ() - 9.0).abs() < 1e-6);
 }
 
 #[test]
 fn clock_arrival_records_are_emitted_to_ir() {
     let dump = "\
-# format-version: 1
+# format-version: 2
 CORNER\t0\tdefault\ttt\t1.0\t25.0
 CLOCK_ARRIVAL\tu_dff_0\tCLK\t0\t180.0\t195.0\t210.0\tComputed
 CLOCK_ARRIVAL\tu_dff_1\tCLK\t0\t220.5\t240.0\t260.0\tComputed
 # end
 ";
     let doc = parse_dump(dump).expect("parses");
-    let (buf, stats) = build_ir(&doc, "0.1.0");
+    let (buf, stats) = build_ir(&doc, "0.1.0", None);
     assert_eq!(stats.clock_arrivals, 2);
 
     let ir = root_as_timing_ir(&buf).expect("readable IR");
@@ -119,13 +119,50 @@ CLOCK_ARRIVAL\tu_dff_1\tCLK\t0\t220.5\t240.0\t260.0\tComputed
 #[test]
 fn empty_arc_list_produces_zero_arcs_in_ir() {
     let dump = "\
-# format-version: 1
+# format-version: 2
 CORNER\t0\tdefault\ttt\t1.0\t25.0
 # end
 ";
     let doc = parse_dump(dump).expect("parses");
-    let (buf, stats) = build_ir(&doc, "0.1.0");
+    let (buf, stats) = build_ir(&doc, "0.1.0", None);
     assert_eq!(stats.arcs, 0);
     let ir = root_as_timing_ir(&buf).expect("readable IR");
     assert_eq!(ir.timing_arcs().unwrap().len(), 0);
+}
+
+#[test]
+fn senses_and_edge_delays_reach_the_ir() {
+    let arc = |cell: &str, corner: u32, sense: &str| {
+        format!("ARC\t{cell}\tA\tY\t{corner}\t1\t1\t1\t2\t2\t2\t{sense}\t\tComputed\n")
+    };
+    let dump = [
+        "# format-version: 2\n".to_string(),
+        "CORNER\t0\tfast\ttt\t1.0\t25.0\nCORNER\t1\tslow\ttt\t1.0\t25.0\n".to_string(),
+        arc("inv", 0, "Negative"),
+        arc("inv", 1, "Negative"),
+        // The corners' libraries disagree.
+        arc("odd", 0, "Positive"),
+        arc("odd", 1, "Negative"),
+        "INTERCONNECT\tn\ta/Y\tb/A\t0\t10\t10\t14\t14\tComputed\n".to_string(),
+        "INTERCONNECT\tn\ta/Y\tc/A\t0\t10\t10\t10\t10\tComputed\n".to_string(),
+        "# end\n".to_string(),
+    ]
+    .concat();
+    let (buf, _) = build_ir(&parse_dump(&dump).unwrap(), "0", None);
+    let ir = root_as_timing_ir(&buf).unwrap();
+    let senses: Vec<_> = ir
+        .timing_arcs()
+        .unwrap()
+        .iter()
+        .map(|a| a.sense())
+        .collect();
+    assert_eq!(
+        senses,
+        [timing_ir::ArcSense::Negative, timing_ir::ArcSense::Either]
+    );
+    let wires = ir.interconnect_delays().unwrap();
+    assert_eq!(wires.get(0).rise_delay().unwrap().get(0).max(), 10.0);
+    assert_eq!(wires.get(0).fall_delay().unwrap().get(0).max(), 14.0);
+    // One delay for both edges isn't repeated.
+    assert!(wires.get(1).rise_delay().is_none() && wires.get(1).fall_delay().is_none());
 }
