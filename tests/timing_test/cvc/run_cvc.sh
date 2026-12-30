@@ -5,8 +5,8 @@
 #   bash tests/timing_test/cvc/run_cvc.sh
 #
 # Builds the CVC Docker image (cached after first run), then runs the
-# inv_chain testbench with SDF back-annotation. Compares the reported
-# total delay against Jacquard's expected 1323ps.
+# inv_chain testbench with the SDF's maximum delays, which Jacquard's latest
+# arrivals also use. Both should give 1542ps.
 #
 # Outputs:
 #   tests/timing_test/cvc/output/cvc_output.log            (stdout from CVC sim)
@@ -39,7 +39,7 @@ docker run --rm --platform linux/amd64 \
     -w /design \
     --entrypoint /bin/sh \
     "$IMAGE_NAME" \
-    -c 'cvc64 +typdelays tb_cvc.v inv_chain.v && ./cvcsim' 2>&1 | tee "$OUTPUT_DIR/cvc_output.log"
+    -c 'cvc64 +maxdelays tb_cvc.v inv_chain.v && ./cvcsim' 2>&1 | tee "$OUTPUT_DIR/cvc_output.log"
 
 # Move outputs from design dir to output dir
 for f in cvcsim cvc_inv_chain_output.vcd; do
@@ -58,21 +58,13 @@ if grep -q "RESULT: total_delay=" "$OUTPUT_DIR/cvc_output.log"; then
     CVC_TOTAL=$(grep "RESULT: total_delay=" "$OUTPUT_DIR/cvc_output.log" | sed 's/.*=//')
     CVC_CLK_TO_Q=$(grep "RESULT: clk_to_q=" "$OUTPUT_DIR/cvc_output.log" | sed 's/.*=//')
     CVC_CHAIN=$(grep "RESULT: chain_delay=" "$OUTPUT_DIR/cvc_output.log" | sed 's/.*=//')
-    JACQUARD_TOTAL=1323
-    echo "CVC:  clk_to_q=${CVC_CLK_TO_Q}ps  chain=${CVC_CHAIN}ps  total=${CVC_TOTAL}ps"
-    echo "Jacquard: clk_to_q=350ps  chain=973ps  total=${JACQUARD_TOTAL}ps"
-    echo ""
-
-    # Jacquard uses max(rise, fall) per cell — a conservative approximation since
-    # the GPU kernel processes 32 packed signals and can't track per-signal
-    # transition direction. CVC tracks actual rise/fall transitions.
-    # Expected overestimate: 8 inverters × 10ps IOPATH + 8 wires × 1ps = 88ps.
-    DIFF=$((JACQUARD_TOTAL - CVC_TOTAL))
-    echo "Difference: ${DIFF}ps (Jacquard conservative overestimate)"
-    if [ "$DIFF" -ge 0 ] && [ "$DIFF" -le 200 ]; then
-        echo "PASS: Jacquard within expected conservative bound"
+    JACQUARD_TOTAL=1542
+    echo "CVC:      clk_to_q=${CVC_CLK_TO_Q}ps  chain=${CVC_CHAIN}ps  total=${CVC_TOTAL}ps"
+    echo "Expected from Jacquard: total=${JACQUARD_TOTAL}ps"
+    if [ "$CVC_TOTAL" -eq "$JACQUARD_TOTAL" ]; then
+        echo "PASS"
     else
-        echo "FAIL: Unexpected difference (expected 0-200ps overestimate)"
+        echo "FAIL: expected the same total"
         exit 1
     fi
 else

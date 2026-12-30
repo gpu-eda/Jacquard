@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Compare Jacquard's setup and hold slack with OpenSTA's on every flop of the
+# MCU SoC. A flop with more slack than OpenSTA gives it could hide a violation.
+#
+# Usage: LIBERTY=<sky130_fd_sc_hd__tt_025C_1v80.lib> \
+#          bash scripts/ci/opensta_slack_check.sh [output directory]
+#
+# OPENSTA_TO_IR and FLOP_SLACK name prebuilt binaries. OpenSTA is found the way
+# opensta-to-ir finds it.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+
+: "${LIBERTY:?LIBERTY is required (the SKY130 typical corner)}"
+export LIBERTY
+OPENSTA_TO_IR="${OPENSTA_TO_IR:-crates/opensta-to-ir/target/release/opensta-to-ir}"
+FLOP_SLACK="${FLOP_SLACK:-target/release/examples/flop_slack}"
+STA="${JACQUARD_OPENSTA_BIN:-$(bash scripts/build-opensta.sh --print-binary || command -v sta)}"
+OUT_DIR="${1:-target/opensta-slack}"
+mkdir -p "$OUT_DIR"
+OUT_DIR="$(cd "$OUT_DIR" && pwd)"
+
+PERIOD_NS=25
+NETLIST="$PWD/tests/mcu_soc/data/6_final.v"
+export TOP=top SDF="$PWD/tests/mcu_soc/data/6_final.sdf" SDC="$OUT_DIR/clock.sdc"
+cat > "$SDC" <<EOF
+create_clock -name clock -period $PERIOD_NS [get_ports {io\$clk\$i}]
+set_propagated_clock clock
+EOF
+# OpenSTA can't read the behavioral wrappers around the top module.
+# opensta-to-ir strips them itself.
+export VERILOG="$OUT_DIR/top.v"
+awk '/^module top[ (;]/ { on = 1 } on; on && /^endmodule/ { exit }' "$NETLIST" > "$VERILOG"
+
+"$OPENSTA_TO_IR" --opensta-bin "$STA" --liberty "$LIBERTY" --verilog "$NETLIST" \
+  --sdf "$SDF" --sdc "$SDC" --top "$TOP" --output "$OUT_DIR/soc.jtir" \
+  > "$OUT_DIR/convert.log" 2>&1 &
+convert=$!
+OUT="$OUT_DIR/opensta.tsv" "$STA" -no_splash -exit "$PWD/scripts/opensta_slack.tcl" \
+  > "$OUT_DIR/opensta.log" 2>&1 &
+opensta=$!
+failed=""
+wait "$convert" || { failed=1; tail -20 "$OUT_DIR/convert.log"; }
+wait "$opensta" || { failed=1; tail -20 "$OUT_DIR/opensta.log"; }
+[ -z "$failed" ] || exit 1
+
+"$FLOP_SLACK" "$NETLIST" "$TOP" "$OUT_DIR/soc.jtir" "${PERIOD_NS}000" > "$OUT_DIR/jacquard.tsv"
+uv run scripts/compare_slack.py "$OUT_DIR/jacquard.tsv" "$OUT_DIR/opensta.tsv" \
+  | tee "$OUT_DIR/comparison.txt"

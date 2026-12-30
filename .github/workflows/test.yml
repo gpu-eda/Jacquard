@@ -203,9 +203,46 @@ jobs:
           key: ${{ runner.os }}-cargo-opensta-to-ir-${{ hashFiles('crates/opensta-to-ir/Cargo.toml', 'crates/timing-ir/Cargo.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-opensta-to-ir-
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+      - name: Cache volare PDK (sky130A)
+        id: cache-volare
+        uses: actions/cache@v5
+        with:
+          path: ~/.volare
+          key: volare-sky130A-c6d73a35f524070e85faff4a6a9eef49553ebc2b
+      - name: Install sky130A PDK via volare
+        if: steps.cache-volare.outputs.cache-hit != 'true'
+        # Authenticated, for the reason given in prepare-mcu-soc-jtir.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          uv sync --group dev
+          uv run volare enable c6d73a35f524070e85faff4a6a9eef49553ebc2b
       - name: Run opensta-to-ir tests
         working-directory: crates/opensta-to-ir
         run: cargo test
+      - name: Init the simulator's submodules
+        uses: ./.github/actions/init-submodules
+        with:
+          submodules: vendor/eda-infra-rs vendor/sky130_fd_sc_hd vendor/gf180mcu_fd_sc_mcu7t5v0 vendor/gf180mcu_fd_sc_mcu9t5v0
+      - name: Setup sccache
+        uses: ./.github/actions/setup-sccache
+      - name: Compare the MCU SoC's slack with OpenSTA's
+        run: |
+          (cd crates/opensta-to-ir && cargo build --release --bin opensta-to-ir)
+          cargo build --release --example flop_slack
+          export LIBERTY=$HOME/.volare/volare/sky130/versions/c6d73a35f524070e85faff4a6a9eef49553ebc2b/sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib
+          bash scripts/ci/opensta_slack_check.sh
+      - name: Report the slack comparison
+        if: always()
+        run: |
+          {
+            echo "## Slack against OpenSTA, MCU SoC at 25 ns"
+            echo '```'
+            cat target/opensta-slack/comparison.txt 2>/dev/null || echo "No comparison"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   benchmark:
     if: inputs.code == 'true'
@@ -879,7 +916,7 @@ jobs:
         working-directory: tests/timing_test/inv_chain_pnr
         run: |
           echo "=== Running CVC on inv_chain with SDF ==="
-          cvc64 +typdelays tb_cvc.v inv_chain.v 2>&1 | tee cvc_compile.log
+          cvc64 +maxdelays tb_cvc.v inv_chain.v 2>&1 | tee cvc_compile.log
           ./cvcsim 2>&1 | tee cvc_output.log
           echo ""
           echo "=== CVC simulation complete ==="

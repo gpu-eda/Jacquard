@@ -74,7 +74,7 @@ module tb_cvc;
 
   // SDF annotation
   initial begin
-    $sdf_annotate("inv_chain_test_ps.sdf", uut, , , "TYPICAL");
+    $sdf_annotate("inv_chain_test_ps.sdf", uut, , , "MAXIMUM");
   end
 
   // Clock: 10ns period (5000ps high, 5000ps low)
