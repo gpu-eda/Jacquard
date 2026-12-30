@@ -149,6 +149,8 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Documentation
 
+- **Measured benchmarks.** CI times Rocket against `main` on every pull request and against Verilator after
+  every merge, and `docs/benchmarks.md` shows the results. They replace the README's claim of a 5-40X speedup.
 - **A logo.** A 4×4 weave carrying an and-inverter graph: two ANDs and two NOTs,
   one per row and one per column. Warp threads pass under the weft and hop where
   they cross, except where one taps a gate's second leg; madder is reserved for
@@ -186,7 +188,6 @@ A design with SRAM that gets level-split also used to abort, or worse, silently
 read the wrong memory. That's fixed.
 
 ### Added
-
 - **Behavioral-RTL on-ramp (ADR 0021).** `jacquard sim` and `cosim` accept
   behavioral Verilog / SystemVerilog directly, synthesizing to gates through an
   embedded YoWASP Yosys (the `yosys-slang` frontend) run in-process via

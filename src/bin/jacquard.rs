@@ -1164,6 +1164,17 @@ fn raise_state_events(
     }
 }
 
+/// Log how long the simulation itself took. `benchmarks/rocket/run.py` reads this line.
+fn log_speed(cycles: usize, start: std::time::Instant) {
+    let elapsed = start.elapsed().as_secs_f64();
+    clilog::info!(
+        "Simulated {} cycles in {:.3} s ({:.3} us each)",
+        cycles,
+        elapsed,
+        elapsed * 1e6 / cycles.max(1) as f64
+    );
+}
+
 /// Say how many timing reports the values of their cycle ruled out.
 #[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
 fn log_ruled_out(stats: &jacquard::event_buffer::SimStats) {
@@ -1342,13 +1353,7 @@ fn sim_cpu(
             break;
         }
     }
-    let elapsed = start.elapsed().as_secs_f64();
-    clilog::info!(
-        "Simulated {} cycles in {:.3} s ({:.3} us each)",
-        cycles_completed,
-        elapsed,
-        elapsed * 1e6 / cycles_completed.max(1) as f64
-    );
+    log_speed(cycles_completed, start);
     events.report(cycles_completed);
     states
 }
@@ -1490,6 +1495,7 @@ fn sim_metal(
     let mut final_control = SimControl::Continue;
 
     let timer_sim = clilog::stimer!("simulation");
+    let start = std::time::Instant::now();
 
     for cycle_i in 0..num_cycles {
         unsafe {
@@ -1592,6 +1598,7 @@ fn sim_metal(
     }
 
     clilog::finish!(timer_sim);
+    log_speed(cycles_completed, start);
 
     report_end(&final_control, cycles_completed, &sim_stats);
     log_ruled_out(&sim_stats);
@@ -1652,6 +1659,7 @@ fn sim_cuda(
     // Launch GPU simulation
     device.synchronize();
     let timer_sim = clilog::stimer!("simulation");
+    let start = std::time::Instant::now();
 
     // #104: when the design has timing, dispatch the *timed* launcher
     // (event buffer + violation masks) and drain setup/hold violations into the
@@ -1689,6 +1697,7 @@ fn sim_cuda(
         );
         device.synchronize();
         clilog::finish!(timer_sim);
+        log_speed(num_cycles, start);
 
         // Copy the GPU-updated event buffer back into an aligned struct.
         let mut event_box = Box::new(EventBuffer::new());
@@ -1723,6 +1732,7 @@ fn sim_cuda(
         );
         device.synchronize();
         clilog::finish!(timer_sim);
+        log_speed(num_cycles, start);
     }
 
     let slot = script.effective_state_size() as usize;
@@ -1780,6 +1790,7 @@ fn sim_hip(
     // Launch GPU simulation
     device.synchronize();
     let timer_sim = clilog::stimer!("simulation");
+    let start = std::time::Instant::now();
 
     // #104: timed launcher (event buffer + violation masks) when timing is on.
     // See sim_cuda for the rationale (single bulk launch → drain events once).
@@ -1814,6 +1825,7 @@ fn sim_hip(
         );
         device.synchronize();
         clilog::finish!(timer_sim);
+        log_speed(num_cycles, start);
 
         unsafe {
             std::ptr::copy_nonoverlapping(
@@ -1846,6 +1858,7 @@ fn sim_hip(
         );
         device.synchronize();
         clilog::finish!(timer_sim);
+        log_speed(num_cycles, start);
     }
 
     let slot = script.effective_state_size() as usize;

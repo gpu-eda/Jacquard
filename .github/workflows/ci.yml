@@ -156,6 +156,9 @@ jobs:
     needs: [changes, lint]
     if: needs.changes.outputs.code == 'true'
     uses: ./.github/workflows/build.yml
+    with:
+      # Pull requests time their build against main's. See the Rocket benchmark in test.yml.
+      retention-days: ${{ github.event_name == 'push' && 14 || 1 }}
 
   # Run the test batch against the prebuilt artifacts. Always invoked (so a
   # FAILED build surfaces as failed test checks rather than silently-passing
@@ -165,6 +168,10 @@ jobs:
     needs: [changes, build]
     if: always()
     uses: ./.github/workflows/test.yml
+    # The Rocket benchmark reads main's build from an earlier run, and publishes to gh-pages.
+    permissions:
+      contents: write
+      actions: read
     with:
       code: ${{ needs.changes.outputs.code }}
       build_result: ${{ needs.build.result }}
