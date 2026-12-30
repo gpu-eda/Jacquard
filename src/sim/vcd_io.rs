@@ -436,8 +436,6 @@ pub fn parse_input_vcd(
             FastFlowToken::Value(FFValueChange { id, bits }) => {
                 seen_values = true;
                 if let Some(pins) = vcd2inp.get(&id.0) {
-                    // There can be more than one space before the code.
-                    let bits = bits.trim_ascii_end();
                     for &(pin, from_right) in pins {
                         let aigpin = aig.pin2aigpin_iv[pin];
                         assert_eq!(aigpin & 1, 0);
