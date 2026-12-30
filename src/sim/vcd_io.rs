@@ -238,12 +238,25 @@ pub fn auto_detect_vcd_scope<'i>(
 
 // ── VCD input parsing ───────────────────────────────────────────────────────
 
+/// Which value a clock edge sees of an input that changes at the same time. The VCD
+/// doesn't say which one the testbench meant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum InputsAtEdge {
+    /// The new value, for a testbench that sets its inputs and then raises the clock.
+    New,
+    /// The value from before, for inputs that come from flops or non-blocking
+    /// assignments on the same clock.
+    Old,
+}
+
 /// Result of parsing input VCD: the state vectors and cycle timestamps.
 pub struct ParsedInputVCD {
     /// Flattened input state vectors, one per cycle + trailing state.
     pub input_states: Vec<u32>,
     /// (offset_into_input_states, vcd_timestamp) per cycle.
     pub offsets_timestamps: Vec<(usize, u64)>,
+    /// Clock edges at which another input changed too, after the starting values.
+    pub edges_with_input_changes: usize,
 }
 
 /// Resolve the top scope from VCD header, either from user-specified path or auto-detection.
@@ -352,6 +365,8 @@ pub fn match_vcd_inputs(
 }
 
 /// Parse input VCD flow into state vectors for simulation.
+///
+/// `inputs_at_edge` picks what a clock edge sees of an input that changes with it.
 pub fn parse_input_vcd(
     vcdflow: &mut vcd_ng::FastFlow<std::fs::File>,
     vcd2inp: &HashMap<(u64, usize), usize>,
@@ -359,6 +374,7 @@ pub fn parse_input_vcd(
     script: &FlattenedScriptV1,
     netlistdb: &NetlistDB,
     max_clock_edges: Option<usize>,
+    inputs_at_edge: InputsAtEdge,
 ) -> ParsedInputVCD {
     use vcd_ng::{FFValueChange, FastFlowToken};
 
@@ -366,7 +382,13 @@ pub fn parse_input_vcd(
     let mut vcd_time_last_active = u64::MAX;
     let mut vcd_time = 0;
     let mut last_vcd_time_active = true;
-    let mut delayed_bit_changes = HashSet::new();
+    // What inputs change to once the edges at this time have seen their old values.
+    let mut delayed_bit_changes: HashMap<u32, bool> = HashMap::new();
+    // The first values in the file are where the inputs start, not changes.
+    let mut seen_values = false;
+    let mut starting = true;
+    let mut input_changed = false;
+    let mut edges_with_input_changes = 0;
 
     let mut input_states = Vec::new();
     let mut offsets_timestamps = Vec::new();
@@ -377,6 +399,7 @@ pub fn parse_input_vcd(
                 if t == vcd_time {
                     continue;
                 }
+                starting &= !seen_values;
                 if last_vcd_time_active {
                     input_states.extend(state.iter().copied());
                     offsets_timestamps.push((input_states.len(), vcd_time_last_active));
@@ -390,24 +413,28 @@ pub fn parse_input_vcd(
                             state[p as usize >> 5] &= !(1 << (p & 31));
                         }
                     }
-                    if let Some(max_clock_edges) = max_clock_edges {
-                        if offsets_timestamps.len() >= max_clock_edges {
-                            clilog::info!("reached --max-clock-edges, stop reading input vcd");
-                            break;
-                        }
+                }
+                for (pos, value) in delayed_bit_changes.drain() {
+                    let bit = 1u32 << (pos & 31);
+                    let word = &mut state[(pos >> 5) as usize];
+                    *word = if value { *word | bit } else { *word & !bit };
+                }
+                if let (true, Some(max_clock_edges)) = (last_vcd_time_active, max_clock_edges) {
+                    if offsets_timestamps.len() >= max_clock_edges {
+                        clilog::info!("reached --max-clock-edges, stop reading input vcd");
+                        break;
                     }
                 }
                 if last_vcd_time_active {
                     vcd_time_last_active = vcd_time;
+                    edges_with_input_changes += usize::from(input_changed);
                 }
+                input_changed = false;
                 vcd_time = t;
                 last_vcd_time_active = false;
-
-                for pos in std::mem::take(&mut delayed_bit_changes) {
-                    state[(pos >> 5) as usize] ^= 1u32 << (pos & 31);
-                }
             }
             FastFlowToken::Value(FFValueChange { id, bits }) => {
+                seen_values = true;
                 for (pos, b) in bits.iter().enumerate() {
                     if let Some(&pin) = vcd2inp.get(&(id.0, pos)) {
                         let aigpin = aig.pin2aigpin_iv[pin];
@@ -424,28 +451,35 @@ pub fn parse_input_vcd(
                                 );
                             }
                         };
-                        let old_value = state[(pos >> 5) as usize] >> (pos & 31) & 1;
-                        if old_value
-                            == match b {
-                                b'1' => 1,
-                                _ => 0,
+                        let value = *b == b'1';
+                        let old_value = state[(pos >> 5) as usize] >> (pos & 31) & 1 != 0;
+                        let clock = aig.clock_pin2aigpins.get(&pin).copied();
+                        if clock.is_none() && !starting && inputs_at_edge == InputsAtEdge::Old {
+                            // It may change more than once at this time.
+                            let latest = delayed_bit_changes.get(&pos).copied();
+                            if latest.unwrap_or(old_value) != value {
+                                input_changed = true;
+                                delayed_bit_changes.insert(pos, value);
                             }
-                        {
                             continue;
                         }
-                        if let Some((pe, ne)) = aig.clock_pin2aigpins.get(&pin).copied() {
-                            if pe != usize::MAX && old_value == 0 {
+                        if old_value == value {
+                            continue;
+                        }
+                        if let Some((pe, ne)) = clock {
+                            if pe != usize::MAX && value {
                                 last_vcd_time_active = true;
                                 let p = *script.input_map.get(&pe).unwrap();
                                 state[p as usize >> 5] |= 1 << (p & 31);
                             }
-                            if ne != usize::MAX && old_value == 1 {
+                            if ne != usize::MAX && !value {
                                 last_vcd_time_active = true;
                                 let p = *script.input_map.get(&ne).unwrap();
                                 state[p as usize >> 5] |= 1 << (p & 31);
                             }
-                            delayed_bit_changes.insert(pos);
+                            delayed_bit_changes.insert(pos, value);
                         } else {
+                            input_changed |= !starting;
                             state[(pos >> 5) as usize] ^= 1u32 << (pos & 31);
                         }
                     }
@@ -459,6 +493,7 @@ pub fn parse_input_vcd(
     ParsedInputVCD {
         input_states,
         offsets_timestamps,
+        edges_with_input_changes,
     }
 }
 
@@ -1444,5 +1479,115 @@ mod timing_arrival_tests {
             "zero arrival should place transition at clock edge, got:\n{}",
             vcd_output
         );
+    }
+
+    /// The value of `d` in each slot: the start, each rising edge after it, and the state
+    /// after the last one. Also how many edges had an input change with them.
+    fn d_in_slots(
+        changes: &str,
+        inputs_at_edge: InputsAtEdge,
+        max_clock_edges: Option<usize>,
+    ) -> (Vec<u8>, usize) {
+        let source = "module top(clk, d, q);
+  input clk, d;
+  output q;
+  DFF ff (.CLK(clk), .D(d), .Q(q));
+endmodule
+";
+        let pins = crate::aigpdk::AIGPDKLeafPins();
+        let netlistdb = NetlistDB::from_sverilog_source(source, None, &pins).unwrap();
+        let aig = AIG::from_netlistdb(&netlistdb);
+        let script = FlattenedScriptV1::io_only(&aig, (1..=aig.num_aigpins).collect());
+
+        let header = "$timescale 1ps $end
+$scope module top $end
+$var wire 1 ! clk $end
+$var wire 1 \" d $end
+$upscope $end
+$enddefinitions $end
+";
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        std::io::Write::write_all(&mut file, (header.to_string() + changes).as_bytes()).unwrap();
+        let mut reader = std::io::BufReader::new(file.reopen().unwrap());
+        let header = vcd_ng::Parser::new(&mut reader).parse_header().unwrap();
+        let ScopeItem::Scope(top) = &header.items[0] else {
+            panic!("no scope")
+        };
+        let (vcd2inp, _) = match_vcd_inputs(top, &netlistdb);
+        let parsed = parse_input_vcd(
+            &mut vcd_ng::FastFlow::new(file.reopen().unwrap(), 4096),
+            &vcd2inp,
+            &aig,
+            &script,
+            &netlistdb,
+            max_clock_edges,
+            inputs_at_edge,
+        );
+        // `d` is the second variable, so its id is 1.
+        let pos = script.input_map[&(aig.pin2aigpin_iv[vcd2inp[&(1, 0)]] >> 1)];
+        let slots = parsed
+            .input_states
+            .chunks(script.reg_io_state_size as usize);
+        (
+            slots
+                .map(|slot| crate::sim::models::read_bit(slot, pos))
+                .collect(),
+            parsed.edges_with_input_changes,
+        )
+    }
+
+    /// Rising edges at 10, 30 and 50. `d` rises with the first and falls with the third.
+    const CHANGES_WITH_CLOCK: &str = "#0\n0!\n0\"\n#10\n1!\n1\"\n#20\n0!\n#30\n1!\n#40\n0!\n\
+                                      #50\n0\"\n1!\n#60\n0!\n#70\n";
+
+    #[test]
+    fn an_input_that_changes_with_the_clock() {
+        let slots = |choice| d_in_slots(CHANGES_WITH_CLOCK, choice, None);
+        assert_eq!(slots(InputsAtEdge::New), (vec![0, 1, 1, 0, 0], 2));
+        assert_eq!(slots(InputsAtEdge::Old), (vec![0, 0, 1, 1, 0], 2));
+    }
+
+    #[test]
+    fn a_shortened_run_keeps_the_changes_of_its_last_edge() {
+        let slots = |choice| d_in_slots(CHANGES_WITH_CLOCK, choice, Some(2)).0;
+        assert_eq!(slots(InputsAtEdge::New), [0, 1, 1]);
+        assert_eq!(slots(InputsAtEdge::Old), [0, 0, 1]);
+    }
+
+    /// The first values count from the start, even with an edge and at a late time.
+    #[test]
+    fn inputs_that_change_between_edges_are_the_same_either_way() {
+        for start in ["#0", "#5"] {
+            let recorded = format!(
+                "{start}\n1!\n1\"\n#10\n0!\n#15\n0\"\n#20\n1!\n#25\n1\"\n#30\n0!\n#40\n1!\n#50\n"
+            );
+            for choice in [InputsAtEdge::New, InputsAtEdge::Old] {
+                let (slots, changed) = d_in_slots(&recorded, choice, None);
+                assert!(
+                    slots.ends_with(&[1, 0, 1, 1]),
+                    "{start} {choice:?}: {slots:?}"
+                );
+                assert_eq!(changed, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn an_input_can_change_twice_at_one_time() {
+        // Up and back down with the edge at 10, then down, up and down at 30.
+        let recorded =
+            "#0\n0!\n0\"\n#10\n1!\n1\"\n0\"\n#15\n1\"\n#20\n0!\n#30\n0\"\n1!\n1\"\n0\"\n\
+                        #40\n0!\n#50\n1!\n#60\n";
+        let slots = |choice| d_in_slots(recorded, choice, None).0;
+        assert_eq!(slots(InputsAtEdge::Old), [0, 0, 1, 0, 0]);
+        assert_eq!(slots(InputsAtEdge::New), [0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_value_written_again_is_not_a_change() {
+        let recorded = "#0\n0!\n1\"\n#10\n1!\n1\"\n#20\n0!\n#30\n1!\n1\"\n#40\n";
+        for choice in [InputsAtEdge::New, InputsAtEdge::Old] {
+            assert_eq!(d_in_slots(recorded, choice, None), (vec![1; 4], 0));
+        }
     }
 }

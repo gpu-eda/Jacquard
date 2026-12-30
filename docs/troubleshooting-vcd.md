@@ -293,6 +293,23 @@ $timescale 1ps $end
 
 Clock periods in testbench should use same time unit.
 
+### 5. Check When Inputs Change
+
+A VCD often has inputs that change at the same time as a clock edge, and it doesn't say whether the
+edge should see the old value or the new one. That depends on the testbench:
+
+| The testbench | Edges should see | Option |
+|---|---|---|
+| Sets an input with `=`, then raises the clock | the new value | `--inputs-at-edge new`, the default |
+| Drives inputs from flops, or with `<=` at the clock edge | the old value | `--inputs-at-edge old` |
+| Is a `cosim` run saved with `--stimulus-vcd` | the new value | `--inputs-at-edge new` |
+
+With the wrong choice, the design sees those inputs a cycle early or late. Outputs can look right for
+thousands of cycles before they differ. `jacquard sim` warns if a recording has such changes and you
+haven't chosen. The first values in the file are always taken as the starting values.
+
+If a testbench does both, make it change its inputs away from the clock edge.
+
 ## Validation Steps
 
 After fixing VCD issues, validate GEM is reading inputs correctly:

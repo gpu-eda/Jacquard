@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use jacquard::sim::setup::DesignArgs;
+use jacquard::sim::vcd_io::InputsAtEdge;
 
 /// `--timing-report` / `--timing-summary` plumbing for GPU sim entry
 /// points. The report is built whenever either flag is requested; the
@@ -247,6 +248,11 @@ struct SimArgs {
     /// cxxrtl `num_steps` 1:1.
     #[clap(long)]
     max_clock_edges: Option<usize>,
+
+    /// Which value a clock edge sees of an input that changes at the same time. The
+    /// default is `new`, with a warning if it matters.
+    #[clap(long, value_enum)]
+    inputs_at_edge: Option<InputsAtEdge>,
 
     /// JSON file path for extracting display format strings.
     #[clap(long)]
@@ -900,7 +906,16 @@ fn cmd_sim(args: SimArgs) {
         &design.script,
         &design.netlistdb,
         args.max_clock_edges,
+        args.inputs_at_edge.unwrap_or(InputsAtEdge::New),
     );
+    if args.inputs_at_edge.is_none() && parsed.edges_with_input_changes > 0 {
+        clilog::warn!(
+            "Inputs change at the same time as a clock edge, {} times. Those edges see the new \
+             values. If the inputs came from flops on the same clock, use --inputs-at-edge old. \
+             See docs/troubleshooting-vcd.md.",
+            parsed.edges_with_input_changes
+        );
+    }
 
     // Set up output VCD writer. Create the parent dir first so an output
     // path under a scratch dir like `target/test-out/` doesn't fail.
