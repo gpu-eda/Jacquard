@@ -1372,6 +1372,9 @@ fn sim_metal(
     use metal::{Device as MTLDevice, MTLResourceOptions, MTLSize};
     use ulib::{AsUPtr, AsUPtrMut, Device, UVec};
 
+    /// Enough to hide the time it takes to start a cycle and to notice its end.
+    const CYCLES_IN_FLIGHT: usize = 8;
+
     let script = &design.script;
 
     let timing = script.path_timing.as_ref();
@@ -1400,12 +1403,15 @@ fn sim_metal(
     let num_cycles = offsets_timestamps.len();
 
     // When xprop is enabled, expand the value-only state buffer to include X-mask
-    let mut expanded_states = if script.xprop_enabled {
-        jacquard::sim::vcd_io::expand_states_for_xprop(input_states, script)
-    } else {
-        input_states.to_vec()
+    let slot = script.effective_state_size() as usize;
+    let initial_states = |values: &[u32]| {
+        if script.xprop_enabled {
+            jacquard::sim::vcd_io::expand_states_for_xprop(values, script)
+        } else {
+            values.to_vec()
+        }
     };
-    let mut input_states_uvec: UVec<_> = expanded_states.into();
+    let mut input_states_uvec: UVec<_> = initial_states(input_states).into();
     input_states_uvec.as_mut_uptr(device);
     let mut sram_storage: UVec<u32> = UVec::new_zeroed(script.sram_storage_size as usize, device);
     // SRAM X-mask shadow: all 0xFFFFFFFF (unknown) initially when xprop enabled
@@ -1460,16 +1466,6 @@ fn sim_metal(
         None,
     );
 
-    // Event buffer
-    let event_buffer = Box::new(EventBuffer::new());
-    let event_buffer_ptr = Box::into_raw(event_buffer);
-    let event_buffer_metal = mtl_device.new_buffer_with_bytes_no_copy(
-        event_buffer_ptr as *const _,
-        std::mem::size_of::<EventBuffer>() as u64,
-        MTLResourceOptions::StorageModeShared,
-        None,
-    );
-
     let timing_buffer = timing.map(|t| {
         let buf = t.violation_masks(script.reg_io_state_size as usize);
         mtl_device.new_buffer_with_data(
@@ -1497,63 +1493,71 @@ fn sim_metal(
     let timer_sim = clilog::stimer!("simulation");
     let start = std::time::Instant::now();
 
-    for cycle_i in 0..num_cycles {
-        unsafe {
-            (*event_buffer_ptr).reset();
-        }
-
-        for stage_i in 0..script.num_major_stages {
-            let params = SimParams {
-                num_blocks: script.num_blocks as u64,
-                num_major_stages: script.num_major_stages as u64,
-                num_cycles: num_cycles as u64,
-                state_size: script.effective_state_size() as u64,
-                current_cycle: cycle_i as u64,
-                current_stage: stage_i as u64,
-            };
-
-            let params_buffer = mtl_device.new_buffer_with_data(
-                &params as *const SimParams as *const _,
-                std::mem::size_of::<SimParams>() as u64,
-                MTLResourceOptions::StorageModeShared,
-            );
-
+    // Send cycles ahead of the one being checked, so the CPU and GPU don't wait for
+    // each other on every cycle. Each has its own events, which are read in order.
+    let submit = |cycle_i: usize, events: &metal::Buffer| {
+        // Without a pool, Metal's objects for every cycle would stay until the end.
+        objc::rc::autoreleasepool(|| {
             let command_buffer = command_queue.new_command_buffer();
             let encoder = command_buffer.new_compute_command_encoder();
-
             encoder.set_compute_pipeline_state(&pipeline_state);
             encoder.set_buffer(0, Some(&blocks_start_buffer), 0);
             encoder.set_buffer(1, Some(&blocks_data_buffer), 0);
             encoder.set_buffer(2, Some(&sram_data_buffer), 0);
             encoder.set_buffer(3, Some(&states_buffer), 0);
-            encoder.set_buffer(4, Some(&params_buffer), 0);
-            encoder.set_buffer(5, Some(&event_buffer_metal), 0);
+            encoder.set_buffer(5, Some(events), 0);
             // Buffer slot 6: timing masks
             encoder.set_buffer(6, timing_buffer.as_ref().map(|v| &**v), 0);
             // Buffer slot 7: SRAM X-mask shadow
             encoder.set_buffer(7, Some(&sram_xmask_buffer), 0);
-
-            let threads_per_threadgroup = MTLSize::new(256, 1, 1);
-            let threadgroups = MTLSize::new(script.num_blocks as u64, 1, 1);
-
-            encoder.dispatch_thread_groups(threadgroups, threads_per_threadgroup);
+            // The encoder runs its dispatches in order, so each stage sees the last.
+            for stage_i in 0..script.num_major_stages {
+                let params = SimParams {
+                    num_blocks: script.num_blocks as u64,
+                    num_major_stages: script.num_major_stages as u64,
+                    num_cycles: num_cycles as u64,
+                    state_size: slot as u64,
+                    current_cycle: cycle_i as u64,
+                    current_stage: stage_i as u64,
+                };
+                encoder.set_bytes(
+                    4,
+                    std::mem::size_of::<SimParams>() as u64,
+                    &params as *const SimParams as *const _,
+                );
+                encoder.dispatch_thread_groups(
+                    MTLSize::new(script.num_blocks as u64, 1, 1),
+                    MTLSize::new(256, 1, 1),
+                );
+            }
             encoder.end_encoding();
-
             command_buffer.commit();
-            command_buffer.wait_until_completed();
-        }
+            command_buffer.to_owned()
+        })
+    };
+    let event_buffers: [metal::Buffer; CYCLES_IN_FLIGHT] = std::array::from_fn(|_| {
+        let size = std::mem::size_of::<EventBuffer>() as u64;
+        mtl_device.new_buffer(size, MTLResourceOptions::StorageModeShared)
+    });
+    let events_of = |cycle_i: usize| &event_buffers[cycle_i % CYCLES_IN_FLIGHT];
+    let mut in_flight = std::collections::VecDeque::new();
 
-        // SAFETY: the GPU has finished with both buffers, and nothing writes the state
-        // until the next cycle.
-        let states = unsafe { std::slice::from_raw_parts(states_ptr, input_states_uvec.len()) };
-        let slot = script.effective_state_size() as usize;
-        raise_state_events(
-            script,
-            &states[(cycle_i + 1) * slot..][..slot],
-            cycle_i,
-            // SAFETY: as above, and nothing else borrows the events.
-            unsafe { &mut *event_buffer_ptr },
-        );
+    for cycle_i in 0..num_cycles {
+        while in_flight.len() < CYCLES_IN_FLIGHT && cycle_i + in_flight.len() < num_cycles {
+            let next = cycle_i + in_flight.len();
+            let buffer = events_of(next);
+            // SAFETY: the last cycle that used this buffer has been checked.
+            unsafe { (*(buffer.contents() as *const EventBuffer)).reset() };
+            in_flight.push_back(submit(next, buffer));
+        }
+        let command_buffer = in_flight.pop_front().expect("a cycle in flight");
+        command_buffer.wait_until_completed();
+        // SAFETY: the GPU has finished with them.
+        let events = unsafe { &mut *(events_of(cycle_i).contents() as *mut EventBuffer) };
+
+        // SAFETY: the cycles still in flight only write the states after this one.
+        let states = unsafe { std::slice::from_raw_parts(states_ptr, (cycle_i + 2) * slot) };
+        raise_state_events(script, &states[(cycle_i + 1) * slot..], cycle_i, events);
 
         // Process events
         let mut violation_observer_closure = report_builder
@@ -1571,17 +1575,15 @@ fn sim_metal(
                 .as_mut()
                 .map(|f| f as &mut dyn FnMut(jacquard::timing_report::ViolationRecord)),
         };
-        let control = unsafe {
-            process_events(
-                &*event_buffer_ptr,
-                &assert_config,
-                &mut sim_stats,
-                reporting,
-                |msg_id, cycle, _data| {
-                    clilog::debug!("[cycle {}] Event processed: message id={}", cycle, msg_id);
-                },
-            )
-        };
+        let control = process_events(
+            events,
+            &assert_config,
+            &mut sim_stats,
+            reporting,
+            |msg_id, cycle, _data| {
+                clilog::debug!("[cycle {}] Event processed: message id={}", cycle, msg_id);
+            },
+        );
 
         cycles_completed = cycle_i + 1;
 
@@ -1597,6 +1599,9 @@ fn sim_metal(
         }
     }
 
+    for command_buffer in &in_flight {
+        command_buffer.wait_until_completed();
+    }
     clilog::finish!(timer_sim);
     log_speed(cycles_completed, start);
 
@@ -1607,12 +1612,15 @@ fn sim_metal(
         report_cfg.emit_report(builder, &sim_stats, cycles_completed as u32);
     }
 
-    // Clean up event buffer
-    unsafe {
-        drop(Box::from_raw(event_buffer_ptr));
-    }
-
-    input_states_uvec[..].to_vec()
+    let mut states = input_states_uvec[..].to_vec();
+    // Undo the cycles that ran after the one that ended the simulation, because the
+    // callers aren't told where it ended.
+    let first = cycles_completed + 1;
+    let last = first + in_flight.len();
+    let value_slot = script.reg_io_state_size as usize;
+    let inputs = &input_states[first * value_slot..last * value_slot];
+    states[first * slot..last * slot].copy_from_slice(&initial_states(inputs));
+    states
 }
 
 #[cfg(feature = "cuda")]
