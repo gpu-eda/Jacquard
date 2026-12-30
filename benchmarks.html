@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-b83bac1a.js";
+            window.path_to_searchindex_js = "searchindex-9c0ba958.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-ae8a9102.js"></script>
@@ -209,7 +209,7 @@ small changes from one day to the next mean little.</li>
 </ul>
 <h2 id="how-ci-uses-it"><a class="header" href="#how-ci-uses-it">How CI uses it</a></h2>
 <p>Every pull request that changes code runs the benchmark twice over on one machine: with its own build and with
-the last one from <code>main</code>. The outputs have to match the recording. If a backend is more than 10% slower, the
+the last one from <code>main</code>. The outputs have to match the recording. If a backend is more than 20% slower, the
 pull request gets a warning, but it doesn’t fail. After a merge, Verilator runs too, and the results are added
 to this page.</p>
 <h2 id="run-it-yourself"><a class="header" href="#run-it-yourself">Run it yourself</a></h2>
