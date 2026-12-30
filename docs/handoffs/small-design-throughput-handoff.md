@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2026-12-30
-**Branch:** `fix/short-vcd-vectors` in `.claude/worktrees/rocket-bench`. Start new work from `main`.
+**Branch:** `ci/fft-benchmark` in `.claude/worktrees/rocket-bench`, on top of #302's branch. Not pushed.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -20,12 +20,13 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 **Next session should pick up:** these, in order.
 
-1. Merge #302 (`fix/short-vcd-vectors`), once green. #301 (the benchmark warns at 20%) is merged. #302 is
-   for wrong results: `sim` misread VCD vectors written without their leading zeros, as Icarus Verilog writes
-   them, and drove only one of several ports that share a VCD code.
-2. Add LogikBench's `fft` to the CI benchmark, next to Rocket. It takes a sample on every cycle, so it's fully busy.
-3. Read netlists with `signed` ports, which Yosys writes for `fft`. The parser is in `vendor/eda-infra-rs`
-   (`sverilogparse`), our fork. Until then, strip the word from the netlist.
+1. Merge [#302](https://github.com/gpu-eda/Jacquard/pull/302), once green. It fixes wrong results: `sim` misread VCD
+   vectors written without their leading zeros, as Icarus Verilog writes them, and drove only one of several
+   ports that share a VCD code.
+2. Open a pull request for the netlist parser accepting `signed`, which Yosys writes for `fft`. It's a commit on the
+   branch above that moves `vendor/eda-infra-rs` to `1be00b7`, already on our fork's `jacquard-integration`.
+3. Add LogikBench's `fft` to the CI benchmark, next to Rocket. It takes a sample on every cycle, so it's fully busy.
+   Still to choose: where CI gets the netlist and the recording. Making them needs Yosys and Icarus Verilog.
 
 The LogikBench trial, from 2026-12-30: random data for 20,000 cycles, on a busy M4 Pro, so rough. Every output bit
 matched the RTL on every simulator. All in µs per cycle:
