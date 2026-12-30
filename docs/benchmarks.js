@@ -1,7 +1,7 @@
-// Fills in docs/benchmarks.md from the history that CI keeps on gh-pages.
-(async () => {
-  const place = document.getElementById("rocket-results");
-  const site = "https://gpu-eda.github.io/Jacquard/bench-data/rocket.json";
+// Fills in docs/benchmarks.md from the histories that CI keeps on gh-pages.
+const show = async (design) => {
+  const place = document.getElementById(`${design}-results`);
+  const site = `https://gpu-eda.github.io/Jacquard/bench-data/${design}.json`;
   const answer = await fetch(site);
   if (!answer.ok) return;
   const history = (await answer.json()).reverse();
@@ -39,4 +39,6 @@
       ]),
     ),
   );
-})();
+};
+show("rocket");
+show("fft");

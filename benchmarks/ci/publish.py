@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Add one result from run.py to the history on the gh-pages branch.
 
-Usage: GH_TOKEN=... GITHUB_REPOSITORY=<owner/name> python3 publish.py <result.json>
+Usage: GH_TOKEN=... GITHUB_REPOSITORY=<owner/name> python3 publish.py <design>.json
+The history goes in bench-data/<design>.json.
 """
 
 import base64
@@ -14,7 +15,6 @@ import sys
 import time
 from pathlib import Path
 
-HISTORY = "bench-data/rocket.json"
 KEEP = 200
 
 
@@ -26,9 +26,11 @@ def gh(*args: str, body: dict | None = None) -> subprocess.CompletedProcess[str]
 
 
 def main() -> None:
-    entry = json.loads(Path(sys.argv[1]).read_text())
+    result = Path(sys.argv[1])
+    history_path = f"bench-data/{result.name}"
+    entry = json.loads(result.read_text())
     entry["date"] = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-    url = f"repos/{os.environ['GITHUB_REPOSITORY']}/contents/{HISTORY}"
+    url = f"repos/{os.environ['GITHUB_REPOSITORY']}/contents/{history_path}"
     for attempt in range(5):
         got = gh(f"{url}?ref=gh-pages")
         if got.returncode == 0:
@@ -48,7 +50,7 @@ def main() -> None:
         content = base64.b64encode(
             (json.dumps(history[-KEEP:], indent=1) + "\n").encode()
         )
-        message = f"bench: Rocket at {entry['commit'][:8]}"
+        message = f"bench: {result.stem} at {entry['commit'][:8]}"
         body = {
             "message": message,
             "branch": "gh-pages",
@@ -58,7 +60,7 @@ def main() -> None:
         # This fails if something else wrote to the file or the branch in between.
         put = gh("--method", "PUT", url, body=body)
         if put.returncode == 0:
-            print(f"{len(history)} results in {HISTORY}")
+            print(f"{len(history)} results in {history_path}")
             return
         print(put.stderr, file=sys.stderr)
         time.sleep(10 * (attempt + 1))

@@ -1164,7 +1164,7 @@ fn raise_state_events(
     }
 }
 
-/// Log how long the simulation itself took. `benchmarks/rocket/run.py` reads this line.
+/// Log how long the simulation itself took. `benchmarks/ci/run.py` reads this line.
 fn log_speed(cycles: usize, start: std::time::Instant) {
     let elapsed = start.elapsed().as_secs_f64();
     clilog::info!(

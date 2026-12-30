@@ -295,9 +295,9 @@ jobs:
 
   # Times this build against main's on the same machine. Wrong outputs fail the job,
   # and a slowdown gives a warning. See docs/benchmarks.md.
-  rocket:
+  speed:
     if: always() && inputs.code == 'true'
-    name: Rocket Benchmark
+    name: Speed Benchmarks
     runs-on: macos-latest-xlarge
     timeout-minutes: 30
     permissions:
@@ -320,17 +320,21 @@ jobs:
         uses: ./.github/actions/download-jacquard
         with:
           backend: metal
-      # Compressed by actions/cache: 345 MB of text takes about 10 MB of the budget.
-      - name: Cache the netlist and stimulus
-        id: inputs
+      # prepare.py synthesizes FFT with uvx.
+      - uses: astral-sh/setup-uv@v7
+      # Compressed by actions/cache: 350 MB of text takes about 10 MB of the budget.
+      - name: Cache the netlists and stimulus
         uses: actions/cache@v5
         with:
           path: |
             rocket-data/rocketAIG.gv
             rocket-data/rocket.vcd
-          key: rocket-inputs-${{ hashFiles('benchmarks/rocket/prepare.py') }}
-      - name: Prepare the netlist and stimulus
-        run: python3 benchmarks/rocket/prepare.py rocket-data
+            fft-data/fft.*
+          key: speed-inputs-${{ hashFiles('benchmarks/ci/prepare.py', 'benchmarks/ci/designs.py', 'aigpdk/aigpdk_nomem.lib') }}
+      - name: Prepare the netlists and stimulus
+        run: |
+          python3 benchmarks/ci/prepare.py rocket rocket-data
+          python3 benchmarks/ci/prepare.py fft fft-data
       - name: Get main's build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -356,29 +360,42 @@ jobs:
         if: github.event_name == 'push'
         uses: actions/cache@v5
         with:
-          path: rocket-data/verilator-*
-          key: rocket-verilator-${{ steps.verilator.outputs.version }}-${{ hashFiles('benchmarks/rocket/*.sh', 'benchmarks/rocket/*.cc', 'benchmarks/rocket/netlist_for_verilator.py', 'benchmarks/rocket/prepare.py') }}
-      - name: Build Rocket with Verilator
+          path: |
+            rocket-data/verilator-*
+            fft-data/verilator-*
+          key: speed-verilator-${{ steps.verilator.outputs.version }}-${{ hashFiles('benchmarks/ci/*.sh', 'benchmarks/ci/*.cc', 'benchmarks/ci/netlist_for_verilator.py', 'benchmarks/ci/prepare.py') }}
+      - name: Build the designs with Verilator
         if: github.event_name == 'push'
-        run: bash benchmarks/rocket/build_verilator.sh rocket-data 1 4
-      - name: Run the benchmark
+        run: |
+          bash benchmarks/ci/build_verilator.sh rocket rocket-data 1 4
+          bash benchmarks/ci/build_verilator.sh fft fft-data 1 4 rtl
+      - name: Run the benchmarks
         run: |
           args=(--machine "$(sysctl -n machdep.cpu.brand_string)" --commit "$GITHUB_SHA")
           if [ -x baseline/jacquard ]; then args+=(--baseline baseline/jacquard); fi
-          if [ "$GITHUB_EVENT_NAME" = push ]; then args+=(--verilator 1 4); fi
-          python3 benchmarks/rocket/run.py rocket-data --jacquard target/release/jacquard \
-            --json rocket.json --summary "$GITHUB_STEP_SUMMARY" "${args[@]}"
+          rocket=(); fft=()
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            rocket=(--verilator 1 4); fft=(--verilator 1 4 rtl)
+          fi
+          bench() {
+            python3 benchmarks/ci/run.py "$1" "$1-data" --jacquard target/release/jacquard \
+              --json "$1.json" --summary "$GITHUB_STEP_SUMMARY" "${args[@]}" "${@:2}"
+          }
+          bench rocket ${rocket[@]+"${rocket[@]}"}
+          bench fft ${fft[@]+"${fft[@]}"}
       - name: Upload the results
         uses: actions/upload-artifact@v7
         with:
-          name: rocket-benchmark
-          path: rocket.json
+          name: speed-benchmarks
+          path: |
+            rocket.json
+            fft.json
 
   # Adds main's results to the history that docs/benchmarks.md shows.
-  rocket-publish:
-    needs: rocket
+  speed-publish:
+    needs: speed
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    name: Publish the Rocket Benchmark
+    name: Publish the Speed Benchmarks
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -389,11 +406,13 @@ jobs:
       - name: Download the results
         uses: actions/download-artifact@v8
         with:
-          name: rocket-benchmark
+          name: speed-benchmarks
       - name: Add them to the history on gh-pages
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 benchmarks/rocket/publish.py rocket.json
+        run: |
+          python3 benchmarks/ci/publish.py rocket.json
+          python3 benchmarks/ci/publish.py fft.json
 
   # ── GPU test jobs (consume prebuilt artifacts; GitHub-hosted GPU runners) ───
 
