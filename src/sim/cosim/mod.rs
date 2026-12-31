@@ -16,7 +16,7 @@ use crate::flatten::FlattenedScriptV1;
 use crate::sim::setup::LoadedDesign;
 // Shared with the `xsources` driven-input computation so cosim's GPIO
 // mapping and the static X-source query stay consistent (issue #98).
-use crate::sim::x_sources::parse_gpio_index;
+use crate::sim::x_sources::{input_gpio_index, parse_gpio_index};
 use crate::testbench::{CppSpiFlash, PortMapping, TestbenchConfig, UartEvent};
 use netlistdb::{Direction, GeneralPinName, NetlistDB};
 
@@ -764,14 +764,6 @@ pub(crate) fn build_gpio_mapping(
         std::collections::BTreeMap::new();
 
     // Build reverse lookup: port_name → gpio_index for port_mapping mode
-    let input_name_to_gpio: HashMap<String, usize> = port_mapping
-        .map(|pm| {
-            pm.inputs
-                .iter()
-                .filter_map(|(k, v)| k.parse::<usize>().ok().map(|idx| (v.clone(), idx)))
-                .collect()
-        })
-        .unwrap_or_default();
     let output_name_to_gpio: HashMap<String, usize> = port_mapping
         .map(|pm| {
             pm.outputs
@@ -787,10 +779,7 @@ pub(crate) fn build_gpio_mapping(
             DriverType::InputPort(pinid) => {
                 let pin_name = netlistdb.pinnames[*pinid].dbg_fmt_pin();
                 // Try port_mapping first, then fall back to gpio_in[N] parsing
-                let gpio_idx = input_name_to_gpio
-                    .get(&pin_name)
-                    .copied()
-                    .or_else(|| parse_gpio_index(&pin_name, "gpio_in"));
+                let gpio_idx = input_gpio_index(&pin_name, port_mapping);
                 if let Some(gpio_idx) = gpio_idx {
                     if let Some(&pos) = script.input_map.get(&aigpin_idx) {
                         input_bits.insert(gpio_idx, pos);
@@ -937,10 +926,7 @@ pub(crate) fn build_gpio_mapping(
     for (aigpin_idx, driv) in aig.drivers.iter().enumerate() {
         if let DriverType::InputPort(pinid) = driv {
             let pin_name = netlistdb.pinnames[*pinid].dbg_fmt_pin();
-            let gpio_idx = input_name_to_gpio
-                .get(&pin_name)
-                .copied()
-                .or_else(|| parse_gpio_index(&pin_name, "gpio_in"));
+            let gpio_idx = input_gpio_index(&pin_name, port_mapping);
             let pos = script.input_map.get(&aigpin_idx).copied();
             pinid_to_input_info.insert(*pinid, (pin_name, gpio_idx, pos));
         }

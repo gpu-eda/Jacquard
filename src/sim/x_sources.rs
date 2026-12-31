@@ -119,6 +119,19 @@ pub fn parse_gpio_index(pin_name: &str, prefix: &str) -> Option<usize> {
     None
 }
 
+/// The GPIO index of a top-level input: what the config's port mapping says, or else the
+/// number in its name.
+pub fn input_gpio_index(
+    pin_name: &str,
+    ports: Option<&crate::testbench::PortMapping>,
+) -> Option<usize> {
+    let mapped = ports.into_iter().flat_map(|ports| &ports.inputs);
+    (mapped.filter(|(_, name)| *name == pin_name))
+        .filter_map(|(gpio, _)| gpio.parse().ok())
+        .min()
+        .or_else(|| parse_gpio_index(pin_name, "gpio_in"))
+}
+
 /// Build aigpin → representative netlistdb net-id. A net's driver pin and all
 /// its load pins share the same aigpin, so any pin on the net resolves the
 /// name; we keep the first seen.
@@ -269,26 +282,12 @@ pub fn compute_x_source_manifest(
     let undriven_inputs_classified = config.is_some();
     if let Some(config) = config {
         let (driven_gpios, driven_ports) = driven_gpios_and_ports(config);
-        let input_name_to_gpio: HashMap<String, usize> = config
-            .port_mapping
-            .as_ref()
-            .map(|pm| {
-                pm.inputs
-                    .iter()
-                    .filter_map(|(k, v)| k.parse::<usize>().ok().map(|idx| (v.clone(), idx)))
-                    .collect()
-            })
-            .unwrap_or_default();
-
         for (aigpin, driv) in aig.drivers.iter().enumerate() {
             let DriverType::InputPort(pinid) = driv else {
                 continue;
             };
             let pin_name = netlistdb.pinnames[*pinid].dbg_fmt_pin();
-            let gpio_idx = input_name_to_gpio
-                .get(&pin_name)
-                .copied()
-                .or_else(|| parse_gpio_index(&pin_name, "gpio_in"));
+            let gpio_idx = input_gpio_index(&pin_name, config.port_mapping.as_ref());
             let driven = gpio_idx.is_some_and(|idx| driven_gpios.contains(&idx))
                 || driven_ports.contains(&pin_name);
             if !driven {

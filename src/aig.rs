@@ -878,6 +878,12 @@ impl AIG {
             .find(|&p| netlistdb.pindirect[p] == Direction::O || netlistdb.pin2cell[p] == 0)
     }
 
+    /// The edge that a flop or RAM captures on.
+    pub fn clock_edge_of_cell(&self, netlistdb: &NetlistDB, cell: usize) -> Option<ClockEdge> {
+        let mut pins = netlistdb.cell2pin.iter_set(cell);
+        pins.find_map(|pin| self.clock_edges.get(&pin).copied())
+    }
+
     /// Whether `pinid` is an output of an edge-triggered flop, and if so whether
     /// it carries the inverse of the flop's state.
     fn flop_output_inverted(

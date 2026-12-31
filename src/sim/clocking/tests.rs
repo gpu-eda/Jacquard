@@ -10,13 +10,9 @@ fn the_config_gives_each_pair_its_time() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/derived_clock_crossing");
     let json = std::fs::read_to_string(dir.join("sim_config.json")).unwrap();
     let config: TestbenchConfig = serde_json::from_str(&json).unwrap();
-    let nets = |config: &TestbenchConfig| {
-        let clocks = config.effective_clocks().into_iter();
-        clocks.filter_map(|clock| clock.net).collect()
-    };
     let design = load_design_io_only(&DesignArgs {
         netlist_verilog: dir.join("dut_synth.gv"),
-        derived_clock_nets: nets(&config),
+        derived_clock_nets: config.derived_clock_nets(),
         ..Default::default()
     });
     let Clocking::Several(tree) = from_config(&design.aig, &design.netlistdb, &config) else {

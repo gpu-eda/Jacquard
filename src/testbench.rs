@@ -503,6 +503,13 @@ impl TestbenchConfig {
         &self.bus_traces
     }
 
+    /// The nets of the clocks that the design divides from others. The AIG has to know them
+    /// (see `AIG::derived_clocks`).
+    pub fn derived_clock_nets(&self) -> Vec<String> {
+        let clocks = self.effective_clocks().into_iter();
+        clocks.filter_map(|clock| clock.net).collect()
+    }
+
     /// Every net that a bus trace, signal stream or raster sink reads. They have
     /// to be registered as observable before partitioning, so that they get
     /// output-state slots.

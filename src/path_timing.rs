@@ -21,7 +21,7 @@ use cell_model_ir::ArcSense;
 use indexmap::IndexMap;
 use netlistdb::{Direction, GeneralHierName, NetlistDB};
 
-use crate::aig::{ClockEdge, AIG};
+use crate::aig::AIG;
 use crate::liberty_parser::{CellTiming, TimingLibrary};
 use crate::timing_report::ViolationKind;
 
@@ -528,6 +528,8 @@ pub struct FlopTiming {
     pub state_pos: u32,
     pub setup: Option<EndpointCheck>,
     pub hold: Option<EndpointCheck>,
+    /// The most time that any path to it has.
+    pub longest_ps: u64,
 }
 
 impl FlopTiming {
@@ -725,43 +727,26 @@ impl PathTiming {
         let fanin = Fanin::new(netlistdb, tables, &sequential);
         let walk = propagate(&fanin);
         let arrival = &walk.arrival;
-        // What each clock edge launches, and how the edge relates to the capturing one.
-        let edge_of = |clock_pin: usize| aig.clock_edges.get(&clock_pin).copied();
-        let launches: Vec<(Option<ClockEdge>, Vec<Arrival>)> = match clocking {
-            Clocking::One(_) => vec![],
-            Clocking::Several(_) => {
-                let pins = walk.order.iter().filter(|&&pin| fanin.is_launch(pin));
-                let arcs = pins.flat_map(|&pin| fanin.launch_arcs(pin));
-                let edges: BTreeSet<_> = arcs.map(|arc| edge_of(arc.from_pin)).collect();
-                let arrivals = |edge| fanin.arrivals_from(&walk.order, |pin| edge_of(pin) == edge);
-                edges.into_iter().map(|e| (e, arrivals(e))).collect()
-            }
+        let edge_of = |clock_pin: usize| match clocking {
+            Clocking::One(_) => None,
+            Clocking::Several(_) => aig.clock_edges.get(&clock_pin).copied(),
         };
-        // Each arrival at a check's data pin, with what it has to meet.
-        let paths = |check: &SetupHold| -> Vec<(Arrival, Option<Relation>)> {
-            let tree = match clocking {
-                Clocking::One(period_ps) => {
-                    let relation = Relation {
-                        setup_ps: *period_ps,
-                        hold: true,
-                    };
-                    return vec![(arrival[check.data_pin], Some(relation))];
-                }
-                Clocking::Several(tree) => tree,
-            };
-            let capture = edge_of(check.clock_pin);
-            launches
-                .iter()
-                .map(|(launch, arrival)| {
-                    let relation = launch.zip(capture).and_then(|(l, c)| tree.relation(l, c));
-                    (arrival[check.data_pin], relation)
-                })
-                .collect()
+        // The edges that launch data, and the arrivals of what each launches.
+        let pins = walk.order.iter().filter(|&&pin| fanin.is_launch(pin));
+        let arcs = pins.flat_map(|&pin| fanin.launch_arcs(pin));
+        let edges: BTreeSet<_> = arcs.map(|arc| edge_of(arc.from_pin)).collect();
+        let several: Vec<Vec<Arrival>> = match edges.len() {
+            0 | 1 => vec![],
+            _ => (edges.iter())
+                .map(|&edge| fanin.arrivals_from(&walk.order, |pin| edge_of(pin) == edge))
+                .collect(),
+        };
+        let launched: Vec<&Vec<Arrival>> = match several.as_slice() {
+            [] => vec![arrival],
+            several => several.iter().collect(),
         };
 
         let mut flops = Vec::with_capacity(aig.dffs.len());
-        // The most time that a path to each flop has.
-        let mut longest_ps: HashMap<usize, u64> = HashMap::new();
         let (mut unplaced, mut unskewed, mut unrelated) = (0usize, 0usize, 0usize);
         for (&cell, dff) in &aig.dffs {
             // Look the flop up by its output. Flops with the same input but
@@ -777,6 +762,7 @@ impl PathTiming {
                 state_pos,
                 setup: None,
                 hold: None,
+                longest_ps: 0,
             };
             let mut is_unrelated = false;
             for check in tables.checks.get(&cell).into_iter().flatten() {
@@ -787,16 +773,17 @@ impl PathTiming {
                 unskewed += usize::from(clock.is_none());
                 let clock = clock.unwrap_or_default();
 
-                for (data, relation) in paths(check) {
+                let capture = edge_of(check.clock_pin);
+                for (&launch, arrival) in edges.iter().zip(&launched) {
+                    let data = arrival[check.data_pin];
                     if data == Arrival::default() {
                         continue;
                     }
-                    let Some(relation) = relation else {
+                    let Some(relation) = clocking.relation(launch, capture) else {
                         is_unrelated = true;
                         continue;
                     };
-                    let longest = longest_ps.entry(cell).or_default();
-                    *longest = relation.setup_ps.max(*longest);
+                    flop.longest_ps = flop.longest_ps.max(relation.setup_ps);
                     let (setup, hold) = check.check(data, clock, relation);
                     if let Some(setup) = setup {
                         keep_worst(&mut flop.setup, setup);
@@ -830,7 +817,7 @@ impl PathTiming {
             .iter()
             .map(|a| either(a.rise, a.fall).map_or(0, |s| to_ps(s.latest).max(0) as u64))
             .collect();
-        let failing = (flops.iter().filter(|f| f.fails())).map(|f| (f, longest_ps[&f.cell]));
+        let failing = flops.iter().filter(|f| f.fails());
         let cones = Cones::new(aig, input_map, &fanin, &walk, failing, clocking);
         let timing = Self {
             clock_period_ps,
@@ -871,9 +858,16 @@ impl PathTiming {
         failing.chain(self.cones.state_bits()).collect()
     }
 
-    /// The clock ticks that the check of each flop's reports looks back over.
-    pub fn report_clocks(&self) -> BTreeSet<Ticks> {
-        self.cones.ticks().cloned().collect()
+    /// Each clock that the checks look back over, with the longest look back.
+    pub fn report_clocks(&self) -> Vec<Ticks> {
+        // In order, so the longest comes last among those of one clock.
+        let ticks: BTreeSet<&Ticks> = self.cones.ticks().collect();
+        let mut longest: Vec<Ticks> = Vec::new();
+        for ticks in ticks {
+            longest.retain(|other| !other.same_clock(ticks));
+            longest.push(ticks.clone());
+        }
+        longest
     }
 
     /// Move the state bits to `place`, which has to know all of

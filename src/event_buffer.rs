@@ -665,6 +665,7 @@ mod tests {
             1000,
             vec![
                 FlopTiming {
+                    longest_ps: 0,
                     cell: 1,
                     name: "a".to_string(),
                     state_pos: 7 * 32,
@@ -672,6 +673,7 @@ mod tests {
                     hold: check(300, 50, 250),
                 },
                 FlopTiming {
+                    longest_ps: 0,
                     cell: 2,
                     name: "b".to_string(),
                     state_pos: 7 * 32 + 3,

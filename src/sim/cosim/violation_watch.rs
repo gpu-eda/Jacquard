@@ -4,7 +4,7 @@
 //! value check looks back over, and only the words that reports read.
 
 use crate::flatten::FlattenedScriptV1;
-use crate::path_timing::States;
+use crate::path_timing::{States, Ticks};
 use crate::sim::violations::{changed_bits, TimingReportConfig, Violations};
 use std::collections::{BTreeSet, VecDeque};
 
@@ -16,9 +16,8 @@ const MAX_HISTORY_WORDS: usize = 64 << 20;
 
 /// The last edges on which a clock ticked, as many as its checks need.
 struct Clock {
-    pos: Vec<u32>,
-    ticks: VecDeque<usize>,
-    needed: usize,
+    ticks: Ticks,
+    seen: VecDeque<usize>,
 }
 
 pub struct ViolationWatch<'a> {
@@ -77,9 +76,8 @@ impl<'a> ViolationWatch<'a> {
             first_edge,
             clocks: clocks
                 .map(|ticks| Clock {
-                    needed: ticks.history(),
-                    ticks: VecDeque::new(),
-                    pos: ticks.pos,
+                    ticks,
+                    seen: VecDeque::new(),
                 })
                 .collect(),
             after: Vec::new(),
@@ -150,10 +148,10 @@ impl<'a> ViolationWatch<'a> {
             }
         }
         for clock in &mut self.clocks {
-            if clock.pos.iter().any(|&pos| states.bit(edge, pos)) {
-                clock.ticks.push_back(edge);
-                if clock.ticks.len() > clock.needed {
-                    clock.ticks.pop_front();
+            if clock.ticks.at(&states, edge) {
+                clock.seen.push_back(edge);
+                if clock.seen.len() > clock.ticks.history() {
+                    clock.seen.pop_front();
                 }
             }
         }
@@ -165,8 +163,8 @@ impl<'a> ViolationWatch<'a> {
     fn forget(&mut self) {
         let edges = self.edges();
         let last = self.first_edge + edges - 1;
-        let needed = self.clocks.iter().map(|clock| match clock.ticks.front() {
-            Some(&edge) if clock.ticks.len() == clock.needed => edge,
+        let needed = self.clocks.iter().map(|clock| match clock.seen.front() {
+            Some(&edge) if clock.seen.len() == clock.ticks.history() => edge,
             // Until it has ticked that often, it may need everything so far.
             _ => self.first_edge,
         });
