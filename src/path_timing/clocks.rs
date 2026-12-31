@@ -21,20 +21,45 @@ impl Clocking {
         }
     }
 
+    /// How a clock pin's edge counts. `edge` is what `AIG::clock_edges` has for it.
+    pub fn timed_edge(&self, edge: Option<ClockEdge>) -> TimedEdge {
+        match (self, edge) {
+            (Self::One(_), _) | (_, None) => TimedEdge::Unknown,
+            (Self::Several(tree), Some(edge)) if tree.clocks.contains_key(&edge.source) => {
+                TimedEdge::Of(edge)
+            }
+            _ => TimedEdge::Undeclared,
+        }
+    }
+
     /// What a path has to meet, or `None` if its clocks aren't related.
-    pub fn relation(
-        &self,
-        launch: Option<ClockEdge>,
-        capture: Option<ClockEdge>,
-    ) -> Option<Relation> {
-        match self {
-            Self::One(period_ps) => Some(Relation {
+    pub fn relation(&self, launch: TimedEdge, capture: TimedEdge) -> Option<Relation> {
+        match (self, launch, capture) {
+            (Self::One(period_ps), ..) => Some(Relation {
                 setup_ps: *period_ps,
                 hold: true,
             }),
-            Self::Several(tree) => tree.relation(launch?, capture?),
+            (Self::Several(tree), TimedEdge::Of(launch), TimedEdge::Of(capture)) => {
+                tree.relation(launch, capture)
+            }
+            // Most likely it's on the same clock. Better a false report than a missing one.
+            (Self::Several(tree), TimedEdge::Unknown, TimedEdge::Of(capture)) => {
+                tree.relation(capture, capture)
+            }
+            _ => None,
         }
     }
+}
+
+/// The clock edge at one end of a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TimedEdge {
+    /// Nothing says which it is, as for a RAM that the AIG doesn't model.
+    Unknown,
+    /// Its clock isn't one of the declared ones. They all count as one, because a net without
+    /// a driver gives every flop on it a clock of its own.
+    Undeclared,
+    Of(ClockEdge),
 }
 
 impl From<u64> for Clocking {
@@ -250,5 +275,19 @@ mod tests {
             let setup_ps = tree.relation(launch, capture).unwrap().setup_ps;
             assert_eq!(setup_ps, gap, "{launch:?} to {capture:?}");
         }
+    }
+
+    #[test]
+    fn unknown_and_undeclared_clocks() {
+        let clocking = Clocking::Several(tree());
+        let known = |source| clocking.timed_edge(Some(rise(source)));
+        let unknown = clocking.timed_edge(None);
+        // Flops on nets without a driver don't each get arrivals of their own.
+        assert_eq!(known(98), known(99));
+        assert_eq!(clocking.relation(known(98), known(DIV)), None);
+        // A path from an unknown clock is checked as if it was the flop's own.
+        let own = clocking.relation(known(DIV), known(DIV));
+        assert!(own.is_some());
+        assert_eq!(clocking.relation(unknown, known(DIV)), own);
     }
 }

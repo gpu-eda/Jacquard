@@ -27,7 +27,7 @@ use crate::timing_report::ViolationKind;
 
 mod clocks;
 mod value_check;
-pub use clocks::{ClockTree, Clocking, Relation};
+pub use clocks::{ClockTree, Clocking, Relation, TimedEdge};
 use value_check::Cones;
 pub use value_check::{States, Ticks, ValueCheck};
 
@@ -727,10 +727,8 @@ impl PathTiming {
         let fanin = Fanin::new(netlistdb, tables, &sequential);
         let walk = propagate(&fanin);
         let arrival = &walk.arrival;
-        let edge_of = |clock_pin: usize| match clocking {
-            Clocking::One(_) => None,
-            Clocking::Several(_) => aig.clock_edges.get(&clock_pin).copied(),
-        };
+        let edge_of =
+            |clock_pin: usize| clocking.timed_edge(aig.clock_edges.get(&clock_pin).copied());
         // The edges that launch data, and the arrivals of what each launches.
         let pins = walk.order.iter().filter(|&&pin| fanin.is_launch(pin));
         let arcs = pins.flat_map(|&pin| fanin.launch_arcs(pin));
