@@ -1,0 +1,13 @@
+[
+ {
+  "commit": "2db65d3226ff10f418ae71b31bb113dbb8154e4c",
+  "machine": "Apple M2 Pro (Virtual)",
+  "us_per_cycle": {
+   "Jacquard, CPU backend, 1 thread": 70.381,
+   "Jacquard, GPU": 110.199,
+   "Verilator, 1 thread": 116.38,
+   "Verilator, 4 threads": 36.88
+  },
+  "date": "2026-12-31"
+ }
+]
