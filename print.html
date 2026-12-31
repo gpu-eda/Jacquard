@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-ab1bdcfc.js";
+            window.path_to_searchindex_js = "searchindex-ac05e483.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-5207092e.js"></script>
@@ -1730,9 +1730,12 @@ uses the worse. An IR file from before 0.3.0 doesn’t say which input edge caus
 Every gate is then treated this way, which reports many paths as slower than they are.</li>
 <li><strong>Glitches aren’t modelled.</strong> If a late signal glitches and settles back to the value the flop
 already held, nothing is reported.</li>
-<li><strong>Every path gets one clock period.</strong> A path from a rising-edge flop to a falling-edge one really
-has half a period. Jacquard misses setup violations on it, and can report hold violations that
-aren’t there. A design with several clocks is checked against one period for all of them.</li>
+<li><strong>In <code>sim</code>, every path gets one clock period,</strong> because a VCD doesn’t say which clocks a design has. A path from
+a rising-edge flop to a falling-edge one really has half a period. So <code>sim</code> misses setup violations on it, and can
+report hold violations that aren’t there. <code>cosim</code> knows the clocks from its config, and gives each path the time
+between its own two clock edges (<a href="#decision-0036--slack-is-worked-out-for-each-pair-of-clocks">Decision 0036</a>).</li>
+<li><strong>Paths between unrelated clocks aren’t checked,</strong> such as from a JTAG clock to the system clock. The log says how
+many flops have one.</li>
 <li><strong>Paths from inputs aren’t checked,</strong> because nothing says when an input changes. OpenSTA does the
 same without input delays.</li>
 <li><strong>Reset recovery and removal aren’t checked.</strong></li>
@@ -1783,8 +1786,8 @@ fails either check. During the run it looks at each time one of them captures a 
 again from the values around that clock edge, through only the signals that can move in it. If the flop
 then passes, there’s no report, and the run counts it as ruled out. A report therefore means that a late
 signal was possible in that cycle, glitches included.</p>
-<p>A report always stays where that check has no answer: a path longer than two periods, a set or reset that
-is active, an X, a flop on the falling edge, or a flop that another clock edge changed. A hold report also stays
+<p>A report always stays where that check has no answer, such as a set or reset that is active, or an X. In <code>sim</code> that
+includes a path longer than two periods, a flop on the falling edge, and a flop that another clock edge changed. A hold report also stays
 if the flop fails setup. <a href="#timing-simulation-in-gem">Timing simulation</a> describes the model and what it leaves out.</p>
 <h2 id="enabling-timing-checks"><a class="header" href="#enabling-timing-checks">Enabling Timing Checks</a></h2>
 <h3 id="prerequisites-1"><a class="header" href="#prerequisites-1">Prerequisites</a></h3>
@@ -1837,7 +1840,9 @@ report are the same as <code>sim</code>’s, on every backend, with these differ
 <ul>
 <li><strong>It needs <code>--timing-ir</code>.</strong> Convert an SDF file with <code>opensta-to-ir</code> first, with an SDC file that propagates the clock.
 Without clock arrivals the hold slacks are wrong.</li>
-<li><strong>All clocks must have one period.</strong> It refuses clocks with different periods or phases, and clocks with a <code>derived_from</code>.</li>
+<li><strong>It allows for several clocks.</strong> A path has the time between the edge that launches it and the one that captures it, from the
+config’s <code>clocks</code>. Paths between clocks that aren’t derived from each other, or from a common one, aren’t checked, and the
+log says how many flops have one. The SDC file has to define the divided clocks too, with <code>create_generated_clock</code>.</li>
 <li><strong><code>cycle</code> counts every scheduler edge,</strong> falling ones too. In <code>sim</code> it counts the edges that a flop uses.</li>
 <li><strong>It can rule out a few more reports than <code>sim</code>,</strong> because it also sees inputs that change at a falling edge.</li>
 <li><strong>After <code>--restore</code></strong> the first reports on each clock are kept, because the edges before the checkpoint aren’t there to
@@ -1866,7 +1871,7 @@ cargo run -r --features metal --bin jacquard -- sim \
 <tr><td><strong>name</strong></td><td>The flop, then its bit and word in the simulation state</td></tr>
 <tr><td><strong>arrival</strong></td><td>Latest arrival at the flop’s data input, after its own clock edge (ps)</td></tr>
 <tr><td><strong>setup</strong></td><td>The flop’s setup time (ps)</td></tr>
-<tr><td><strong>slack</strong></td><td><code>clock period - arrival - setup</code>. Negative is the size of the violation</td></tr>
+<tr><td><strong>slack</strong></td><td><code>clock period - arrival - setup</code>, or in <code>cosim</code> the time between the path’s two clock edges instead of the period. Negative is the size of the violation</td></tr>
 </tbody>
 </table>
 </div>
@@ -6129,11 +6134,12 @@ wrong-design-stage substitution, since a synthesis netlist and a P&amp;R
 netlist can share a module name while differing by orders of magnitude in
 cell count. <a href="#decision-0009--opensta-verilog-reader-input-constraints">Decision 0009</a>.</li>
 <li><strong>The timing model is conservative, with one exception.</strong> Slack is the same as
-OpenSTA’s or lower, and CI checks this on the MCU SoC. Paths between
-rising-edge and falling-edge flops are the exception: they get a whole clock
-period, so setup violations on them are missed. See <a href="#timing-simulation-in-gem"><code>../timing-simulation.md</code></a>.</li>
-<li><strong>Violation checks in <code>cosim</code> need one clock period.</strong> It refuses designs whose clocks have different
-periods or phases, or are derived from each other.</li>
+OpenSTA’s or lower, and CI checks this on the MCU SoC. The exception is <code>sim</code>
+with paths between different clock edges, such as rising to falling: they get a
+whole clock period, so setup violations on them are missed. <code>cosim</code> gives them the
+right time. See <a href="#timing-simulation-in-gem"><code>../timing-simulation.md</code></a>.</li>
+<li><strong>Only paths between related clocks are checked.</strong> Clocks are related if one is derived from the
+other, or both from a third. <a href="#decision-0036--slack-is-worked-out-for-each-pair-of-clocks">Decision 0036</a>.</li>
 <li><strong>Synchronous, edge-triggered logic only</strong>, inherited from the
 <a href="#constraints-2">simulation engine</a> — there’s no timing
 model for a level-sensitive latch or asynchronous sequential feedback to
@@ -6946,7 +6952,7 @@ to a scheduler domain, and cosim warns that its phase may be wrong.</p>
 <li>A CPU-side model cannot observe intra-batch state; anything needing per-edge
 visibility must set <code>is_active()</code> and pay the single-edge dispatch.</li>
 <li>The scheduler rejects clock sets that don’t repeat within one million ticks.</li>
-<li>Timing reports need clocks that all have one period, and stop edges from being skipped.</li>
+<li>Timing reports stop edges from being skipped.</li>
 </ul>
 <h2 id="implementation-status-3"><a class="header" href="#implementation-status-3">Implementation status</a></h2>
 <p>Built and in use: batch dispatch, the multi-clock scheduler, all four backends
@@ -15253,7 +15259,7 @@ persistent plans here.</p>
 <tr><td><a href="#multi-clock-and-stimulus-architecture--exploratory-roadmap">Multi-clock and stimulus architecture</a></td><td>Exploratory — demand-driven; MC.1 and MC.2 are <a href="https://github.com/gpu-eda/Jacquard/issues/250">#250</a></td></tr>
 <tr><td><a href="#small-design-cosim-throughput">Small-design cosim throughput</a></td><td>Active — C64 tapeout is the benchmark</td></tr>
 <tr><td><a href="#compiled-cpu-backend">Compiled CPU backend</a></td><td>Active — Phase 1</td></tr>
-<tr><td><a href="#timing-reports-in-cosim">Timing reports in cosim</a></td><td>Active — Phase 1</td></tr>
+<tr><td><a href="#timing-reports-in-cosim">Timing reports in cosim</a></td><td>Built; both phases measured</td></tr>
 <tr><td><a href="#clocks-from-the-design-and-its-sdc">Clocks from the design and its SDC</a></td><td>Active — Phase 1</td></tr>
 <tr><td><a href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></td><td>Active — Phase 1 built, Phase 2 next</td></tr>
 <tr><td><a href="#plan--python-engine-as-a-bundled-binary-wheel">Python engine as a bundled binary wheel</a></td><td>Deferred — packaging decision is <a href="https://github.com/gpu-eda/Jacquard/issues/161">#161</a></td></tr>
@@ -16694,6 +16700,8 @@ three runs of the whole input (20,000 to 50,000 edges):</p>
 </tbody>
 </table>
 </div>
+<p>In <code>cosim</code>, reports take the C64 from 0.8 to 0.9 µs per edge on an M4 Pro at the typical corner, where nothing fails. See
+<a href="#timing-reports-in-cosim">timing reports in cosim</a>.</p>
 <p>A design with failures costs more, by the number of reports. Shorter runs, on the same machine:</p>
 <div class="table-wrapper">
 <table>
@@ -16822,6 +16830,29 @@ one clock. With a <code>clocks</code> list, one of the clocks has to have that p
 <li>On the C64, with its 64 MHz pad clock and the 32 MHz clock derived from it, failing flops match OpenSTA’s for the same corner and SDC.</li>
 <li>The C64 boots on the CPU backend with reports on. The cost is recorded here and in the
 <a href="#compiled-cpu-backend">CPU backend plan</a>, whose Phase 3 is waiting for it.</li>
+</ul>
+<p><strong>Measured (2026-12-31),</strong> on the C64’s layout of 2026-12-30:</p>
+<ul>
+<li><strong>Against OpenSTA 3.1.0</strong> at the slowest corner (<code>max_ss_125C_4v50</code>), the same 283 flops fail setup in both, of 6,223. None fails hold.
+With one period for every path, 5,708 failed. Slack is never higher than OpenSTA’s, and at most 164 ps lower.</li>
+<li><strong>Boot:</strong> at the typical corner (<code>nom_tt_025C_5v00</code>), 282,000,000 edges, as far as READY, give no reports. All 111 video frames are the
+same as without reports.</li>
+<li><strong>Cost on the CPU backend:</strong> 2.1 µs per edge against 2.0, over the whole boot, on a very busy M4 Pro. A run of 2,000,000 edges on a quieter one
+took 0.9 against 0.8. At the slowest corner it’s 15 to 22 µs, because about 140 reports per 1,000 edges are checked against the values.</li>
+<li><strong>Paths between clock edges:</strong> a small design with both edges of a clock, and of clocks divided from each edge, is within 1 ps of OpenSTA on all
+11 flops. It first showed errors of 5,000 ps, half its period, because the timing file counted when a clock falls as part of its tree’s delay.
+Timing files from version 0.3.1 leave that out. CI checks this design.</li>
+<li>The MCU SoC’s reports, with its one clock, are byte-identical to those of Phase 1.</li>
+</ul>
+<p><strong>Where Phase 2 departed from the plan:</strong></p>
+<ul>
+<li>The distances come from how the clocks are divided, not from the schedule. The schedule also fixes a phase between clocks that have none in
+hardware.</li>
+<li>The hand-calculated slacks are for a small design in a unit test. For <code>derived_clock_crossing</code>, a test checks the time that each pair of
+clocks gets.</li>
+<li>A clock that no flop divides, which the scheduler drives, is only related to itself. Its phase may not be the design’s
+(<a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027</a>).</li>
+<li>A path from a RAM that the AIG doesn’t model is checked as if it was on the capturing flop’s clock.</li>
 </ul>
 <h2 id="not-included"><a class="header" href="#not-included">Not included</a></h2>
 <ul>

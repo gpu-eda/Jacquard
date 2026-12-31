@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-ab1bdcfc.js";
+            window.path_to_searchindex_js = "searchindex-ac05e483.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-5207092e.js"></script>
@@ -191,8 +191,8 @@ fails either check. During the run it looks at each time one of them captures a 
 again from the values around that clock edge, through only the signals that can move in it. If the flop
 then passes, there’s no report, and the run counts it as ruled out. A report therefore means that a late
 signal was possible in that cycle, glitches included.</p>
-<p>A report always stays where that check has no answer: a path longer than two periods, a set or reset that
-is active, an X, a flop on the falling edge, or a flop that another clock edge changed. A hold report also stays
+<p>A report always stays where that check has no answer, such as a set or reset that is active, or an X. In <code>sim</code> that
+includes a path longer than two periods, a flop on the falling edge, and a flop that another clock edge changed. A hold report also stays
 if the flop fails setup. <a href="timing-simulation.html">Timing simulation</a> describes the model and what it leaves out.</p>
 <h2 id="enabling-timing-checks"><a class="header" href="#enabling-timing-checks">Enabling Timing Checks</a></h2>
 <h3 id="prerequisites"><a class="header" href="#prerequisites">Prerequisites</a></h3>
@@ -245,7 +245,9 @@ report are the same as <code>sim</code>’s, on every backend, with these differ
 <ul>
 <li><strong>It needs <code>--timing-ir</code>.</strong> Convert an SDF file with <code>opensta-to-ir</code> first, with an SDC file that propagates the clock.
 Without clock arrivals the hold slacks are wrong.</li>
-<li><strong>All clocks must have one period.</strong> It refuses clocks with different periods or phases, and clocks with a <code>derived_from</code>.</li>
+<li><strong>It allows for several clocks.</strong> A path has the time between the edge that launches it and the one that captures it, from the
+config’s <code>clocks</code>. Paths between clocks that aren’t derived from each other, or from a common one, aren’t checked, and the
+log says how many flops have one. The SDC file has to define the divided clocks too, with <code>create_generated_clock</code>.</li>
 <li><strong><code>cycle</code> counts every scheduler edge,</strong> falling ones too. In <code>sim</code> it counts the edges that a flop uses.</li>
 <li><strong>It can rule out a few more reports than <code>sim</code>,</strong> because it also sees inputs that change at a falling edge.</li>
 <li><strong>After <code>--restore</code></strong> the first reports on each clock are kept, because the edges before the checkpoint aren’t there to
@@ -274,7 +276,7 @@ cargo run -r --features metal --bin jacquard -- sim \
 <tr><td><strong>name</strong></td><td>The flop, then its bit and word in the simulation state</td></tr>
 <tr><td><strong>arrival</strong></td><td>Latest arrival at the flop’s data input, after its own clock edge (ps)</td></tr>
 <tr><td><strong>setup</strong></td><td>The flop’s setup time (ps)</td></tr>
-<tr><td><strong>slack</strong></td><td><code>clock period - arrival - setup</code>. Negative is the size of the violation</td></tr>
+<tr><td><strong>slack</strong></td><td><code>clock period - arrival - setup</code>, or in <code>cosim</code> the time between the path’s two clock edges instead of the period. Negative is the size of the violation</td></tr>
 </tbody>
 </table>
 </div>

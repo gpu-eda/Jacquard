@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-ab1bdcfc.js";
+            window.path_to_searchindex_js = "../searchindex-ac05e483.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-5207092e.js"></script>
@@ -298,11 +298,12 @@ wrong-design-stage substitution, since a synthesis netlist and a P&amp;R
 netlist can share a module name while differing by orders of magnitude in
 cell count. <a href="decisions/0009-opensta-verilog-reader-inputs.html">Decision 0009</a>.</li>
 <li><strong>The timing model is conservative, with one exception.</strong> Slack is the same as
-OpenSTA’s or lower, and CI checks this on the MCU SoC. Paths between
-rising-edge and falling-edge flops are the exception: they get a whole clock
-period, so setup violations on them are missed. See <a href="../timing-simulation.html"><code>../timing-simulation.md</code></a>.</li>
-<li><strong>Violation checks in <code>cosim</code> need one clock period.</strong> It refuses designs whose clocks have different
-periods or phases, or are derived from each other.</li>
+OpenSTA’s or lower, and CI checks this on the MCU SoC. The exception is <code>sim</code>
+with paths between different clock edges, such as rising to falling: they get a
+whole clock period, so setup violations on them are missed. <code>cosim</code> gives them the
+right time. See <a href="../timing-simulation.html"><code>../timing-simulation.md</code></a>.</li>
+<li><strong>Only paths between related clocks are checked.</strong> Clocks are related if one is derived from the
+other, or both from a third. <a href="decisions/0036-slack-per-clock-pair.html">Decision 0036</a>.</li>
 <li><strong>Synchronous, edge-triggered logic only</strong>, inherited from the
 <a href="simulation-engine.html#constraints">simulation engine</a> — there’s no timing
 model for a level-sensitive latch or asynchronous sequential feedback to

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"mod":["cosim","cpu_reference","input_stim","models","run_params","setup","sram_dump","sram_preload","timing_ir_loader","trace_signals","vcd_io","violations","x_sources"]};
+window.SIDEBAR_ITEMS = {"mod":["clocking","cosim","cpu_reference","input_stim","models","run_params","setup","sram_dump","sram_preload","timing_ir_loader","trace_signals","vcd_io","violations","x_sources"]};

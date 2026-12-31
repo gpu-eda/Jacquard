@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-ab1bdcfc.js";
+            window.path_to_searchindex_js = "../searchindex-ac05e483.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-5207092e.js"></script>
@@ -533,7 +533,7 @@ to a scheduler domain, and cosim warns that its phase may be wrong.</p>
 <li>A CPU-side model cannot observe intra-batch state; anything needing per-edge
 visibility must set <code>is_active()</code> and pay the single-edge dispatch.</li>
 <li>The scheduler rejects clock sets that don’t repeat within one million ticks.</li>
-<li>Timing reports need clocks that all have one period, and stop edges from being skipped.</li>
+<li>Timing reports stop edges from being skipped.</li>
 </ul>
 <h2 id="implementation-status"><a class="header" href="#implementation-status">Implementation status</a></h2>
 <p>Built and in use: batch dispatch, the multi-clock scheduler, all four backends

@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-ab1bdcfc.js";
+            window.path_to_searchindex_js = "searchindex-ac05e483.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-5207092e.js"></script>
@@ -407,9 +407,12 @@ uses the worse. An IR file from before 0.3.0 doesn’t say which input edge caus
 Every gate is then treated this way, which reports many paths as slower than they are.</li>
 <li><strong>Glitches aren’t modelled.</strong> If a late signal glitches and settles back to the value the flop
 already held, nothing is reported.</li>
-<li><strong>Every path gets one clock period.</strong> A path from a rising-edge flop to a falling-edge one really
-has half a period. Jacquard misses setup violations on it, and can report hold violations that
-aren’t there. A design with several clocks is checked against one period for all of them.</li>
+<li><strong>In <code>sim</code>, every path gets one clock period,</strong> because a VCD doesn’t say which clocks a design has. A path from
+a rising-edge flop to a falling-edge one really has half a period. So <code>sim</code> misses setup violations on it, and can
+report hold violations that aren’t there. <code>cosim</code> knows the clocks from its config, and gives each path the time
+between its own two clock edges (<a href="architecture/decisions/0036-slack-per-clock-pair.html">Decision 0036</a>).</li>
+<li><strong>Paths between unrelated clocks aren’t checked,</strong> such as from a JTAG clock to the system clock. The log says how
+many flops have one.</li>
 <li><strong>Paths from inputs aren’t checked,</strong> because nothing says when an input changes. OpenSTA does the
 same without input delays.</li>
 <li><strong>Reset recovery and removal aren’t checked.</strong></li>

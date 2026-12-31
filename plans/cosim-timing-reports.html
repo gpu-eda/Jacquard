@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-ab1bdcfc.js";
+            window.path_to_searchindex_js = "../searchindex-ac05e483.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-5207092e.js"></script>
@@ -251,6 +251,29 @@ one clock. With a <code>clocks</code> list, one of the clocks has to have that p
 <li>On the C64, with its 64 MHz pad clock and the 32 MHz clock derived from it, failing flops match OpenSTA’s for the same corner and SDC.</li>
 <li>The C64 boots on the CPU backend with reports on. The cost is recorded here and in the
 <a href="compiled-cpu-backend.html">CPU backend plan</a>, whose Phase 3 is waiting for it.</li>
+</ul>
+<p><strong>Measured (2026-12-31),</strong> on the C64’s layout of 2026-12-30:</p>
+<ul>
+<li><strong>Against OpenSTA 3.1.0</strong> at the slowest corner (<code>max_ss_125C_4v50</code>), the same 283 flops fail setup in both, of 6,223. None fails hold.
+With one period for every path, 5,708 failed. Slack is never higher than OpenSTA’s, and at most 164 ps lower.</li>
+<li><strong>Boot:</strong> at the typical corner (<code>nom_tt_025C_5v00</code>), 282,000,000 edges, as far as READY, give no reports. All 111 video frames are the
+same as without reports.</li>
+<li><strong>Cost on the CPU backend:</strong> 2.1 µs per edge against 2.0, over the whole boot, on a very busy M4 Pro. A run of 2,000,000 edges on a quieter one
+took 0.9 against 0.8. At the slowest corner it’s 15 to 22 µs, because about 140 reports per 1,000 edges are checked against the values.</li>
+<li><strong>Paths between clock edges:</strong> a small design with both edges of a clock, and of clocks divided from each edge, is within 1 ps of OpenSTA on all
+11 flops. It first showed errors of 5,000 ps, half its period, because the timing file counted when a clock falls as part of its tree’s delay.
+Timing files from version 0.3.1 leave that out. CI checks this design.</li>
+<li>The MCU SoC’s reports, with its one clock, are byte-identical to those of Phase 1.</li>
+</ul>
+<p><strong>Where Phase 2 departed from the plan:</strong></p>
+<ul>
+<li>The distances come from how the clocks are divided, not from the schedule. The schedule also fixes a phase between clocks that have none in
+hardware.</li>
+<li>The hand-calculated slacks are for a small design in a unit test. For <code>derived_clock_crossing</code>, a test checks the time that each pair of
+clocks gets.</li>
+<li>A clock that no flop divides, which the scheduler drives, is only related to itself. Its phase may not be the design’s
+(<a href="../architecture/decisions/0027-internal-clocks-from-design-state.html">Decision 0027</a>).</li>
+<li>A path from a RAM that the AIG doesn’t model is checked as if it was on the capturing flop’s clock.</li>
 </ul>
 <h2 id="not-included"><a class="header" href="#not-included">Not included</a></h2>
 <ul>
