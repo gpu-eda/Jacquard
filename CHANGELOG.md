@@ -16,6 +16,9 @@ the public contracts in `docs/release-process.md` follow stricter rules).
   haven't changed, so it suits small or mostly idle designs. A cycle of Rocket takes 1.9 µs
   on an M2 while the core waits, and 71 µs while it runs Dhrystone. It supports `--xprop`, `--timed` and the timing
   reports. `NUM_BLOCKS` isn't needed. See Decision 0030.
+- **`jacquard sim --backend cpu --threads N`.** Uses up to `N` threads for a busy design. The run starts on one, and divides the design
+  once it knows which parts are busy. It stays on one thread if steps are short or the run ends soon, and goes back to one if
+  several are slower. Outputs and reports are the same for any `N`. See Decision 0034.
 - **`jacquard cosim --backend cpu`.** The same compiled backend, with every peripheral model that cosim
   has. The C64 tapeout runs at 0.7 µs per edge on an M4 Pro, about 25 times faster than on its GPU. It
   supports `--xprop` and `--timing-ir`, and refuses checkpoints and `reg_init`.

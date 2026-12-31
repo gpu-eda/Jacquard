@@ -192,6 +192,30 @@ The [threads spike](../architecture/decisions/spikes/cpu-threads.md) tested the 
 - Go back to one thread if several are slower, as they are on a busy machine.
 - `sim` first. In `cosim` the peripheral models need every edge's outputs, so measure that separately.
 
+**Built for `sim`:** the move and the threaded step. The outputs, X and reports are the same on one to four threads, for
+the designs in `sim_backend_check.sh`, `fft` and Rocket running Dhrystone. Still to do: `cosim`, and measurements on idle machines, which
+also have to confirm the limits in `threads.rs`. The implementation differs from the decision in these places:
+
+- **The calling thread runs the value check, not the flop's owner.** The check also needs the enables of the flops where a path
+  starts, and the ticks of divided clocks. The owner may not have either. The calling thread has the joined
+  state of every step, so it runs the same code as with one thread, in the same order. A run with many failing flops therefore
+  spends that time on one thread.
+- **A thread waits only for threads whose state it reads, or that read its own.** The others can't affect it.
+- **The time on one thread is an estimate.** The design is divided instead of merged, so the merged speed is never measured.
+  It's taken as the time before, less the share of work that merging would save.
+- **A run that won't last long enough isn't divided.** The estimate is 10 µs for each gate. The benchmark recordings of `fft` and
+  Dhrystone are too short by that measure.
+
+**Rocket running Dhrystone divides unevenly.** On four threads, divided after 6,061 edges, the parts evaluate for 18, 10, 20
+and 3 µs of each step on a busy M4 Pro. Two things are missing from their weights:
+
+- The counts come from the start of the run, and the program then does something else. One part had 24% of the gates that ran
+  before the division, and has 7% after it. Divided after 25,000 edges, the parts take 14 to 17 µs.
+- Only gates count. The slowest part also evaluates 63 RAMs in each step, which seem to take about 0.1 µs each.
+
+With a good division the slowest part takes 18 µs instead of 21, so the gain is limited. Counting RAMs is the smaller change. Dividing
+later, or again, needs a rule for when.
+
 **Exit:** `fft` faster than four-thread Verilator; Rocket and the C64 no slower than on one thread; the same outputs and reports
 for any number of threads.
 
