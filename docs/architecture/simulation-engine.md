@@ -202,8 +202,8 @@ timing report changes nothing, and that the violations and arrival times are the
 
 `--backend cpu`, for `sim` and `cosim`, doesn't use the script. `src/compiled/` turns the AIG straight into
 machine code ([Decision 0030](decisions/0030-compiled-cpu-backend.md)), so it needs no staging or
-partitioning. Its `FlattenedScriptV1` comes from `io_only` and holds only the places of inputs and
-outputs in the state buffer, which the VCD code shares with the GPU backends.
+partitioning. Its `FlattenedScriptV1` comes from `io_only`. It holds the places of inputs and
+outputs in the state buffer, and of what timing reports read, which the VCD code shares with the GPU backends.
 
 - **Chunks.** `plan.rs` orders the gates depth first from the flops and cuts them into chunks of 200.
   A chunk runs only if one of its inputs changed. RAMs and output words are woken the same way.
@@ -220,8 +220,13 @@ outputs in the state buffer, which the VCD code shares with the GPU backends.
   reverses the bytes, which swaps the outer lanes. The state doesn't grow, and a change of value or of X wakes the
   same logic. Pins that can never be X skip the swap.
 
-It runs on one thread, without timing checks. Tests compare it with a plain AIG
-interpreter on random designs, with and without X, and CI compares its VCDs with each GPU backend's. [Cosim runtime](cosim-runtime.md#backends) covers its
+- **Timing.** The slacks come from the same [path timing](timing-correctness.md#from-sdf-to-a-running-gate) as the GPU's. The state buffer gets a place for each
+  flop that fails and for each value that decides whether a report holds, and for nothing else. After each step the
+  model compares the words that were woken with their old values. A failing flop that changed is reported, in state
+  order. The reports' code is shared with the GPU backends. `cosim` reports no violations on any backend.
+
+It runs on one thread. Tests compare it with a plain AIG
+interpreter on random designs, with and without X, and CI compares its VCDs and timing reports with each GPU backend's. [Cosim runtime](cosim-runtime.md#backends) covers its
 part in cosim. A flop whose data
 input is constant 1 reads 1 after its first enabled edge, and X before it with `--xprop`. The GPU script holds it
 at a known 0.

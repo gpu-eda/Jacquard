@@ -121,8 +121,8 @@ signal directly (`top/cpu/regs[7][bit 22]`); `--timing-report <path.json>`
 emits a schema-versioned, end-of-run document with per-DFF worst arrival and
 slack, a per-cycle violation list, and top-N worst-slack rankings even where
 no violation occurred; `--timing-summary` is the fast human-readable
-counterpart for scripts and quick inspection. All three ship for `sim` on
-Metal, CUDA, and HIP. [Decision 0008](decisions/0008-structured-timing-output.md).
+counterpart for scripts and quick inspection. All three ship for every `sim`
+backend, and the last two need a source of delays. [Decision 0008](decisions/0008-structured-timing-output.md).
 
 ## Constraints
 
@@ -155,10 +155,10 @@ Built and in use: OpenSTA as the sole out-of-process STA oracle; the
 FlatBuffers + JSON timing IR with multi-corner support and provenance
 tagging; the `opensta-to-ir` subprocess path (both pre-converted `--timing-ir`
 and live `sim --sdf`); the structural-Verilog wrapper filter; arrival times
-and slack per flop on the host; setup/hold violation reports on Metal, CUDA, and
-HIP for `sim`; and the
+and slack per flop on the host; setup/hold violation reports from every `sim`
+backend; and the
 structured output surface (symbolic violations, `--timing-report`,
-`--timing-summary`, worst-slack ranking) for those same three backends.
+`--timing-summary`, worst-slack ranking) for the same backends.
 Pillar B (clock-tree skew via a `ClockArrival` IR table, at both ends of a path)
 and wire delay per receiver, which is half of Pillar C Tier 1, have also landed.
 

@@ -137,6 +137,30 @@ Rocket. The cost, in µs per edge on an idle M2, median of three runs:
 The spike kept X in a second word, and needed several instructions for each gate. A run without `--xprop` is as fast as
 before.
 
+**Timing is done** (2026-12-31). Violations match Metal's, down to each one's slack, on the two designs that
+`sim_backend_check.sh` checks. They also match on `fft` (200 edges), `sha256` (300) and Rocket (1,000), with and without
+X, at clocks short enough to give between 328 and 12,697 reports. The cost, in µs per edge on an idle M2, median of
+three runs of the whole input (20,000 to 50,000 edges):
+
+| | Without timing | With timing, nothing fails |
+|---|---|---|
+| Rocket | 1.86 | 1.88 |
+| `fft` | 31.9 | 32.1 |
+| `sha256` | 4.85 | 4.90 |
+
+A design with failures costs more, by the number of reports. Shorter runs, on the same machine:
+
+| | Edges | Failing flops | Reports kept | Nothing fails | With failures |
+|---|---|---|---|---|---|
+| `fft`, 100 ps clock | 3,000 | 6 | 1,635 | 33 | 313 |
+| `sha256`, 90 ps clock | 6,000 | 3 | 4,548 | 5.7 | 81 |
+| Rocket, 55 ps clock | 4,000 | 1,543 | 253 | 3.3 | 22 |
+
+That time goes to checking and logging reports, in code that the GPU backends share. It hasn't been profiled.
+
+The C64 runs only in `cosim`, which reports no violations on any backend
+([#247](https://github.com/gpu-eda/Jacquard/issues/247)), so its cost can't be measured yet.
+
 **Exit:** X-masks identical to `--xprop`; violations identical to the corrected kernel; the cost of
 each on the C64 recorded here.
 

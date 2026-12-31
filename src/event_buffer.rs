@@ -102,14 +102,13 @@ impl EventBuffer {
         self.overflow.store(0, Ordering::Release);
     }
 
-    /// Add an event from the host. Returns false if the buffer is full.
-    pub fn push(&mut self, event: Event) -> bool {
+    /// Add an event from the host. Records an overflow if the buffer is full.
+    pub fn push(&mut self, event: Event) {
         let count = self.count.fetch_add(1, Ordering::AcqRel) as usize;
         match self.events.get_mut(count) {
             Some(place) => *place = event,
             None => self.overflow.store(1, Ordering::Release),
         }
-        count < MAX_EVENTS
     }
 
     /// Get the current number of events in the buffer.
@@ -338,62 +337,81 @@ where
                 }
             }
             EventType::SetupViolation | EventType::HoldViolation => {
-                // data[0] = state word, data[1] = the failing flops in it that
-                // changed. Their arrivals were worked out before the run.
-                let Some(checks) = &mut reporting.timing else {
-                    continue;
+                // data[0] = state word, data[1] = the failing flops in it that changed.
+                let kind = if event_type == EventType::SetupViolation {
+                    ViolationKind::Setup
+                } else {
+                    ViolationKind::Hold
                 };
                 let (word_id, bits) = (event.data[0], event.data[1]);
-                let (kind, label, name, count, ruled_out) =
-                    if event_type == EventType::SetupViolation {
-                        let count = &mut stats.setup_violations;
-                        let ruled_out = &mut stats.setup_ruled_out;
-                        (ViolationKind::Setup, "SETUP", "setup", count, ruled_out)
-                    } else {
-                        let count = &mut stats.hold_violations;
-                        let ruled_out = &mut stats.hold_ruled_out;
-                        (ViolationKind::Hold, "HOLD", "hold", count, ruled_out)
-                    };
-                for (flop, check) in checks.timing.failures(kind, word_id, bits) {
-                    let edge = event.cycle as usize;
-                    if checks
-                        .value_check
-                        .rules_out(&checks.states, edge, flop, kind)
-                    {
-                        *ruled_out += 1;
-                        clilog::trace!(
-                            "[cycle {edge}] {name} report at {} ruled out by the values",
-                            flop.site()
-                        );
-                        continue;
-                    }
-                    *count += 1;
-                    let site = flop.site();
-                    clilog::warn!(
-                        "[cycle {}] {label} VIOLATION at {site}: arrival={}ps {name}={}ps slack={}ps",
-                        event.cycle,
-                        check.arrival_ps,
-                        check.constraint_ps,
-                        check.slack_ps
-                    );
-                    if let Some(ref mut observe) = reporting.violation_observer {
-                        observe(ViolationRecord {
-                            cycle: event.cycle,
-                            kind,
-                            word_id,
-                            site,
-                            // The report's format has no negative times.
-                            arrival_ps: check.arrival_ps.max(0) as u32,
-                            constraint_ps: check.constraint_ps.max(0) as u32,
-                            slack_ps: check.slack_ps as i32,
-                        });
-                    }
-                }
+                report_violations(&mut reporting, stats, kind, event.cycle, word_id, bits);
             }
         }
     }
 
     result
+}
+
+/// Report the flops of one state word that fail `kind` and changed in `cycle`, unless
+/// the values rule them out. Their arrivals were worked out before the run.
+pub fn report_violations(
+    reporting: &mut ReportingCtx<'_, '_>,
+    stats: &mut SimStats,
+    kind: ViolationKind,
+    cycle: u32,
+    word_id: u32,
+    bits: u32,
+) {
+    let Some(checks) = &mut reporting.timing else {
+        return;
+    };
+    let (label, name, count, ruled_out) = match kind {
+        ViolationKind::Setup => (
+            "SETUP",
+            "setup",
+            &mut stats.setup_violations,
+            &mut stats.setup_ruled_out,
+        ),
+        ViolationKind::Hold => (
+            "HOLD",
+            "hold",
+            &mut stats.hold_violations,
+            &mut stats.hold_ruled_out,
+        ),
+    };
+    for (flop, check) in checks.timing.failures(kind, word_id, bits) {
+        if checks
+            .value_check
+            .rules_out(&checks.states, cycle as usize, flop, kind)
+        {
+            *ruled_out += 1;
+            clilog::trace!(
+                "[cycle {cycle}] {name} report at {} ruled out by the values",
+                flop.site()
+            );
+            continue;
+        }
+        *count += 1;
+        let site = flop.site();
+        clilog::warn!(
+            "[cycle {cycle}] {label} VIOLATION at {site}: arrival={}ps {name}={}ps slack={}ps",
+            check.arrival_ps,
+            check.constraint_ps,
+            check.slack_ps
+        );
+        if let Some(observe) = &mut reporting.violation_observer {
+            observe(ViolationRecord {
+                cycle,
+                kind,
+                word_id,
+                site,
+                // The report's format has no negative times.
+                arrival_ps: check.arrival_ps.max(0) as u32,
+                constraint_ps: check.constraint_ps.max(0) as u32,
+                slack_ps: check.slack_ps as i32,
+            });
+        }
+    }
 }
 
 #[cfg(test)]
@@ -433,12 +451,11 @@ mod tests {
 
     // Helper to manually add an event to the buffer (simulates GPU write)
     fn add_event(buf: &mut EventBuffer, event_type: EventType, cycle: u32) {
-        let idx = buf.count.fetch_add(1, Ordering::AcqRel) as usize;
-        if idx < MAX_EVENTS {
-            buf.events[idx].event_type = event_type as u32;
-            buf.events[idx].cycle = cycle;
-            buf.events[idx].message_id = 0;
-        }
+        buf.push(Event {
+            event_type: event_type as u32,
+            cycle,
+            ..Default::default()
+        });
     }
 
     #[test]

@@ -9,20 +9,28 @@ BIN="${JACQUARD_BIN:-target/release/jacquard}"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 
-check() {
-  for xprop in "" --xprop; do
-    for backend in gpu cpu; do
-      "$BIN" sim "$1" "$2" "$OUT/$backend.vcd" 1 --backend "$backend" $xprop > "$OUT/log" 2>&1 || {
-        cat "$OUT/log"
-        echo "ERROR: sim $1 $xprop failed with --backend $backend"
-        exit 1
-      }
-    done
-    cmp "$OUT/gpu.vcd" "$OUT/cpu.vcd" || {
-      echo "ERROR: the GPU and CPU backends differ on $1 $xprop"
+# Run both backends and compare their output. "BACKEND" in an option is replaced.
+# run_both <netlist> <stimulus> [sim options...]
+run_both() {
+  local netlist="$1" stimulus="$2" backend
+  shift 2
+  for backend in gpu cpu; do
+    "$BIN" sim "$netlist" "$stimulus" "$OUT/$backend.vcd" 1 --backend "$backend" \
+      "${@//BACKEND/$backend}" > "$OUT/log" 2>&1 || {
+      cat "$OUT/log"
+      echo "ERROR: sim $netlist $* failed with --backend $backend"
       exit 1
     }
   done
+  cmp "$OUT/gpu.vcd" "$OUT/cpu.vcd" || {
+    echo "ERROR: the GPU and CPU backends differ on $netlist $*"
+    exit 1
+  }
+}
+
+check() {
+  run_both "$1" "$2"
+  run_both "$1" "$2" --xprop
   grep -q '^x' "$OUT/cpu.vcd" || {
     echo "ERROR: $1 has no X with --xprop, so it tests nothing"
     exit 1
@@ -41,21 +49,17 @@ check tests/multi_mem_cosim/multi_mem_dut_synth.gv tests/multi_mem_cosim/sim_sti
 # The same timing report too, in any order within a cycle. A flop's place in the state
 # differs between the backends, so leave out the word and bit.
 check_report() {
-  local design="$1" netlist="$2" stimulus="$3" xprop backend
+  local design="$1" xprop backend
+  shift
   for xprop in "" --xprop; do
+    run_both "$@" --timing-ir "tests/kernel_variants/$design.jtir" --timed $xprop \
+      --timing-report "$OUT/BACKEND.json" --timing-report-max-violations 0 --max-clock-edges 50
     for backend in gpu cpu; do
-      "$BIN" sim "$netlist" "$stimulus" "$OUT/$backend.vcd" 1 --backend "$backend" $xprop \
-        --timing-ir "tests/kernel_variants/$design.jtir" --timing-report "$OUT/$backend.json" \
-        --timing-report-max-violations 0 --max-clock-edges 50 --timed > "$OUT/log" 2>&1 || {
-        cat "$OUT/log"
-        echo "ERROR: sim $design $xprop with timing failed with --backend $backend"
-        exit 1
-      }
       jq -S '{stats, violations: (.violations
         | map(del(.word_id) | .site |= sub("\\[bit .*"; "")) | sort)}' \
         "$OUT/$backend.json" > "$OUT/$backend.report"
     done
-    cmp "$OUT/gpu.vcd" "$OUT/cpu.vcd" && cmp "$OUT/gpu.report" "$OUT/cpu.report" || {
+    cmp "$OUT/gpu.report" "$OUT/cpu.report" || {
       echo "ERROR: the GPU and CPU backends report different timing on $design $xprop"
       exit 1
     }
@@ -69,3 +73,12 @@ check_report() {
 
 check_report xprop_demo tests/xprop_cosim/xprop_demo_synth.gv tests/xprop_cosim/xprop_demo_stim.vcd
 check_report multi_mem tests/multi_mem_cosim/multi_mem_dut_synth.gv tests/multi_mem_cosim/sim_stimulus.vcd
+
+# A report without delays would look as if every flop passed.
+if "$BIN" sim tests/assert_test/assert_synth.gv tests/assert_test/assert_fail.vcd "$OUT/none.vcd" 1 \
+  --backend cpu --timing-report "$OUT/none.json" > "$OUT/log" 2>&1 ||
+  ! grep -q "requires a timing source" "$OUT/log"; then
+  cat "$OUT/log"
+  echo "ERROR: --timing-report without timing should stop with an error"
+  exit 1
+fi

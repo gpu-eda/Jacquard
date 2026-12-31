@@ -20,31 +20,22 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 **Next session should pick up:** these, in order.
 
-1. Check that [#307](https://github.com/gpu-eda/Jacquard/pull/307) merged. It's approved, and was put in the merge queue on
-   2026-12-31. The queue drops a pull request if a job fails, so read its state. #306 was dropped once that way.
-2. Then rebase [#308](https://github.com/gpu-eda/Jacquard/pull/308), X on the CPU backend, onto `main`, point it at `main`, and
-   merge it once CI is green. It's code for an approved plan, so it doesn't need Rob.
-3. **Timing on the CPU backend,** the rest of Phase 3, is in progress on `feat/compiled-timing`, which sits on
-   `feat/compiled-xprop`. Rob approved starting. The design is below.
+1. Check that [#307](https://github.com/gpu-eda/Jacquard/pull/307) merged. It's approved. The merge queue dropped it once on
+   2026-12-31, because of #287, and it was queued again. After a drop the pull request just stays open, so read its state.
+2. Then rebase #308, X on the CPU backend, onto `main`, point it at `main`, and merge it once CI is green. Do the same
+   with the pull request for `feat/compiled-timing`, which sits on it. Both are code for an approved plan, so they don't
+   need Rob.
+3. **[#287](https://github.com/gpu-eda/Jacquard/issues/287), the AMD runner losing writes.** Rob asked for this next. It
+   has dropped #306 and #307 from the merge queue.
 4. Then Phase 4, starting with a profile of `sha256`, and Phase 5, threads.
 
-**How timing on the CPU backend works:**
+**Timing on the CPU backend** is described in `docs/architecture/simulation-engine.md`, with its results in the plan. It can
+still differ from the GPU in three ways:
 
-- `PathTiming` is computed as for the GPU. `load_design_io_only` first gives every flop and RAM output a place in the
-  state buffer (`place_flops`), then keeps only what reports read (`keep_report_bits`): the failing flops, and the flops,
-  RAM outputs and clocks that `ValueCheck` looks at.
-- `Plan::watched` holds those words, with wake flags of their own. After each commit `Model::compare_watched` compares the
-  woken words with their old values. `Model::changes` gives the changed bits, by the kernel's rule: X to X isn't a change.
-- `sim_cpu` applies `PathTiming::violation_masks` to the changes and raises the same events as the GPU, so
-  `process_events`, `ValueCheck` and the report code stay shared. The state history gets the watched words too. Its first
-  slot comes from `Model::write_watched` before the first step.
-- Events come in word order within a step, so a report is the same on every run. More than 1,024 in one step have to be
-  processed in several batches.
-- `sim` should then refuse only `--check-with-cpu`. `cosim` can take `--timing-ir`, which only sets the arrival times in its
-  VCD; no backend reports violations there (#247).
-- **Exit check:** run `scripts/ci/kernel_variant_check.sh` with `--backend cpu`, for the same violation counts and `--timed`
-  output. When comparing reports with the GPU, ignore the word and bit in a flop's site, because the layouts differ.
-  Then measure the cost on the C64 or Rocket, on `macos-runner-1`, and record it in the plan.
+- The word and bit in a flop's site, because the layouts differ.
+- Which of several equal slacks make the worst-ten list.
+- Which reports the values rule out, if a flop with constant-1 data feeds a failing one. The GPU holds that flop at 0.
+  This comes from reading the code, not from a run.
 
 **Known differences in X from the GPU,** found in review:
 

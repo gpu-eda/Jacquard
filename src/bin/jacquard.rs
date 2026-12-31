@@ -8,8 +8,8 @@ use clap::{Parser, Subcommand};
 use jacquard::sim::setup::DesignArgs;
 use jacquard::sim::vcd_io::InputsAtEdge;
 
-/// `--timing-report` / `--timing-summary` plumbing for GPU sim entry
-/// points. The report is built whenever either flag is requested; the
+/// `--timing-report` / `--timing-summary` plumbing for `sim`.
+/// The report is built whenever either flag is requested; the
 /// flags then choose whether to write JSON, print text, or both.
 struct TimingReportConfig<'a> {
     json_path: Option<&'a std::path::Path>,
@@ -25,7 +25,7 @@ impl TimingReportConfig<'_> {
     }
 
     /// Build a `ReportBuilder` when a report was requested (else `None`).
-    /// Shared by every GPU sim backend so the construction stays in one place.
+    /// Shared by every sim backend so the construction stays in one place.
     fn make_builder(&self) -> Option<jacquard::timing_report::ReportBuilder> {
         // Top-N for worst-slack ranking; small constant per ADR 0008 § 4.
         const WORST_SLACK_TOP_N: usize = 10;
@@ -815,17 +815,23 @@ fn cmd_sim(args: SimArgs) {
 
     #[allow(unused_mut)]
     let mut design = if on_cpu {
-        setup::load_design_io_only(&design_args, true)
+        setup::load_design_io_only(&design_args)
     } else {
         setup::load_design(&design_args)
     };
 
-    // `--timed` accepts any timing source, including a descriptor that matches the
-    // netlist, so check that one was loaded rather than look for a flag.
-    if args.timed {
+    // These accept any timing source, including a descriptor that matches the netlist,
+    // so check that one was loaded rather than look for a flag. A report without one
+    // would look as if every flop passed.
+    let needs_timing = [
+        (args.timed, "--timed"),
+        (args.timing_report.is_some(), "--timing-report"),
+        (args.timing_summary, "--timing-summary"),
+    ];
+    if let Some((_, option)) = needs_timing.iter().find(|(given, _)| *given) {
         if design.script.path_timing.is_none() {
             eprintln!(
-                "Error: --timed requires a timing source (--sdf, --liberty, \
+                "Error: {option} requires a timing source (--sdf, --liberty, \
                  --timing-ir, or a cell-model-IR descriptor matching the netlist)"
             );
             std::process::exit(1);
@@ -1186,14 +1192,14 @@ fn log_ruled_out(stats: &jacquard::event_buffer::SimStats) {
 #[cfg(any(feature = "cuda", feature = "hip"))]
 fn drain_timing_events(
     script: &jacquard::flatten::FlattenedScriptV1,
-    timing: &jacquard::path_timing::PathTiming,
     states: &[u32],
     events: &jacquard::event_buffer::EventBuffer,
     report_cfg: &TimingReportConfig<'_>,
     num_cycles: usize,
 ) {
-    use jacquard::event_buffer::{
-        process_events, AssertConfig, ReportingCtx, SimStats, TimingChecks, MAX_EVENTS,
+    use jacquard::event_buffer::{process_events, AssertConfig, MAX_EVENTS};
+    let Some(mut violations) = Violations::new(script, report_cfg) else {
+        return;
     };
     if events.had_overflow() {
         clilog::warn!(
@@ -1201,35 +1207,16 @@ fn drain_timing_events(
             MAX_EVENTS
         );
     }
-    let mut report_builder = report_cfg.make_builder();
-    let mut stats = SimStats::default();
-    {
-        // Scoped so that the closure gives `report_builder` back.
-        let mut observer = report_builder
-            .as_mut()
-            .map(|b| move |v: jacquard::timing_report::ViolationRecord| b.observe(v));
-        let reporting = ReportingCtx {
-            timing: Some(TimingChecks {
-                timing,
-                value_check: &mut timing.value_check(),
-                states: jacquard::path_timing::States::new(script, states),
-            }),
-            violation_observer: observer
-                .as_mut()
-                .map(|f| f as &mut dyn FnMut(jacquard::timing_report::ViolationRecord)),
-        };
+    violations.with_reporting(states, |stats, reporting| {
         process_events(
             events,
             &AssertConfig::default(),
-            &mut stats,
+            stats,
             reporting,
             |_, _, _| {},
         );
-    }
-    log_ruled_out(&stats);
-    if let Some(builder) = report_builder {
-        report_cfg.emit_report(builder, &stats, num_cycles as u32);
-    }
+    });
+    violations.report(num_cycles);
 }
 
 /// Log how the simulation ended.
@@ -1309,14 +1296,13 @@ impl<'a> StateEvents<'a> {
     }
 }
 
-/// Checks each cycle's timing violations, for the compiled CPU backend.
+/// Reports the timing violations of a backend that doesn't mix them with other events.
 struct Violations<'a> {
     script: &'a jacquard::flatten::FlattenedScriptV1,
     timing: &'a jacquard::path_timing::PathTiming,
     value_check: jacquard::path_timing::ValueCheck<'a>,
     /// For each state word, the flops that fail setup and those that fail hold.
     masks: Vec<u32>,
-    buffer: Box<jacquard::event_buffer::EventBuffer>,
     stats: jacquard::event_buffer::SimStats,
     report_cfg: &'a TimingReportConfig<'a>,
     builder: Option<jacquard::timing_report::ReportBuilder>,
@@ -1334,7 +1320,6 @@ impl<'a> Violations<'a> {
             timing,
             value_check: timing.value_check(),
             masks: timing.violation_masks(script.reg_io_state_size as usize),
-            buffer: Box::new(jacquard::event_buffer::EventBuffer::new()),
             stats: Default::default(),
             report_cfg,
             builder: report_cfg.make_builder(),
@@ -1344,34 +1329,38 @@ impl<'a> Violations<'a> {
     /// `states` ends with the state after `cycle_i`, and `changes` are the flops that
     /// took a new value in it, by state word.
     fn check(&mut self, states: &[u32], cycle_i: usize, changes: &[(u32, u32)]) {
-        use jacquard::event_buffer::{Event, EventType, MAX_EVENTS};
-        for &(word, changed) in changes {
-            let kinds = [EventType::SetupViolation, EventType::HoldViolation];
-            for (i, kind) in kinds.into_iter().enumerate() {
-                let failing = changed & self.masks[word as usize * 2 + i];
-                if failing == 0 {
-                    continue;
+        use jacquard::timing_report::ViolationKind;
+        let masks = std::mem::take(&mut self.masks);
+        self.with_reporting(states, |stats, mut reporting| {
+            for &(word, changed) in changes {
+                let kinds = [ViolationKind::Setup, ViolationKind::Hold];
+                for (kind, mask) in kinds.into_iter().zip(&masks[word as usize * 2..]) {
+                    let bits = changed & mask;
+                    if bits != 0 {
+                        jacquard::event_buffer::report_violations(
+                            &mut reporting,
+                            stats,
+                            kind,
+                            cycle_i as u32,
+                            word,
+                            bits,
+                        );
+                    }
                 }
-                if self.buffer.len() == MAX_EVENTS {
-                    self.process(states);
-                }
-                self.buffer.push(Event {
-                    event_type: kind as u32,
-                    message_id: word,
-                    cycle: cycle_i as u32,
-                    data: [word, failing, 0, 0],
-                    ..Default::default()
-                });
             }
-        }
-        if !self.buffer.is_empty() {
-            self.process(states);
-        }
+        });
+        self.masks = masks;
     }
 
-    /// Handle the events in the buffer, and empty it.
-    fn process(&mut self, states: &[u32]) {
-        use jacquard::event_buffer::{process_events, AssertConfig, ReportingCtx, TimingChecks};
+    fn with_reporting(
+        &mut self,
+        states: &[u32],
+        report: impl FnOnce(
+            &mut jacquard::event_buffer::SimStats,
+            jacquard::event_buffer::ReportingCtx<'_, '_>,
+        ),
+    ) {
+        use jacquard::event_buffer::{ReportingCtx, TimingChecks};
         use jacquard::timing_report::ViolationRecord;
         let mut observer = (self.builder.as_mut()).map(|b| move |v: ViolationRecord| b.observe(v));
         let reporting = ReportingCtx {
@@ -1384,14 +1373,7 @@ impl<'a> Violations<'a> {
                 .as_mut()
                 .map(|f| f as &mut dyn FnMut(ViolationRecord)),
         };
-        process_events(
-            &self.buffer,
-            &AssertConfig::default(),
-            &mut self.stats,
-            reporting,
-            |_, _, _| {},
-        );
-        self.buffer.reset();
+        report(&mut self.stats, reporting);
     }
 
     fn report(self, cycles: usize) {
@@ -1820,7 +1802,6 @@ fn sim_cuda(
         }
         drain_timing_events(
             script,
-            timing,
             &input_states_uvec[..],
             &event_box,
             report_cfg,
@@ -1946,7 +1927,6 @@ fn sim_hip(
         }
         drain_timing_events(
             script,
-            timing,
             &input_states_uvec[..],
             &event_box,
             report_cfg,
@@ -2383,8 +2363,7 @@ fn cmd_cosim(args: CosimArgs) {
         };
 
         let mut design = if on_cpu {
-            // No backend reports violations in cosim.
-            setup::load_design_io_only(&design_args, false)
+            setup::load_design_io_only(&design_args)
         } else {
             setup::load_design(&design_args)
         };
