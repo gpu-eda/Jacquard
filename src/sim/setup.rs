@@ -824,7 +824,8 @@ fn warn_if_outdated(ir: &timing_ir::TimingIR<'_>, path: &Path) {
         .schema_version()
         .map(|v| (v.major(), v.minor(), v.patch()));
     let problem = match version {
-        Some(v) if v >= (0, 3, 0) => return,
+        Some(v) if v >= (0, 3, 1) => return,
+        Some(v) if v >= (0, 3, 0) => "can have wrong clock arrivals at flops on falling edges",
         Some(v) if v >= (0, 2, 1) => {
             "doesn't say which way each gate switches, so long paths look slower than they are"
         }
@@ -836,7 +837,7 @@ fn warn_if_outdated(ir: &timing_ir::TimingIR<'_>, path: &Path) {
         "Convert the SDF again with `opensta-to-ir`".to_string()
     };
     clilog::warn!(
-        "{} comes from an older opensta-to-ir and {problem}. {remedy}, or expect false violations.",
+        "{} comes from an older opensta-to-ir and {problem}. {remedy}, or expect false or missing violations.",
         path.display()
     );
 }

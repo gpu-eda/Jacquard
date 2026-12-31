@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compare Jacquard's setup and hold slack with OpenSTA's on every flop of the
-# MCU SoC. A flop with more slack than OpenSTA gives it could hide a violation.
+# MCU SoC, and of a small design with paths between clock edges. A flop with more slack than OpenSTA gives it could hide a violation.
 #
 # Usage: LIBERTY=<sky130_fd_sc_hd__tt_025C_1v80.lib> \
 #          bash scripts/ci/opensta_slack_check.sh [output directory]
@@ -46,3 +46,17 @@ wait "$opensta" || { failed=1; tail -20 "$OUT_DIR/opensta.log"; }
 "$FLOP_SLACK" "$NETLIST" "$TOP" "$OUT_DIR/soc.jtir" "${PERIOD_NS}000" > "$OUT_DIR/jacquard.tsv"
 uv run scripts/compare_slack.py "$OUT_DIR/jacquard.tsv" "$OUT_DIR/opensta.tsv" \
   | tee "$OUT_DIR/comparison.txt"
+
+# Paths between the edges of one clock, and of clocks divided from it.
+EDGES="$PWD/tests/clock_edge_slack"
+unset SDF
+export TOP=top VERILOG="$EDGES/top.v" SDC="$EDGES/clocks.sdc"
+"$OPENSTA_TO_IR" --opensta-bin "$STA" --liberty "$LIBERTY" --verilog "$VERILOG" \
+  --sdc "$SDC" --top "$TOP" --output "$OUT_DIR/edges.jtir" > "$OUT_DIR/convert-edges.log" 2>&1 \
+  || { tail -20 "$OUT_DIR/convert-edges.log"; exit 1; }
+OUT="$OUT_DIR/opensta-edges.tsv" "$STA" -no_splash -exit "$PWD/scripts/opensta_slack.tcl" \
+  > "$OUT_DIR/opensta-edges.log" 2>&1 || { tail -20 "$OUT_DIR/opensta-edges.log"; exit 1; }
+"$FLOP_SLACK" "$VERILOG" "$TOP" "$OUT_DIR/edges.jtir" "$EDGES/sim_config.json" \
+  > "$OUT_DIR/jacquard-edges.tsv"
+uv run scripts/compare_slack.py "$OUT_DIR/jacquard-edges.tsv" "$OUT_DIR/opensta-edges.tsv" \
+  | tee "$OUT_DIR/comparison-edges.txt"

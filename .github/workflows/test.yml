@@ -242,7 +242,7 @@ jobs:
           {
             echo "## Slack against OpenSTA, MCU SoC at 25 ns"
             echo '```'
-            cat target/opensta-slack/comparison.txt 2>/dev/null || echo "No comparison"
+            cat target/opensta-slack/comparison*.txt 2>/dev/null || echo "No comparison"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

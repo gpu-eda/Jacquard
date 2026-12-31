@@ -79,6 +79,9 @@ the GPU backends.
   same as without reports.
 - **Cost on the CPU backend:** 2.1 µs per edge against 2.0, over the whole boot, on a very busy M4 Pro. A run of 2,000,000 edges on a quieter one
   took 0.9 against 0.8. At the slowest corner it's 15 to 22 µs, because about 140 reports per 1,000 edges are checked against the values.
+- **Paths between clock edges:** a small design with both edges of a clock, and of clocks divided from each edge, is within 1 ps of OpenSTA on all
+  11 flops. It first showed errors of 5,000 ps, half its period, because the timing file counted when a clock falls as part of its tree's delay.
+  Timing files from version 0.3.1 leave that out. CI checks this design.
 - The MCU SoC's reports, with its one clock, are byte-identical to those of Phase 1.
 
 **Where Phase 2 departed from the plan:**

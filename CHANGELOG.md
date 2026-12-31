@@ -67,6 +67,9 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Fixed
 
+- **Clock arrivals at flops on falling edges.** `opensta-to-ir` counted the time at which the clock falls as
+  part of its tree's delay, so a path between a rising and a falling edge could be wrong by half a period.
+  Timing files from version 0.3.1 are right. `opensta-to-ir --refresh` replaces an older one.
 - **`cosim --clock-period` now sets the speed of the clock.** It only changed the UART's baud and the slacks, so
   UART input ran at the wrong rate, and short periods crashed. With a `clocks` list, one of the clocks must
   have that period.

@@ -60,14 +60,19 @@ def main() -> int:
 
     tolerances = (args.setup_tolerance, args.hold_tolerance)
     for i, (check, tolerance) in enumerate(zip(("setup", "hold"), tolerances)):
-        differences = {n: ours[n][i] - theirs[n][i] for n in names}
+        # A flop fed only from the opposite clock edge has no hold check in Jacquard.
+        checked = [n for n in names if ours[n][i] != float("inf")]
+        differences = {n: ours[n][i] - theirs[n][i] for n in checked}
+        if not differences:
+            print(f"ERROR: Jacquard has no {check} slack at all")
+            return 1
         worst = min(differences, key=differences.__getitem__)
         most = max(differences, key=differences.__getitem__)
         # Both tools round to about a picosecond, so 0 can fall either way.
         missed = [n for n in names if theirs[n][i] < -1 and ours[n][i] >= 0]
         extra = [n for n in names if ours[n][i] < 0 and theirs[n][i] >= 0]
         print(
-            f"{check}: {sum(ours[n][i] < 0 for n in names)} fail in Jacquard, "
+            f"{check}, {len(checked)} flops: {sum(ours[n][i] < 0 for n in names)} fail in Jacquard, "
             f"{sum(theirs[n][i] < 0 for n in names)} in OpenSTA, "
             f"{len(missed)} missed, {len(extra)} extra. Jacquard minus OpenSTA: "
             f"median {statistics.median(differences.values()):.1f} ps, "

@@ -148,6 +148,8 @@ set arcs [dict create]
 set checks [dict create]
 set wires [dict create]
 set arrivals [dict create]
+# capture_edges: the edges that each clock pin captures on, keyed "cell|clk_pin".
+set capture_edges [dict create]
 set num_corners [llength $corner_names]
 
 # Take the larger of two values when one may be empty.
@@ -233,6 +235,7 @@ while { [$vit has_next] } {
             set d_pin_name $to_name
             set clk_pin_name $from_name
             foreach arc [$edge timing_arcs] {
+                dict set capture_edges "$cell_inst|$clk_pin_name" [$arc from_edge_name] 1
                 set delays [$edge arc_delays $arc]
                 set to_edge [$arc to_edge_name]
                 set edge_label "Posedge"
@@ -329,6 +332,29 @@ $vit finish
 # `find_timing_cmd` is OpenSTA's SWIG-exposed timing-update primitive.
 ::sta::find_timing_cmd 1
 
+# The time from a clock's edge to when it reaches a pin, in picoseconds, or "" if it
+# doesn't. OpenSTA counts from the start of the clock's cycle, so a falling edge
+# has the high time in its arrival. Take that out: what's left is the clock tree.
+proc clock_tree_delay { vertex edge min_max } {
+    if { [catch { set path [::sta::vertex_worst_arrival_path_rf $vertex $edge $min_max] }] \
+            || $path eq "" || $path eq "NULL" } {
+        return ""
+    }
+    # A path doesn't give its clock, but its tag has "<clock> <^ or v> (clock ".
+    set tag [$path tag]
+    # Without that, no clock reaches the pin.
+    if { [string first " (clock " $tag] < 0 } { return "" }
+    foreach clock [all_clocks] {
+        foreach { symbol index } { ^ 0 v 1 } {
+            if { [string first " [get_name $clock] $symbol (clock " $tag] >= 0 } {
+                set edge_time [lindex [$clock waveform] $index]
+                return [expr {([$path arrival] - $edge_time) * $::SECONDS_TO_PS}]
+            }
+        }
+    }
+    error "no clock in the path to [get_full_name [$path pin]]: $tag"
+}
+
 foreach clk_pin [all_registers -clock_pins] {
     set pin_vertices [$clk_pin vertices]
     set vertex [lindex $pin_vertices 0]
@@ -345,16 +371,16 @@ foreach clk_pin [all_registers -clock_pins] {
         ::sta::set_cmd_scene $cname
         set arr_min ""
         set arr_max ""
-        if { ![catch { set path_min [::sta::vertex_worst_arrival_path $vertex "min"] } ] \
-                && $path_min ne "" && $path_min ne "NULL" } {
-            set arr_min [expr {[$path_min arrival] * $SECONDS_TO_PS}]
+        set capture_key "$cell_inst|$local_pin"
+        set edges {rise fall}
+        if { [dict exists $capture_edges $capture_key] } {
+            set edges [dict keys [dict get $capture_edges $capture_key]]
         }
-        # The latest arrival has to be on the same clock edge as the earliest,
-        # or it would be out by the clock's high time.
-        if { $arr_min ne "" \
-                && ![catch { set path_max [::sta::vertex_worst_arrival_path_rf $vertex [$path_min edge] "max"] } ] \
-                && $path_max ne "" && $path_max ne "NULL" } {
-            set arr_max [expr {[$path_max arrival] * $SECONDS_TO_PS}]
+        foreach edge $edges {
+            set d_min [clock_tree_delay $vertex $edge "min"]
+            set d_max [clock_tree_delay $vertex $edge "max"]
+            if { $d_min ne "" } { set arr_min [min_or_set $arr_min $d_min] }
+            if { $d_max ne "" } { set arr_max [max_or_set $arr_max $d_max] }
         }
         if { $arr_min eq "" && $arr_max eq "" } { incr ci; continue }
         if { $arr_min eq "" } { set arr_min $arr_max }
