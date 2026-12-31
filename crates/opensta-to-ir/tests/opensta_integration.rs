@@ -412,6 +412,63 @@ fn dff_with_sdc_clock_emits_clock_arrival() {
     );
 }
 
+/// A clock arrival is the delay of the clock tree, so it doesn't include the time at which
+/// the clock falls, whether it falls by itself or in a divided clock.
+#[test]
+fn clock_arrivals_leave_out_when_the_edge_comes() {
+    if find_opensta(None).is_none() {
+        eprintln!("skipping: OpenSTA not built; run scripts/build-opensta.sh");
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    let netlist = "module top(clk, d, q);
+  input clk, d;
+  output q;
+  wire n, a, b, div, ndiv, ndivb;
+  INV i (.A(clk), .Y(n));
+  DFF rise (.CLK(clk), .D(d), .Q(a));
+  DFF fall (.CLK(n), .D(a), .Q(b));
+  INV t (.A(div), .Y(ndiv));
+  DFF divider (.CLK(n), .D(ndiv), .Q(div));
+  INV j (.A(div), .Y(ndivb));
+  DFF div_fall (.CLK(ndivb), .D(b), .Q(q));
+endmodule
+";
+    // The library counts in picoseconds, so the clock falls after 500 ns.
+    let sdc = "create_clock -name clk -period 1000000 [get_ports clk]
+create_generated_clock -name div -source [get_ports clk] -edges {2 4 6} [get_pins divider/Q]
+set_propagated_clock [all_clocks]
+";
+    std::fs::write(path("top.v"), netlist).unwrap();
+    std::fs::write(path("top.sdc"), sdc).unwrap();
+    let output = Command::new(bin())
+        .arg("--liberty")
+        .arg(aigpdk_lib())
+        .arg("--verilog")
+        .arg(path("top.v"))
+        .arg("--sdc")
+        .arg(path("top.sdc"))
+        .args(["--top", "top", "--output"])
+        .arg(path("top.jtir"))
+        .output()
+        .expect("run opensta-to-ir");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "stderr: {stderr}");
+
+    let buf = std::fs::read(path("top.jtir")).unwrap();
+    let ir = root_as_timing_ir(&buf).unwrap();
+    let arrivals: Vec<(String, f64)> = (ir.clock_arrivals().unwrap().iter())
+        .map(|a| {
+            let cell = a.cell_instance().unwrap().to_string();
+            (cell, a.arrival().unwrap().get(0).max())
+        })
+        .collect();
+    assert_eq!(arrivals.len(), 4, "{arrivals:?}");
+    let small = |&(_, ps): &(String, f64)| (0.0..10_000.0).contains(&ps);
+    assert!(arrivals.iter().all(small), "{arrivals:?}");
+}
+
 /// WS2.4 multi-corner pipeline test. Loads the same AIGPDK Liberty
 /// under two named corners (`typ`, `slow`) and verifies the IR ends
 /// up with two corner records and two TimingValue entries per timing

@@ -1,0 +1,13 @@
+{
+  "clock_gpio": 0,
+  "reset_gpio": 1,
+  "reset_active_high": true,
+  "reset_cycles": 1,
+  "num_cycles": 1,
+  "port_mapping": { "inputs": { "0": "clk" } },
+  "clocks": [
+    { "gpio": 0, "period_ps": 10000, "name": "clk" },
+    { "net": "div", "derived_from": "clk", "divide_by": 2, "name": "div" },
+    { "net": "div2", "derived_from": "clk", "divide_by": 2, "name": "divn" }
+  ]
+}
