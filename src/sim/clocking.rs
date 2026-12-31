@@ -22,21 +22,24 @@ pub fn from_config(aig: &AIG, netlistdb: &NetlistDB, config: &TestbenchConfig) -
     };
     let main_period_ps = config.system_clock_period_ps();
     let mut tree = ClockTree::new(main_period_ps);
-    for (i, clock) in clocks.list.iter().enumerate() {
-        if clocks.add(&mut tree, clock).is_none() {
-            clilog::warn!(
-                "Clock config[{i}] ({:?}) can't be timed: it wasn't found in the design, or no \
-                 flop divides it. Paths on it aren't checked",
-                clock.name
-            );
-        }
-    }
+    let missing: Vec<&ClockConfig> = (clocks.list.iter())
+        .filter(|clock| clocks.add(&mut tree, clock).is_none())
+        .collect();
     match edges.first() {
         Some(&edge) if edges.len() == 1 => {
             let own = tree.relation(edge, edge).map(|own| own.setup_ps);
             Clocking::One(own.unwrap_or(main_period_ps))
         }
-        _ => Clocking::Several(tree),
+        _ => {
+            for clock in missing {
+                clilog::warn!(
+                    "Clock {:?} of the config wasn't found in the design, or isn't complete. \
+                     Paths on it aren't checked for timing",
+                    clock.name
+                );
+            }
+            Clocking::Several(tree)
+        }
     }
 }
 
@@ -56,13 +59,17 @@ impl Clocks<'_> {
             tree.add_input(source, period_ps);
             return Some(());
         }
-        // Without a flop the scheduler divides it, and its phase may not match the design's
-        // (Decision 0027), so nothing is known about paths to other clocks.
-        let divider = self.aig.derived_clocks.get(&self.net(clock)?)?.as_ref()?;
-        let edge = self
-            .aig
-            .clock_edge_of_cell(self.netlistdb, divider.cellid)?;
-        tree.add_divided(source, period_ps, [edge; 2]);
+        match self.aig.derived_clocks.get(&self.net(clock)?)? {
+            Some(divider) => {
+                let edge = self
+                    .aig
+                    .clock_edge_of_cell(self.netlistdb, divider.cellid)?;
+                tree.add_divided(source, period_ps, [edge; 2]);
+            }
+            // The scheduler divides it, and its phase may not match the design's (Decision
+            // 0027). So nothing is known about paths to other clocks.
+            None => tree.add_input(source, period_ps),
+        }
         Some(())
     }
 
