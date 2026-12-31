@@ -72,12 +72,15 @@ fn watch(design: &LoadedDesign, states: &[u32], first_edge: usize, max: usize) -
     let mut watch = ViolationWatch::new(&design.script, &config, first_edge).unwrap();
     watch.max_history = max;
     let edges = states.len() / slot - 1;
+    let inputs = design.script.input_layout.len().div_ceil(32);
     let mut most = 0;
     for edge in 0..edges {
-        // Cosim hasn't got the next edge's inputs yet.
+        // Cosim hasn't got the next edge's inputs yet, so nothing may read them.
         let (before, after) = states[edge * slot..][..2 * slot].split_at(slot);
         let mut after = after.to_vec();
-        after[..design.script.input_layout.len().div_ceil(32)].fill(!0);
+        for (after, before) in after.iter_mut().zip(before).take(inputs) {
+            *after = !before;
+        }
         watch.on_edge(before, &after);
         most = most.max(watch.edges());
     }
@@ -120,6 +123,35 @@ fn a_short_history_gives_the_same_report() {
             "the reports differ, with xprop = {xprop}"
         );
         assert!(most < 100, "{most} edges were kept");
+    }
+}
+
+/// The last edge of a run has no later one to say what its inputs are, so they stay.
+#[test]
+fn the_last_edge_keeps_its_inputs() {
+    let design = load(false);
+    let slot = design.script.effective_state_size() as usize;
+    let inputs = design.script.input_layout.len().div_ceil(32);
+    let (states, _) = run(&design, 400);
+    for edges in (1..400).step_by(2) {
+        let mut stay = states[..(edges + 1) * slot].to_vec();
+        stay.copy_within(
+            (edges - 1) * slot..(edges - 1) * slot + inputs,
+            edges * slot,
+        );
+        // One more edge, with nothing new in it, says so.
+        let last = stay[edges * slot..].to_vec();
+        stay.extend(last);
+        let count = |states: &[u32]| {
+            let report = watch(&design, states, 0, MAX_HISTORY).0;
+            let json: serde_json::Value = serde_json::from_str(&report).unwrap();
+            json["violations"].clone()
+        };
+        assert_eq!(
+            count(&states[..(edges + 1) * slot]),
+            count(&stay),
+            "after {edges} edges"
+        );
     }
 }
 
