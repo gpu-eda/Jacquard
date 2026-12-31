@@ -203,6 +203,8 @@ for any number of threads.
 ## Risks
 
 - **Activity.** Rocket, NVDLA, Gemmini and the C64 are mostly quiet. `fft` and `sha256` are fully busy, but random data
-  on every cycle is an extreme too. Real workloads lie between, and none of those has been measured.
+  on every cycle is an extreme too. Real workloads lie between. Rocket running Dhrystone, in the
+  [benchmarks](../benchmarks.md), is the first of those: 71 µs per cycle on an idle M2, against 1.9 while the core
+  waits. Metal takes 130 either way. On a busy M4 Pro it was about 57, and 81 for Verilator on one thread.
 - **Cranelift is unproven here beyond two-state on Apple silicon.** Check X, 128-bit words and x86 early.
 - **Two engines.** Each feature needs an equivalence test, or they will drift apart.

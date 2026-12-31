@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Time Jacquard on a design, check its outputs, and compare it with another build.
 
-Usage: python3 run.py <rocket|fft> <dir from prepare.py> --jacquard <binary> [--baseline <binary>]
+Usage: python3 run.py <rocket|rocket-dhrystone|fft> <dir from prepare.py> --jacquard <binary> [--baseline <binary>]
            [--verilator 1 4 rtl] [--backends cpu gpu] [--json out.json] [--summary out.md]
 
 Runs of the two binaries alternate, so that a machine that speeds up or slows down

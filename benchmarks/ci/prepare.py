@@ -2,15 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """Get a benchmark's netlist and stimulus.
 
-Usage: python3 prepare.py <rocket|fft> <out dir>
+Usage: python3 prepare.py <rocket|rocket-dhrystone|fft> <out dir>
 
 Rocket's come from a pinned commit of GEM-dataset. Its full recording is 1.3 GB, so this
-stops the download after the cycles it needs. FFT is a design from LogikBench, which this
+stops the download after the cycles it needs. The recording of Rocket running Dhrystone is in
+this repo, and dhrystone/record.sh made it. It uses the same netlist, so the two can share
+a directory. FFT is a design from LogikBench, which this
 synthesizes with a pinned Yosys (through uvx) and gives random samples. The hashes of the
 results are checked, so everyone times the same thing.
 """
 
 import hashlib
+import lzma
 import random
 import shutil
 import subprocess
@@ -30,11 +33,13 @@ FFT = (
     "https://raw.githubusercontent.com/zeroasiccorp/logikbench/"
     "58539b81d9c622a6b55a4cabde5d6b1288b9fe1e/logikbench/benchmarks/blocks/fft/rtl/fft.v"
 )
+DHRYSTONE = Path(__file__).resolve().parent / "dhrystone" / "rocket-dhrystone.vcd.xz"
 YOSYS = "yowasp-yosys==0.72.0.0.post1310"
 LIBERTY = Path(__file__).resolve().parents[2] / "aigpdk" / "aigpdk_nomem.lib"
 SHA256 = {
     "rocketAIG.gv": "2df756ca490523211f9b2239790a57fe1117d69cf4db4b0c8c0fb3bf0fd41bdf",
     "rocket.vcd": "6403c574c232efffb075c111c9f279ced003890ba7bc66fe3a4cbcd006864ed5",
+    "rocket-dhrystone.vcd": "d55860c2ad3014e732d9a6eaaef3433bcf88d9cba5042e8676b8b5325de92bfa",
     "fft.v": "13c3d8112518eaf2ca3ff3f1c6f7f22e750a09d9c6bc0e4f4ad560a5f65c4b06",
     "fft.gv": "d3a21996c3a2a710c632c22ee8d5978eb968aac9e543db382563e1ce69aaf60c",
     "fft.vcd": "d5ef840e1cea1bebb6599891f4355db60036ae9b294f68a5e9d468dd527474c2",
@@ -55,6 +60,15 @@ def rocket_stimulus(out: Path) -> None:
             if line[:1] == b"#" and int(line[1:]) > ROCKET_END_PS:
                 return
             dst.write(line)
+
+
+def rocket_netlist(out: Path) -> None:
+    download(f"{ROCKET}/rocketAIG.gv", out)
+
+
+def dhrystone_stimulus(out: Path) -> None:
+    with lzma.open(DHRYSTONE) as src, out.open("wb") as dst:
+        shutil.copyfileobj(src, dst)
 
 
 def fft_netlist(out: Path) -> None:
@@ -101,16 +115,13 @@ def fft_stimulus(out: Path) -> None:
                 f.write(f"b{real:016b} $\nb{imag:016b} %\n")
 
 
-FILES = {
-    "rocket": {
-        "rocketAIG.gv": lambda out: download(f"{ROCKET}/rocketAIG.gv", out),
-        "rocket.vcd": rocket_stimulus,
-    },
-    "fft": {
-        "fft.v": lambda out: download(FFT, out),
-        "fft.gv": fft_netlist,
-        "fft.vcd": fft_stimulus,
-    },
+MAKERS = {
+    "rocketAIG.gv": rocket_netlist,
+    "rocket.vcd": rocket_stimulus,
+    "rocket-dhrystone.vcd": dhrystone_stimulus,
+    "fft.v": lambda out: download(FFT, out),
+    "fft.gv": fft_netlist,
+    "fft.vcd": fft_stimulus,
 }
 
 
@@ -120,14 +131,16 @@ def sha256(path: Path) -> str:
 
 
 def main() -> None:
-    if len(sys.argv) != 3 or sys.argv[1] not in FILES:
+    if len(sys.argv) != 3 or sys.argv[1] not in DESIGNS:
         sys.exit(__doc__)
     out = Path(sys.argv[2])
     out.mkdir(parents=True, exist_ok=True)
-    for name, make in FILES[sys.argv[1]].items():
+    design = DESIGNS[sys.argv[1]]
+    # The RTL comes first, because the netlist can be made from it.
+    for name in filter(None, (design.rtl, design.netlist, design.stimulus)):
         path = out / name
         if not (path.exists() and sha256(path) == SHA256[name]):
-            make(path)
+            MAKERS[name](path)
         if (got := sha256(path)) != SHA256[name]:
             sys.exit(f"{name}: expected sha256 {SHA256[name]}, got {got}")
         print(f"{path}: {path.stat().st_size:,} bytes")

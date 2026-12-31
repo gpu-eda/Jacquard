@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The designs that CI times, and what differs between them."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # Checks of the outputs leave out this many cycles at the start, for reset, and at the
 # end, because a run stops a little before its last edge.
@@ -27,17 +27,27 @@ class Design:
     outputs_sha256: str | None = None
 
 
+# The core waits for its program throughout.
+ROCKET = Design(
+    title="Rocket, idle",
+    netlist="rocketAIG.gv",
+    stimulus="rocket.vcd",
+    scope=("TOP", "TestDriver", "testHarness", "chiptop0"),
+    clocks=("clock_uncore", "serial_tl_0_clock_in", "jtag_TCK"),
+    # The idle core takes the GPU 50 to 70 times as long for each.
+    edges={"cpu": 50_000, "gpu": 20_000},
+    period_ps=2_000,
+    blocks=64,
+)
+
 DESIGNS = {
-    "rocket": Design(
-        title="Rocket",
-        netlist="rocketAIG.gv",
-        stimulus="rocket.vcd",
-        scope=("TOP", "TestDriver", "testHarness", "chiptop0"),
-        clocks=("clock_uncore", "serial_tl_0_clock_in", "jtag_TCK"),
-        # The GPU takes over 100 times as long for each.
-        edges={"cpu": 50_000, "gpu": 20_000},
-        period_ps=2_000,
-        blocks=64,
+    "rocket": ROCKET,
+    # The same netlist, running code. dhrystone/record.sh made the recording.
+    "rocket-dhrystone": replace(
+        ROCKET,
+        title="Rocket, running Dhrystone",
+        stimulus="rocket-dhrystone.vcd",
+        scope=("rocket",),
     ),
     "fft": Design(
         title="FFT",

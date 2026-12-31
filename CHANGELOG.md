@@ -13,8 +13,8 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 - **`jacquard sim --backend cpu`.** Compiles a gate-level design to machine code and runs it
   on one CPU thread, with no GPU, compiler or partitioning. It skips logic whose inputs
-  haven't changed, so it suits small or mostly idle designs. On an M4 Pro a cycle of the
-  Rocket benchmark takes 1.7 µs. It supports `--xprop`, `--timed` and the timing
+  haven't changed, so it suits small or mostly idle designs. A cycle of Rocket takes 1.9 µs
+  on an M2 while the core waits, and 71 µs while it runs Dhrystone. It supports `--xprop`, `--timed` and the timing
   reports. `NUM_BLOCKS` isn't needed. See Decision 0030.
 - **`jacquard cosim --backend cpu`.** The same compiled backend, with every peripheral model that cosim
   has. The C64 tapeout runs at 0.7 µs per edge on an M4 Pro, about 25 times faster than on its GPU. It
@@ -177,6 +177,7 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 - **Measured benchmarks.** CI times Rocket against `main` on every pull request and against Verilator after
   every merge, and `docs/benchmarks.md` shows the results. They replace the README's claim of a 5-40X speedup.
+  Rocket is timed twice: idle, and running Dhrystone.
 - **A logo.** A 4×4 weave carrying an and-inverter graph: two ANDs and two NOTs,
   one per row and one per column. Warp threads pass under the weft and hop where
   they cross, except where one taps a gate's second leg; madder is reserved for

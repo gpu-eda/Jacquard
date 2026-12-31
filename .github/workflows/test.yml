@@ -334,6 +334,7 @@ jobs:
       - name: Prepare the netlists and stimulus
         run: |
           python3 benchmarks/ci/prepare.py rocket rocket-data
+          python3 benchmarks/ci/prepare.py rocket-dhrystone rocket-data
           python3 benchmarks/ci/prepare.py fft fft-data
       - name: Get main's build
         env:
@@ -378,17 +379,19 @@ jobs:
             rocket=(--verilator 1 4); fft=(--verilator 1 4 rtl)
           fi
           bench() {
-            python3 benchmarks/ci/run.py "$1" "$1-data" --jacquard target/release/jacquard \
-              --json "$1.json" --summary "$GITHUB_STEP_SUMMARY" "${args[@]}" "${@:2}"
+            python3 benchmarks/ci/run.py "$1" "$2" --jacquard target/release/jacquard \
+              --json "$1.json" --summary "$GITHUB_STEP_SUMMARY" "${args[@]}" "${@:3}"
           }
-          bench rocket ${rocket[@]+"${rocket[@]}"}
-          bench fft ${fft[@]+"${fft[@]}"}
+          bench rocket rocket-data ${rocket[@]+"${rocket[@]}"}
+          bench rocket-dhrystone rocket-data ${rocket[@]+"${rocket[@]}"}
+          bench fft fft-data ${fft[@]+"${fft[@]}"}
       - name: Upload the results
         uses: actions/upload-artifact@v7
         with:
           name: speed-benchmarks
           path: |
             rocket.json
+            rocket-dhrystone.json
             fft.json
 
   # Adds main's results to the history that docs/benchmarks.md shows.
@@ -412,6 +415,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 benchmarks/ci/publish.py rocket.json
+          python3 benchmarks/ci/publish.py rocket-dhrystone.json
           python3 benchmarks/ci/publish.py fft.json
 
   # ── GPU test jobs (consume prebuilt artifacts; GitHub-hosted GPU runners) ───

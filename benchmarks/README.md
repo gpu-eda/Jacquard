@@ -53,7 +53,7 @@ cargo bench --bench event_buffer
 
 The GitHub Actions workflow runs:
 - Event buffer and X-propagation micro-benchmarks
-- [Rocket](rocket/), against `main`'s build on every pull request, and against Verilator after a merge.
+- Rocket, idle and running Dhrystone, and an FFT, against `main`'s build on every pull request, and against Verilator after a merge.
   [The results](https://gpu-eda.github.io/Jacquard/benchmarks.html) are in the docs.
 
 See `.github/workflows/test.yml` for details.
