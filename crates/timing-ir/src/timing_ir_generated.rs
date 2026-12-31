@@ -4,20 +4,24 @@ extern crate alloc;
 
 #[allow(unused_imports, dead_code)]
 pub mod jacquard {
+    extern crate alloc;
 
     #[allow(unused_imports, dead_code)]
     pub mod timing_ir {
+        extern crate alloc;
 
         #[deprecated(
             since = "2.0.0",
             note = "Use associated constants instead. This will no longer be generated in 2021."
         )]
         pub const ENUM_MIN_ORIGIN: i8 = 0;
+
         #[deprecated(
             since = "2.0.0",
             note = "Use associated constants instead. This will no longer be generated in 2021."
         )]
         pub const ENUM_MAX_ORIGIN: i8 = 2;
+
         #[deprecated(
             since = "2.0.0",
             note = "Use associated constants instead. This will no longer be generated in 2021."
@@ -29,6 +33,7 @@ pub mod jacquard {
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
         #[repr(transparent)]
         pub struct Origin(pub i8);
+
         #[allow(non_upper_case_globals)]
         impl Origin {
             pub const Asserted: Self = Self(0);
@@ -39,6 +44,7 @@ pub mod jacquard {
             pub const ENUM_MAX: i8 = 2;
             pub const ENUM_VALUES: &'static [Self] =
                 &[Self::Asserted, Self::Computed, Self::Defaulted];
+
             /// Returns the variant's name or "" if unknown.
             pub fn variant_name(self) -> Option<&'static str> {
                 match self {
@@ -49,6 +55,7 @@ pub mod jacquard {
                 }
             }
         }
+
         impl ::core::fmt::Debug for Origin {
             fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
                 if let Some(name) = self.variant_name() {
@@ -58,8 +65,10 @@ pub mod jacquard {
                 }
             }
         }
+
         impl<'a> ::flatbuffers::Follow<'a> for Origin {
             type Inner = Self;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 let b = unsafe { ::flatbuffers::read_scalar_at::<i8>(buf, loc) };
@@ -69,6 +78,7 @@ pub mod jacquard {
 
         impl ::flatbuffers::Push for Origin {
             type Output = Origin;
+
             #[inline]
             unsafe fn push(&self, dst: &mut [u8], _written_len: usize) {
                 unsafe { ::flatbuffers::emplace_scalar::<i8>(dst, self.0) };
@@ -77,10 +87,12 @@ pub mod jacquard {
 
         impl ::flatbuffers::EndianScalar for Origin {
             type Scalar = i8;
+
             #[inline]
             fn to_little_endian(self) -> i8 {
                 self.0.to_le()
             }
+
             #[inline]
             #[allow(clippy::wrong_self_convention)]
             fn from_little_endian(v: i8) -> Self {
@@ -100,16 +112,19 @@ pub mod jacquard {
         }
 
         impl ::flatbuffers::SimpleToVerifyInSlice for Origin {}
+
         #[deprecated(
             since = "2.0.0",
             note = "Use associated constants instead. This will no longer be generated in 2021."
         )]
         pub const ENUM_MIN_ARC_SENSE: i8 = 0;
+
         #[deprecated(
             since = "2.0.0",
             note = "Use associated constants instead. This will no longer be generated in 2021."
         )]
         pub const ENUM_MAX_ARC_SENSE: i8 = 3;
+
         #[deprecated(
             since = "2.0.0",
             note = "Use associated constants instead. This will no longer be generated in 2021."
@@ -125,6 +140,7 @@ pub mod jacquard {
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
         #[repr(transparent)]
         pub struct ArcSense(pub i8);
+
         #[allow(non_upper_case_globals)]
         impl ArcSense {
             pub const Unknown: Self = Self(0);
@@ -136,6 +152,7 @@ pub mod jacquard {
             pub const ENUM_MAX: i8 = 3;
             pub const ENUM_VALUES: &'static [Self] =
                 &[Self::Unknown, Self::Positive, Self::Negative, Self::Either];
+
             /// Returns the variant's name or "" if unknown.
             pub fn variant_name(self) -> Option<&'static str> {
                 match self {
@@ -147,6 +164,7 @@ pub mod jacquard {
                 }
             }
         }
+
         impl ::core::fmt::Debug for ArcSense {
             fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
                 if let Some(name) = self.variant_name() {
@@ -156,8 +174,10 @@ pub mod jacquard {
                 }
             }
         }
+
         impl<'a> ::flatbuffers::Follow<'a> for ArcSense {
             type Inner = Self;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 let b = unsafe { ::flatbuffers::read_scalar_at::<i8>(buf, loc) };
@@ -167,6 +187,7 @@ pub mod jacquard {
 
         impl ::flatbuffers::Push for ArcSense {
             type Output = ArcSense;
+
             #[inline]
             unsafe fn push(&self, dst: &mut [u8], _written_len: usize) {
                 unsafe { ::flatbuffers::emplace_scalar::<i8>(dst, self.0) };
@@ -175,10 +196,12 @@ pub mod jacquard {
 
         impl ::flatbuffers::EndianScalar for ArcSense {
             type Scalar = i8;
+
             #[inline]
             fn to_little_endian(self) -> i8 {
                 self.0.to_le()
             }
+
             #[inline]
             #[allow(clippy::wrong_self_convention)]
             fn from_little_endian(v: i8) -> Self {
@@ -198,16 +221,19 @@ pub mod jacquard {
         }
 
         impl ::flatbuffers::SimpleToVerifyInSlice for ArcSense {}
+
         #[deprecated(
             since = "2.0.0",
             note = "Use associated constants instead. This will no longer be generated in 2021."
         )]
         pub const ENUM_MIN_CHECK_EDGE: i8 = 0;
+
         #[deprecated(
             since = "2.0.0",
             note = "Use associated constants instead. This will no longer be generated in 2021."
         )]
         pub const ENUM_MAX_CHECK_EDGE: i8 = 1;
+
         #[deprecated(
             since = "2.0.0",
             note = "Use associated constants instead. This will no longer be generated in 2021."
@@ -218,6 +244,7 @@ pub mod jacquard {
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
         #[repr(transparent)]
         pub struct CheckEdge(pub i8);
+
         #[allow(non_upper_case_globals)]
         impl CheckEdge {
             pub const Posedge: Self = Self(0);
@@ -226,6 +253,7 @@ pub mod jacquard {
             pub const ENUM_MIN: i8 = 0;
             pub const ENUM_MAX: i8 = 1;
             pub const ENUM_VALUES: &'static [Self] = &[Self::Posedge, Self::Negedge];
+
             /// Returns the variant's name or "" if unknown.
             pub fn variant_name(self) -> Option<&'static str> {
                 match self {
@@ -235,6 +263,7 @@ pub mod jacquard {
                 }
             }
         }
+
         impl ::core::fmt::Debug for CheckEdge {
             fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
                 if let Some(name) = self.variant_name() {
@@ -244,8 +273,10 @@ pub mod jacquard {
                 }
             }
         }
+
         impl<'a> ::flatbuffers::Follow<'a> for CheckEdge {
             type Inner = Self;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 let b = unsafe { ::flatbuffers::read_scalar_at::<i8>(buf, loc) };
@@ -255,6 +286,7 @@ pub mod jacquard {
 
         impl ::flatbuffers::Push for CheckEdge {
             type Output = CheckEdge;
+
             #[inline]
             unsafe fn push(&self, dst: &mut [u8], _written_len: usize) {
                 unsafe { ::flatbuffers::emplace_scalar::<i8>(dst, self.0) };
@@ -263,10 +295,12 @@ pub mod jacquard {
 
         impl ::flatbuffers::EndianScalar for CheckEdge {
             type Scalar = i8;
+
             #[inline]
             fn to_little_endian(self) -> i8 {
                 self.0.to_le()
             }
+
             #[inline]
             #[allow(clippy::wrong_self_convention)]
             fn from_little_endian(v: i8) -> Self {
@@ -286,16 +320,19 @@ pub mod jacquard {
         }
 
         impl ::flatbuffers::SimpleToVerifyInSlice for CheckEdge {}
+
         #[deprecated(
             since = "2.0.0",
             note = "Use associated constants instead. This will no longer be generated in 2021."
         )]
         pub const ENUM_MIN_VENDOR_SOURCE: i8 = 0;
+
         #[deprecated(
             since = "2.0.0",
             note = "Use associated constants instead. This will no longer be generated in 2021."
         )]
         pub const ENUM_MAX_VENDOR_SOURCE: i8 = 3;
+
         #[deprecated(
             since = "2.0.0",
             note = "Use associated constants instead. This will no longer be generated in 2021."
@@ -311,6 +348,7 @@ pub mod jacquard {
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
         #[repr(transparent)]
         pub struct VendorSource(pub i8);
+
         #[allow(non_upper_case_globals)]
         impl VendorSource {
             pub const Cadence: Self = Self(0);
@@ -322,6 +360,7 @@ pub mod jacquard {
             pub const ENUM_MAX: i8 = 3;
             pub const ENUM_VALUES: &'static [Self] =
                 &[Self::Cadence, Self::Synopsys, Self::Mentor, Self::Other];
+
             /// Returns the variant's name or "" if unknown.
             pub fn variant_name(self) -> Option<&'static str> {
                 match self {
@@ -333,6 +372,7 @@ pub mod jacquard {
                 }
             }
         }
+
         impl ::core::fmt::Debug for VendorSource {
             fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
                 if let Some(name) = self.variant_name() {
@@ -342,8 +382,10 @@ pub mod jacquard {
                 }
             }
         }
+
         impl<'a> ::flatbuffers::Follow<'a> for VendorSource {
             type Inner = Self;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 let b = unsafe { ::flatbuffers::read_scalar_at::<i8>(buf, loc) };
@@ -353,6 +395,7 @@ pub mod jacquard {
 
         impl ::flatbuffers::Push for VendorSource {
             type Output = VendorSource;
+
             #[inline]
             unsafe fn push(&self, dst: &mut [u8], _written_len: usize) {
                 unsafe { ::flatbuffers::emplace_scalar::<i8>(dst, self.0) };
@@ -361,10 +404,12 @@ pub mod jacquard {
 
         impl ::flatbuffers::EndianScalar for VendorSource {
             type Scalar = i8;
+
             #[inline]
             fn to_little_endian(self) -> i8 {
                 self.0.to_le()
             }
+
             #[inline]
             #[allow(clippy::wrong_self_convention)]
             fn from_little_endian(v: i8) -> Self {
@@ -384,16 +429,19 @@ pub mod jacquard {
         }
 
         impl ::flatbuffers::SimpleToVerifyInSlice for VendorSource {}
+
         #[deprecated(
             since = "2.0.0",
             note = "Use associated constants instead. This will no longer be generated in 2021."
         )]
         pub const ENUM_MIN_INPUT_ROLE: i8 = 0;
+
         #[deprecated(
             since = "2.0.0",
             note = "Use associated constants instead. This will no longer be generated in 2021."
         )]
         pub const ENUM_MAX_INPUT_ROLE: i8 = 4;
+
         #[deprecated(
             since = "2.0.0",
             note = "Use associated constants instead. This will no longer be generated in 2021."
@@ -410,6 +458,7 @@ pub mod jacquard {
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
         #[repr(transparent)]
         pub struct InputRole(pub i8);
+
         #[allow(non_upper_case_globals)]
         impl InputRole {
             pub const Liberty: Self = Self(0);
@@ -427,6 +476,7 @@ pub mod jacquard {
                 Self::Spef,
                 Self::Sdc,
             ];
+
             /// Returns the variant's name or "" if unknown.
             pub fn variant_name(self) -> Option<&'static str> {
                 match self {
@@ -439,6 +489,7 @@ pub mod jacquard {
                 }
             }
         }
+
         impl ::core::fmt::Debug for InputRole {
             fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
                 if let Some(name) = self.variant_name() {
@@ -448,8 +499,10 @@ pub mod jacquard {
                 }
             }
         }
+
         impl<'a> ::flatbuffers::Follow<'a> for InputRole {
             type Inner = Self;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 let b = unsafe { ::flatbuffers::read_scalar_at::<i8>(buf, loc) };
@@ -459,6 +512,7 @@ pub mod jacquard {
 
         impl ::flatbuffers::Push for InputRole {
             type Output = InputRole;
+
             #[inline]
             unsafe fn push(&self, dst: &mut [u8], _written_len: usize) {
                 unsafe { ::flatbuffers::emplace_scalar::<i8>(dst, self.0) };
@@ -467,10 +521,12 @@ pub mod jacquard {
 
         impl ::flatbuffers::EndianScalar for InputRole {
             type Scalar = i8;
+
             #[inline]
             fn to_little_endian(self) -> i8 {
                 self.0.to_le()
             }
+
             #[inline]
             #[allow(clippy::wrong_self_convention)]
             fn from_little_endian(v: i8) -> Self {
@@ -490,15 +546,18 @@ pub mod jacquard {
         }
 
         impl ::flatbuffers::SimpleToVerifyInSlice for InputRole {}
+
         // struct SchemaVersion, aligned to 2
         #[repr(transparent)]
         #[derive(Clone, Copy, PartialEq)]
         pub struct SchemaVersion(pub [u8; 6]);
+
         impl Default for SchemaVersion {
             fn default() -> Self {
                 Self([0; 6])
             }
         }
+
         impl ::core::fmt::Debug for SchemaVersion {
             fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
                 f.debug_struct("SchemaVersion")
@@ -510,22 +569,28 @@ pub mod jacquard {
         }
 
         impl ::flatbuffers::SimpleToVerifyInSlice for SchemaVersion {}
+
         impl<'a> ::flatbuffers::Follow<'a> for SchemaVersion {
             type Inner = &'a SchemaVersion;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 unsafe { <&'a SchemaVersion>::follow(buf, loc) }
             }
         }
+
         impl<'a> ::flatbuffers::Follow<'a> for &'a SchemaVersion {
             type Inner = &'a SchemaVersion;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 unsafe { ::flatbuffers::follow_cast_ref::<SchemaVersion>(buf, loc) }
             }
         }
+
         impl<'b> ::flatbuffers::Push for SchemaVersion {
             type Output = SchemaVersion;
+
             #[inline]
             unsafe fn push(&self, dst: &mut [u8], _written_len: usize) {
                 let src = unsafe {
@@ -536,6 +601,7 @@ pub mod jacquard {
                 };
                 dst.copy_from_slice(src);
             }
+
             #[inline]
             fn alignment() -> ::flatbuffers::PushAlignment {
                 ::flatbuffers::PushAlignment::new(2)
@@ -660,11 +726,13 @@ pub mod jacquard {
         #[repr(transparent)]
         #[derive(Clone, Copy, PartialEq)]
         pub struct TimingValue(pub [u8; 32]);
+
         impl Default for TimingValue {
             fn default() -> Self {
                 Self([0; 32])
             }
         }
+
         impl ::core::fmt::Debug for TimingValue {
             fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
                 f.debug_struct("TimingValue")
@@ -677,22 +745,28 @@ pub mod jacquard {
         }
 
         impl ::flatbuffers::SimpleToVerifyInSlice for TimingValue {}
+
         impl<'a> ::flatbuffers::Follow<'a> for TimingValue {
             type Inner = &'a TimingValue;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 unsafe { <&'a TimingValue>::follow(buf, loc) }
             }
         }
+
         impl<'a> ::flatbuffers::Follow<'a> for &'a TimingValue {
             type Inner = &'a TimingValue;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 unsafe { ::flatbuffers::follow_cast_ref::<TimingValue>(buf, loc) }
             }
         }
+
         impl<'b> ::flatbuffers::Push for TimingValue {
             type Output = TimingValue;
+
             #[inline]
             unsafe fn push(&self, dst: &mut [u8], _written_len: usize) {
                 let src = unsafe {
@@ -703,6 +777,7 @@ pub mod jacquard {
                 };
                 dst.copy_from_slice(src);
             }
+
             #[inline]
             fn alignment() -> ::flatbuffers::PushAlignment {
                 ::flatbuffers::PushAlignment::new(8)
@@ -856,14 +931,15 @@ pub mod jacquard {
         }
 
         pub enum ProvenanceOffset {}
-        #[derive(Copy, Clone, PartialEq)]
 
+        #[derive(Copy, Clone, PartialEq)]
         pub struct Provenance<'a> {
             pub _tab: ::flatbuffers::Table<'a>,
         }
 
         impl<'a> ::flatbuffers::Follow<'a> for Provenance<'a> {
             type Inner = Provenance<'a>;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 Self {
@@ -881,6 +957,7 @@ pub mod jacquard {
             pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
                 Provenance { _tab: table }
             }
+
             #[allow(unused_mut)]
             pub fn create<
                 'bldr: 'args,
@@ -914,6 +991,7 @@ pub mod jacquard {
                     )
                 }
             }
+
             #[inline]
             pub fn source_file(&self) -> Option<&'a str> {
                 // Safety:
@@ -926,6 +1004,7 @@ pub mod jacquard {
                     )
                 }
             }
+
             #[inline]
             pub fn origin(&self) -> Origin {
                 // Safety:
@@ -961,11 +1040,13 @@ pub mod jacquard {
                 Ok(())
             }
         }
+
         pub struct ProvenanceArgs<'a> {
             pub source_tool: Option<::flatbuffers::WIPOffset<&'a str>>,
             pub source_file: Option<::flatbuffers::WIPOffset<&'a str>>,
             pub origin: Origin,
         }
+
         impl<'a> Default for ProvenanceArgs<'a> {
             #[inline]
             fn default() -> Self {
@@ -981,6 +1062,7 @@ pub mod jacquard {
             fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
             start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
         }
+
         impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> ProvenanceBuilder<'a, 'b, A> {
             #[inline]
             pub fn add_source_tool(&mut self, source_tool: ::flatbuffers::WIPOffset<&'b str>) {
@@ -989,6 +1071,7 @@ pub mod jacquard {
                     source_tool,
                 );
             }
+
             #[inline]
             pub fn add_source_file(&mut self, source_file: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(
@@ -996,11 +1079,13 @@ pub mod jacquard {
                     source_file,
                 );
             }
+
             #[inline]
             pub fn add_origin(&mut self, origin: Origin) {
                 self.fbb_
                     .push_slot::<Origin>(Provenance::VT_ORIGIN, origin, Origin::Asserted);
             }
+
             #[inline]
             pub fn new(
                 _fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
@@ -1011,6 +1096,7 @@ pub mod jacquard {
                     start_: start,
                 }
             }
+
             #[inline]
             pub fn finish(self) -> ::flatbuffers::WIPOffset<Provenance<'a>> {
                 let o = self.fbb_.end_table(self.start_);
@@ -1027,15 +1113,17 @@ pub mod jacquard {
                 ds.finish()
             }
         }
-        pub enum CornerOffset {}
-        #[derive(Copy, Clone, PartialEq)]
 
+        pub enum CornerOffset {}
+
+        #[derive(Copy, Clone, PartialEq)]
         pub struct Corner<'a> {
             pub _tab: ::flatbuffers::Table<'a>,
         }
 
         impl<'a> ::flatbuffers::Follow<'a> for Corner<'a> {
             type Inner = Corner<'a>;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 Self {
@@ -1054,6 +1142,7 @@ pub mod jacquard {
             pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
                 Corner { _tab: table }
             }
+
             #[allow(unused_mut)]
             pub fn create<
                 'bldr: 'args,
@@ -1086,6 +1175,7 @@ pub mod jacquard {
                         .get::<::flatbuffers::ForwardsUOffset<&str>>(Corner::VT_NAME, None)
                 }
             }
+
             #[inline]
             pub fn process(&self) -> Option<&'a str> {
                 // Safety:
@@ -1096,6 +1186,7 @@ pub mod jacquard {
                         .get::<::flatbuffers::ForwardsUOffset<&str>>(Corner::VT_PROCESS, None)
                 }
             }
+
             #[inline]
             pub fn voltage(&self) -> f32 {
                 // Safety:
@@ -1103,6 +1194,7 @@ pub mod jacquard {
                 // which contains a valid value in this slot
                 unsafe { self._tab.get::<f32>(Corner::VT_VOLTAGE, Some(0.0)).unwrap() }
             }
+
             #[inline]
             pub fn temperature(&self) -> f32 {
                 // Safety:
@@ -1139,12 +1231,14 @@ pub mod jacquard {
                 Ok(())
             }
         }
+
         pub struct CornerArgs<'a> {
             pub name: Option<::flatbuffers::WIPOffset<&'a str>>,
             pub process: Option<::flatbuffers::WIPOffset<&'a str>>,
             pub voltage: f32,
             pub temperature: f32,
         }
+
         impl<'a> Default for CornerArgs<'a> {
             #[inline]
             fn default() -> Self {
@@ -1161,26 +1255,31 @@ pub mod jacquard {
             fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
             start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
         }
+
         impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> CornerBuilder<'a, 'b, A> {
             #[inline]
             pub fn add_name(&mut self, name: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_
                     .push_slot_always::<::flatbuffers::WIPOffset<_>>(Corner::VT_NAME, name);
             }
+
             #[inline]
             pub fn add_process(&mut self, process: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_
                     .push_slot_always::<::flatbuffers::WIPOffset<_>>(Corner::VT_PROCESS, process);
             }
+
             #[inline]
             pub fn add_voltage(&mut self, voltage: f32) {
                 self.fbb_.push_slot::<f32>(Corner::VT_VOLTAGE, voltage, 0.0);
             }
+
             #[inline]
             pub fn add_temperature(&mut self, temperature: f32) {
                 self.fbb_
                     .push_slot::<f32>(Corner::VT_TEMPERATURE, temperature, 0.0);
             }
+
             #[inline]
             pub fn new(
                 _fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
@@ -1191,6 +1290,7 @@ pub mod jacquard {
                     start_: start,
                 }
             }
+
             #[inline]
             pub fn finish(self) -> ::flatbuffers::WIPOffset<Corner<'a>> {
                 let o = self.fbb_.end_table(self.start_);
@@ -1208,15 +1308,17 @@ pub mod jacquard {
                 ds.finish()
             }
         }
-        pub enum TimingArcOffset {}
-        #[derive(Copy, Clone, PartialEq)]
 
+        pub enum TimingArcOffset {}
+
+        #[derive(Copy, Clone, PartialEq)]
         pub struct TimingArc<'a> {
             pub _tab: ::flatbuffers::Table<'a>,
         }
 
         impl<'a> ::flatbuffers::Follow<'a> for TimingArc<'a> {
             type Inner = TimingArc<'a>;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 Self {
@@ -1239,6 +1341,7 @@ pub mod jacquard {
             pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
                 TimingArc { _tab: table }
             }
+
             #[allow(unused_mut)]
             pub fn create<
                 'bldr: 'args,
@@ -1287,6 +1390,7 @@ pub mod jacquard {
                     )
                 }
             }
+
             #[inline]
             pub fn driver_pin(&self) -> Option<&'a str> {
                 // Safety:
@@ -1297,6 +1401,7 @@ pub mod jacquard {
                         .get::<::flatbuffers::ForwardsUOffset<&str>>(TimingArc::VT_DRIVER_PIN, None)
                 }
             }
+
             #[inline]
             pub fn load_pin(&self) -> Option<&'a str> {
                 // Safety:
@@ -1307,6 +1412,7 @@ pub mod jacquard {
                         .get::<::flatbuffers::ForwardsUOffset<&str>>(TimingArc::VT_LOAD_PIN, None)
                 }
             }
+
             #[inline]
             pub fn rise_delay(&self) -> Option<::flatbuffers::Vector<'a, TimingValue>> {
                 // Safety:
@@ -1316,6 +1422,7 @@ pub mod jacquard {
                     self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, TimingValue>>>(TimingArc::VT_RISE_DELAY, None)
                 }
             }
+
             #[inline]
             pub fn fall_delay(&self) -> Option<::flatbuffers::Vector<'a, TimingValue>> {
                 // Safety:
@@ -1325,6 +1432,7 @@ pub mod jacquard {
                     self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, TimingValue>>>(TimingArc::VT_FALL_DELAY, None)
                 }
             }
+
             #[inline]
             pub fn condition(&self) -> Option<&'a str> {
                 // Safety:
@@ -1335,6 +1443,7 @@ pub mod jacquard {
                         .get::<::flatbuffers::ForwardsUOffset<&str>>(TimingArc::VT_CONDITION, None)
                 }
             }
+
             #[inline]
             pub fn provenance(&self) -> Option<Provenance<'a>> {
                 // Safety:
@@ -1347,6 +1456,7 @@ pub mod jacquard {
                     )
                 }
             }
+
             #[inline]
             pub fn sense(&self) -> ArcSense {
                 // Safety:
@@ -1367,18 +1477,19 @@ pub mod jacquard {
                 pos: usize,
             ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
                 v.visit_table(pos)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("cell_instance", Self::VT_CELL_INSTANCE, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("driver_pin", Self::VT_DRIVER_PIN, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("load_pin", Self::VT_LOAD_PIN, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, TimingValue>>>("rise_delay", Self::VT_RISE_DELAY, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, TimingValue>>>("fall_delay", Self::VT_FALL_DELAY, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("condition", Self::VT_CONDITION, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<Provenance>>("provenance", Self::VT_PROVENANCE, false)?
-     .visit_field::<ArcSense>("sense", Self::VT_SENSE, false)?
-     .finish();
+                    .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("cell_instance", Self::VT_CELL_INSTANCE, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("driver_pin", Self::VT_DRIVER_PIN, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("load_pin", Self::VT_LOAD_PIN, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, TimingValue>>>("rise_delay", Self::VT_RISE_DELAY, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, TimingValue>>>("fall_delay", Self::VT_FALL_DELAY, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("condition", Self::VT_CONDITION, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<Provenance>>("provenance", Self::VT_PROVENANCE, false)?
+                    .visit_field::<ArcSense>("sense", Self::VT_SENSE, false)?
+                    .finish();
                 Ok(())
             }
         }
+
         pub struct TimingArcArgs<'a> {
             pub cell_instance: Option<::flatbuffers::WIPOffset<&'a str>>,
             pub driver_pin: Option<::flatbuffers::WIPOffset<&'a str>>,
@@ -1391,6 +1502,7 @@ pub mod jacquard {
             pub provenance: Option<::flatbuffers::WIPOffset<Provenance<'a>>>,
             pub sense: ArcSense,
         }
+
         impl<'a> Default for TimingArcArgs<'a> {
             #[inline]
             fn default() -> Self {
@@ -1411,6 +1523,7 @@ pub mod jacquard {
             fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
             start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
         }
+
         impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> TimingArcBuilder<'a, 'b, A> {
             #[inline]
             pub fn add_cell_instance(&mut self, cell_instance: ::flatbuffers::WIPOffset<&'b str>) {
@@ -1419,6 +1532,7 @@ pub mod jacquard {
                     cell_instance,
                 );
             }
+
             #[inline]
             pub fn add_driver_pin(&mut self, driver_pin: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(
@@ -1426,6 +1540,7 @@ pub mod jacquard {
                     driver_pin,
                 );
             }
+
             #[inline]
             pub fn add_load_pin(&mut self, load_pin: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(
@@ -1433,6 +1548,7 @@ pub mod jacquard {
                     load_pin,
                 );
             }
+
             #[inline]
             pub fn add_rise_delay(
                 &mut self,
@@ -1443,6 +1559,7 @@ pub mod jacquard {
                     rise_delay,
                 );
             }
+
             #[inline]
             pub fn add_fall_delay(
                 &mut self,
@@ -1453,6 +1570,7 @@ pub mod jacquard {
                     fall_delay,
                 );
             }
+
             #[inline]
             pub fn add_condition(&mut self, condition: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(
@@ -1460,6 +1578,7 @@ pub mod jacquard {
                     condition,
                 );
             }
+
             #[inline]
             pub fn add_provenance(&mut self, provenance: ::flatbuffers::WIPOffset<Provenance<'b>>) {
                 self.fbb_
@@ -1468,11 +1587,13 @@ pub mod jacquard {
                         provenance,
                     );
             }
+
             #[inline]
             pub fn add_sense(&mut self, sense: ArcSense) {
                 self.fbb_
                     .push_slot::<ArcSense>(TimingArc::VT_SENSE, sense, ArcSense::Unknown);
             }
+
             #[inline]
             pub fn new(
                 _fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
@@ -1483,6 +1604,7 @@ pub mod jacquard {
                     start_: start,
                 }
             }
+
             #[inline]
             pub fn finish(self) -> ::flatbuffers::WIPOffset<TimingArc<'a>> {
                 let o = self.fbb_.end_table(self.start_);
@@ -1504,15 +1626,17 @@ pub mod jacquard {
                 ds.finish()
             }
         }
-        pub enum InterconnectDelayOffset {}
-        #[derive(Copy, Clone, PartialEq)]
 
+        pub enum InterconnectDelayOffset {}
+
+        #[derive(Copy, Clone, PartialEq)]
         pub struct InterconnectDelay<'a> {
             pub _tab: ::flatbuffers::Table<'a>,
         }
 
         impl<'a> ::flatbuffers::Follow<'a> for InterconnectDelay<'a> {
             type Inner = InterconnectDelay<'a>;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 Self {
@@ -1534,6 +1658,7 @@ pub mod jacquard {
             pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
                 InterconnectDelay { _tab: table }
             }
+
             #[allow(unused_mut)]
             pub fn create<
                 'bldr: 'args,
@@ -1581,6 +1706,7 @@ pub mod jacquard {
                     )
                 }
             }
+
             #[inline]
             pub fn from_pin(&self) -> Option<&'a str> {
                 // Safety:
@@ -1593,6 +1719,7 @@ pub mod jacquard {
                     )
                 }
             }
+
             #[inline]
             pub fn to_pin(&self) -> Option<&'a str> {
                 // Safety:
@@ -1605,6 +1732,7 @@ pub mod jacquard {
                     )
                 }
             }
+
             #[inline]
             pub fn delay(&self) -> Option<::flatbuffers::Vector<'a, TimingValue>> {
                 // Safety:
@@ -1614,6 +1742,7 @@ pub mod jacquard {
                     self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, TimingValue>>>(InterconnectDelay::VT_DELAY, None)
                 }
             }
+
             #[inline]
             pub fn provenance(&self) -> Option<Provenance<'a>> {
                 // Safety:
@@ -1626,6 +1755,7 @@ pub mod jacquard {
                     )
                 }
             }
+
             #[inline]
             pub fn rise_delay(&self) -> Option<::flatbuffers::Vector<'a, TimingValue>> {
                 // Safety:
@@ -1635,6 +1765,7 @@ pub mod jacquard {
                     self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, TimingValue>>>(InterconnectDelay::VT_RISE_DELAY, None)
                 }
             }
+
             #[inline]
             pub fn fall_delay(&self) -> Option<::flatbuffers::Vector<'a, TimingValue>> {
                 // Safety:
@@ -1653,17 +1784,18 @@ pub mod jacquard {
                 pos: usize,
             ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
                 v.visit_table(pos)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("net", Self::VT_NET, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("from_pin", Self::VT_FROM_PIN, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("to_pin", Self::VT_TO_PIN, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, TimingValue>>>("delay", Self::VT_DELAY, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<Provenance>>("provenance", Self::VT_PROVENANCE, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, TimingValue>>>("rise_delay", Self::VT_RISE_DELAY, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, TimingValue>>>("fall_delay", Self::VT_FALL_DELAY, false)?
-     .finish();
+                    .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("net", Self::VT_NET, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("from_pin", Self::VT_FROM_PIN, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("to_pin", Self::VT_TO_PIN, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, TimingValue>>>("delay", Self::VT_DELAY, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<Provenance>>("provenance", Self::VT_PROVENANCE, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, TimingValue>>>("rise_delay", Self::VT_RISE_DELAY, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, TimingValue>>>("fall_delay", Self::VT_FALL_DELAY, false)?
+                    .finish();
                 Ok(())
             }
         }
+
         pub struct InterconnectDelayArgs<'a> {
             pub net: Option<::flatbuffers::WIPOffset<&'a str>>,
             pub from_pin: Option<::flatbuffers::WIPOffset<&'a str>>,
@@ -1675,6 +1807,7 @@ pub mod jacquard {
             pub fall_delay:
                 Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, TimingValue>>>,
         }
+
         impl<'a> Default for InterconnectDelayArgs<'a> {
             #[inline]
             fn default() -> Self {
@@ -1694,6 +1827,7 @@ pub mod jacquard {
             fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
             start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
         }
+
         impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> InterconnectDelayBuilder<'a, 'b, A> {
             #[inline]
             pub fn add_net(&mut self, net: ::flatbuffers::WIPOffset<&'b str>) {
@@ -1702,6 +1836,7 @@ pub mod jacquard {
                     net,
                 );
             }
+
             #[inline]
             pub fn add_from_pin(&mut self, from_pin: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(
@@ -1709,6 +1844,7 @@ pub mod jacquard {
                     from_pin,
                 );
             }
+
             #[inline]
             pub fn add_to_pin(&mut self, to_pin: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(
@@ -1716,6 +1852,7 @@ pub mod jacquard {
                     to_pin,
                 );
             }
+
             #[inline]
             pub fn add_delay(
                 &mut self,
@@ -1726,6 +1863,7 @@ pub mod jacquard {
                     delay,
                 );
             }
+
             #[inline]
             pub fn add_provenance(&mut self, provenance: ::flatbuffers::WIPOffset<Provenance<'b>>) {
                 self.fbb_
@@ -1734,6 +1872,7 @@ pub mod jacquard {
                         provenance,
                     );
             }
+
             #[inline]
             pub fn add_rise_delay(
                 &mut self,
@@ -1744,6 +1883,7 @@ pub mod jacquard {
                     rise_delay,
                 );
             }
+
             #[inline]
             pub fn add_fall_delay(
                 &mut self,
@@ -1754,6 +1894,7 @@ pub mod jacquard {
                     fall_delay,
                 );
             }
+
             #[inline]
             pub fn new(
                 _fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
@@ -1764,6 +1905,7 @@ pub mod jacquard {
                     start_: start,
                 }
             }
+
             #[inline]
             pub fn finish(self) -> ::flatbuffers::WIPOffset<InterconnectDelay<'a>> {
                 let o = self.fbb_.end_table(self.start_);
@@ -1784,15 +1926,17 @@ pub mod jacquard {
                 ds.finish()
             }
         }
-        pub enum SetupHoldCheckOffset {}
-        #[derive(Copy, Clone, PartialEq)]
 
+        pub enum SetupHoldCheckOffset {}
+
+        #[derive(Copy, Clone, PartialEq)]
         pub struct SetupHoldCheck<'a> {
             pub _tab: ::flatbuffers::Table<'a>,
         }
 
         impl<'a> ::flatbuffers::Follow<'a> for SetupHoldCheck<'a> {
             type Inner = SetupHoldCheck<'a>;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 Self {
@@ -1815,6 +1959,7 @@ pub mod jacquard {
             pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
                 SetupHoldCheck { _tab: table }
             }
+
             #[allow(unused_mut)]
             pub fn create<
                 'bldr: 'args,
@@ -1863,6 +2008,7 @@ pub mod jacquard {
                     )
                 }
             }
+
             #[inline]
             pub fn d_pin(&self) -> Option<&'a str> {
                 // Safety:
@@ -1873,6 +2019,7 @@ pub mod jacquard {
                         .get::<::flatbuffers::ForwardsUOffset<&str>>(SetupHoldCheck::VT_D_PIN, None)
                 }
             }
+
             #[inline]
             pub fn clk_pin(&self) -> Option<&'a str> {
                 // Safety:
@@ -1885,6 +2032,7 @@ pub mod jacquard {
                     )
                 }
             }
+
             #[inline]
             pub fn edge(&self) -> CheckEdge {
                 // Safety:
@@ -1896,6 +2044,7 @@ pub mod jacquard {
                         .unwrap()
                 }
             }
+
             #[inline]
             pub fn setup(&self) -> Option<::flatbuffers::Vector<'a, TimingValue>> {
                 // Safety:
@@ -1905,6 +2054,7 @@ pub mod jacquard {
                     self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, TimingValue>>>(SetupHoldCheck::VT_SETUP, None)
                 }
             }
+
             #[inline]
             pub fn hold(&self) -> Option<::flatbuffers::Vector<'a, TimingValue>> {
                 // Safety:
@@ -1914,6 +2064,7 @@ pub mod jacquard {
                     self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, TimingValue>>>(SetupHoldCheck::VT_HOLD, None)
                 }
             }
+
             #[inline]
             pub fn condition(&self) -> Option<&'a str> {
                 // Safety:
@@ -1926,6 +2077,7 @@ pub mod jacquard {
                     )
                 }
             }
+
             #[inline]
             pub fn provenance(&self) -> Option<Provenance<'a>> {
                 // Safety:
@@ -1947,18 +2099,19 @@ pub mod jacquard {
                 pos: usize,
             ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
                 v.visit_table(pos)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("cell_instance", Self::VT_CELL_INSTANCE, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("d_pin", Self::VT_D_PIN, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("clk_pin", Self::VT_CLK_PIN, false)?
-     .visit_field::<CheckEdge>("edge", Self::VT_EDGE, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, TimingValue>>>("setup", Self::VT_SETUP, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, TimingValue>>>("hold", Self::VT_HOLD, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("condition", Self::VT_CONDITION, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<Provenance>>("provenance", Self::VT_PROVENANCE, false)?
-     .finish();
+                    .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("cell_instance", Self::VT_CELL_INSTANCE, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("d_pin", Self::VT_D_PIN, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("clk_pin", Self::VT_CLK_PIN, false)?
+                    .visit_field::<CheckEdge>("edge", Self::VT_EDGE, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, TimingValue>>>("setup", Self::VT_SETUP, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, TimingValue>>>("hold", Self::VT_HOLD, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("condition", Self::VT_CONDITION, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<Provenance>>("provenance", Self::VT_PROVENANCE, false)?
+                    .finish();
                 Ok(())
             }
         }
+
         pub struct SetupHoldCheckArgs<'a> {
             pub cell_instance: Option<::flatbuffers::WIPOffset<&'a str>>,
             pub d_pin: Option<::flatbuffers::WIPOffset<&'a str>>,
@@ -1969,6 +2122,7 @@ pub mod jacquard {
             pub condition: Option<::flatbuffers::WIPOffset<&'a str>>,
             pub provenance: Option<::flatbuffers::WIPOffset<Provenance<'a>>>,
         }
+
         impl<'a> Default for SetupHoldCheckArgs<'a> {
             #[inline]
             fn default() -> Self {
@@ -1989,6 +2143,7 @@ pub mod jacquard {
             fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
             start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
         }
+
         impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> SetupHoldCheckBuilder<'a, 'b, A> {
             #[inline]
             pub fn add_cell_instance(&mut self, cell_instance: ::flatbuffers::WIPOffset<&'b str>) {
@@ -1997,6 +2152,7 @@ pub mod jacquard {
                     cell_instance,
                 );
             }
+
             #[inline]
             pub fn add_d_pin(&mut self, d_pin: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(
@@ -2004,6 +2160,7 @@ pub mod jacquard {
                     d_pin,
                 );
             }
+
             #[inline]
             pub fn add_clk_pin(&mut self, clk_pin: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(
@@ -2011,11 +2168,13 @@ pub mod jacquard {
                     clk_pin,
                 );
             }
+
             #[inline]
             pub fn add_edge(&mut self, edge: CheckEdge) {
                 self.fbb_
                     .push_slot::<CheckEdge>(SetupHoldCheck::VT_EDGE, edge, CheckEdge::Posedge);
             }
+
             #[inline]
             pub fn add_setup(
                 &mut self,
@@ -2026,6 +2185,7 @@ pub mod jacquard {
                     setup,
                 );
             }
+
             #[inline]
             pub fn add_hold(
                 &mut self,
@@ -2034,6 +2194,7 @@ pub mod jacquard {
                 self.fbb_
                     .push_slot_always::<::flatbuffers::WIPOffset<_>>(SetupHoldCheck::VT_HOLD, hold);
             }
+
             #[inline]
             pub fn add_condition(&mut self, condition: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(
@@ -2041,6 +2202,7 @@ pub mod jacquard {
                     condition,
                 );
             }
+
             #[inline]
             pub fn add_provenance(&mut self, provenance: ::flatbuffers::WIPOffset<Provenance<'b>>) {
                 self.fbb_
@@ -2049,6 +2211,7 @@ pub mod jacquard {
                         provenance,
                     );
             }
+
             #[inline]
             pub fn new(
                 _fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
@@ -2059,6 +2222,7 @@ pub mod jacquard {
                     start_: start,
                 }
             }
+
             #[inline]
             pub fn finish(self) -> ::flatbuffers::WIPOffset<SetupHoldCheck<'a>> {
                 let o = self.fbb_.end_table(self.start_);
@@ -2080,15 +2244,17 @@ pub mod jacquard {
                 ds.finish()
             }
         }
-        pub enum ClockArrivalOffset {}
-        #[derive(Copy, Clone, PartialEq)]
 
+        pub enum ClockArrivalOffset {}
+
+        #[derive(Copy, Clone, PartialEq)]
         pub struct ClockArrival<'a> {
             pub _tab: ::flatbuffers::Table<'a>,
         }
 
         impl<'a> ::flatbuffers::Follow<'a> for ClockArrival<'a> {
             type Inner = ClockArrival<'a>;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 Self {
@@ -2107,6 +2273,7 @@ pub mod jacquard {
             pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
                 ClockArrival { _tab: table }
             }
+
             #[allow(unused_mut)]
             pub fn create<
                 'bldr: 'args,
@@ -2145,6 +2312,7 @@ pub mod jacquard {
                     )
                 }
             }
+
             #[inline]
             pub fn clk_pin(&self) -> Option<&'a str> {
                 // Safety:
@@ -2155,6 +2323,7 @@ pub mod jacquard {
                         .get::<::flatbuffers::ForwardsUOffset<&str>>(ClockArrival::VT_CLK_PIN, None)
                 }
             }
+
             #[inline]
             pub fn arrival(&self) -> Option<::flatbuffers::Vector<'a, TimingValue>> {
                 // Safety:
@@ -2164,6 +2333,7 @@ pub mod jacquard {
                     self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, TimingValue>>>(ClockArrival::VT_ARRIVAL, None)
                 }
             }
+
             #[inline]
             pub fn provenance(&self) -> Option<Provenance<'a>> {
                 // Safety:
@@ -2185,20 +2355,22 @@ pub mod jacquard {
                 pos: usize,
             ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
                 v.visit_table(pos)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("cell_instance", Self::VT_CELL_INSTANCE, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("clk_pin", Self::VT_CLK_PIN, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, TimingValue>>>("arrival", Self::VT_ARRIVAL, false)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<Provenance>>("provenance", Self::VT_PROVENANCE, false)?
-     .finish();
+                    .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("cell_instance", Self::VT_CELL_INSTANCE, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("clk_pin", Self::VT_CLK_PIN, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, TimingValue>>>("arrival", Self::VT_ARRIVAL, false)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<Provenance>>("provenance", Self::VT_PROVENANCE, false)?
+                    .finish();
                 Ok(())
             }
         }
+
         pub struct ClockArrivalArgs<'a> {
             pub cell_instance: Option<::flatbuffers::WIPOffset<&'a str>>,
             pub clk_pin: Option<::flatbuffers::WIPOffset<&'a str>>,
             pub arrival: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, TimingValue>>>,
             pub provenance: Option<::flatbuffers::WIPOffset<Provenance<'a>>>,
         }
+
         impl<'a> Default for ClockArrivalArgs<'a> {
             #[inline]
             fn default() -> Self {
@@ -2215,6 +2387,7 @@ pub mod jacquard {
             fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
             start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
         }
+
         impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> ClockArrivalBuilder<'a, 'b, A> {
             #[inline]
             pub fn add_cell_instance(&mut self, cell_instance: ::flatbuffers::WIPOffset<&'b str>) {
@@ -2223,6 +2396,7 @@ pub mod jacquard {
                     cell_instance,
                 );
             }
+
             #[inline]
             pub fn add_clk_pin(&mut self, clk_pin: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(
@@ -2230,6 +2404,7 @@ pub mod jacquard {
                     clk_pin,
                 );
             }
+
             #[inline]
             pub fn add_arrival(
                 &mut self,
@@ -2240,6 +2415,7 @@ pub mod jacquard {
                     arrival,
                 );
             }
+
             #[inline]
             pub fn add_provenance(&mut self, provenance: ::flatbuffers::WIPOffset<Provenance<'b>>) {
                 self.fbb_
@@ -2248,6 +2424,7 @@ pub mod jacquard {
                         provenance,
                     );
             }
+
             #[inline]
             pub fn new(
                 _fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
@@ -2258,6 +2435,7 @@ pub mod jacquard {
                     start_: start,
                 }
             }
+
             #[inline]
             pub fn finish(self) -> ::flatbuffers::WIPOffset<ClockArrival<'a>> {
                 let o = self.fbb_.end_table(self.start_);
@@ -2275,15 +2453,285 @@ pub mod jacquard {
                 ds.finish()
             }
         }
-        pub enum VendorExtensionOffset {}
-        #[derive(Copy, Clone, PartialEq)]
 
+        pub enum ClockOffset {}
+
+        #[derive(Copy, Clone, PartialEq)]
+        pub struct Clock<'a> {
+            pub _tab: ::flatbuffers::Table<'a>,
+        }
+
+        impl<'a> ::flatbuffers::Follow<'a> for Clock<'a> {
+            type Inner = Clock<'a>;
+
+            #[inline]
+            unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+                Self {
+                    _tab: unsafe { ::flatbuffers::Table::new(buf, loc) },
+                }
+            }
+        }
+
+        impl<'a> Clock<'a> {
+            pub const VT_NAME: ::flatbuffers::VOffsetT = 4;
+            pub const VT_SOURCES: ::flatbuffers::VOffsetT = 6;
+            pub const VT_PERIOD: ::flatbuffers::VOffsetT = 8;
+            pub const VT_RISE: ::flatbuffers::VOffsetT = 10;
+            pub const VT_FALL: ::flatbuffers::VOffsetT = 12;
+            pub const VT_GENERATED: ::flatbuffers::VOffsetT = 14;
+            pub const VT_PROPAGATED: ::flatbuffers::VOffsetT = 16;
+
+            #[inline]
+            pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
+                Clock { _tab: table }
+            }
+
+            #[allow(unused_mut)]
+            pub fn create<
+                'bldr: 'args,
+                'args: 'mut_bldr,
+                'mut_bldr,
+                A: ::flatbuffers::Allocator + 'bldr,
+            >(
+                _fbb: &'mut_bldr mut ::flatbuffers::FlatBufferBuilder<'bldr, A>,
+                args: &'args ClockArgs<'args>,
+            ) -> ::flatbuffers::WIPOffset<Clock<'bldr>> {
+                let mut builder = ClockBuilder::new(_fbb);
+                builder.add_fall(args.fall);
+                builder.add_rise(args.rise);
+                builder.add_period(args.period);
+                if let Some(x) = args.sources {
+                    builder.add_sources(x);
+                }
+                if let Some(x) = args.name {
+                    builder.add_name(x);
+                }
+                builder.add_propagated(args.propagated);
+                builder.add_generated(args.generated);
+                builder.finish()
+            }
+
+            #[inline]
+            pub fn name(&self) -> Option<&'a str> {
+                // Safety:
+                // Created from valid Table for this object
+                // which contains a valid value in this slot
+                unsafe {
+                    self._tab
+                        .get::<::flatbuffers::ForwardsUOffset<&str>>(Clock::VT_NAME, None)
+                }
+            }
+
+            #[inline]
+            pub fn sources(
+                &self,
+            ) -> Option<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<&'a str>>>
+            {
+                // Safety:
+                // Created from valid Table for this object
+                // which contains a valid value in this slot
+                unsafe {
+                    self._tab.get::<::flatbuffers::ForwardsUOffset<
+                        ::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<&'a str>>,
+                    >>(Clock::VT_SOURCES, None)
+                }
+            }
+
+            #[inline]
+            pub fn period(&self) -> f64 {
+                // Safety:
+                // Created from valid Table for this object
+                // which contains a valid value in this slot
+                unsafe { self._tab.get::<f64>(Clock::VT_PERIOD, Some(0.0)).unwrap() }
+            }
+
+            #[inline]
+            pub fn rise(&self) -> f64 {
+                // Safety:
+                // Created from valid Table for this object
+                // which contains a valid value in this slot
+                unsafe { self._tab.get::<f64>(Clock::VT_RISE, Some(0.0)).unwrap() }
+            }
+
+            #[inline]
+            pub fn fall(&self) -> f64 {
+                // Safety:
+                // Created from valid Table for this object
+                // which contains a valid value in this slot
+                unsafe { self._tab.get::<f64>(Clock::VT_FALL, Some(0.0)).unwrap() }
+            }
+
+            #[inline]
+            pub fn generated(&self) -> bool {
+                // Safety:
+                // Created from valid Table for this object
+                // which contains a valid value in this slot
+                unsafe {
+                    self._tab
+                        .get::<bool>(Clock::VT_GENERATED, Some(false))
+                        .unwrap()
+                }
+            }
+
+            #[inline]
+            pub fn propagated(&self) -> bool {
+                // Safety:
+                // Created from valid Table for this object
+                // which contains a valid value in this slot
+                unsafe {
+                    self._tab
+                        .get::<bool>(Clock::VT_PROPAGATED, Some(false))
+                        .unwrap()
+                }
+            }
+        }
+
+        impl ::flatbuffers::Verifiable for Clock<'_> {
+            #[inline]
+            fn run_verifier(
+                v: &mut ::flatbuffers::Verifier,
+                pos: usize,
+            ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
+                v.visit_table(pos)?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<&str>>(
+                        "name",
+                        Self::VT_NAME,
+                        false,
+                    )?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<
+                        ::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<&'_ str>>,
+                    >>("sources", Self::VT_SOURCES, false)?
+                    .visit_field::<f64>("period", Self::VT_PERIOD, false)?
+                    .visit_field::<f64>("rise", Self::VT_RISE, false)?
+                    .visit_field::<f64>("fall", Self::VT_FALL, false)?
+                    .visit_field::<bool>("generated", Self::VT_GENERATED, false)?
+                    .visit_field::<bool>("propagated", Self::VT_PROPAGATED, false)?
+                    .finish();
+                Ok(())
+            }
+        }
+
+        pub struct ClockArgs<'a> {
+            pub name: Option<::flatbuffers::WIPOffset<&'a str>>,
+            pub sources: Option<
+                ::flatbuffers::WIPOffset<
+                    ::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<&'a str>>,
+                >,
+            >,
+            pub period: f64,
+            pub rise: f64,
+            pub fall: f64,
+            pub generated: bool,
+            pub propagated: bool,
+        }
+
+        impl<'a> Default for ClockArgs<'a> {
+            #[inline]
+            fn default() -> Self {
+                ClockArgs {
+                    name: None,
+                    sources: None,
+                    period: 0.0,
+                    rise: 0.0,
+                    fall: 0.0,
+                    generated: false,
+                    propagated: false,
+                }
+            }
+        }
+
+        pub struct ClockBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
+            fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
+            start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
+        }
+
+        impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> ClockBuilder<'a, 'b, A> {
+            #[inline]
+            pub fn add_name(&mut self, name: ::flatbuffers::WIPOffset<&'b str>) {
+                self.fbb_
+                    .push_slot_always::<::flatbuffers::WIPOffset<_>>(Clock::VT_NAME, name);
+            }
+
+            #[inline]
+            pub fn add_sources(
+                &mut self,
+                sources: ::flatbuffers::WIPOffset<
+                    ::flatbuffers::Vector<'b, ::flatbuffers::ForwardsUOffset<&'b str>>,
+                >,
+            ) {
+                self.fbb_
+                    .push_slot_always::<::flatbuffers::WIPOffset<_>>(Clock::VT_SOURCES, sources);
+            }
+
+            #[inline]
+            pub fn add_period(&mut self, period: f64) {
+                self.fbb_.push_slot::<f64>(Clock::VT_PERIOD, period, 0.0);
+            }
+
+            #[inline]
+            pub fn add_rise(&mut self, rise: f64) {
+                self.fbb_.push_slot::<f64>(Clock::VT_RISE, rise, 0.0);
+            }
+
+            #[inline]
+            pub fn add_fall(&mut self, fall: f64) {
+                self.fbb_.push_slot::<f64>(Clock::VT_FALL, fall, 0.0);
+            }
+
+            #[inline]
+            pub fn add_generated(&mut self, generated: bool) {
+                self.fbb_
+                    .push_slot::<bool>(Clock::VT_GENERATED, generated, false);
+            }
+
+            #[inline]
+            pub fn add_propagated(&mut self, propagated: bool) {
+                self.fbb_
+                    .push_slot::<bool>(Clock::VT_PROPAGATED, propagated, false);
+            }
+
+            #[inline]
+            pub fn new(
+                _fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
+            ) -> ClockBuilder<'a, 'b, A> {
+                let start = _fbb.start_table();
+                ClockBuilder {
+                    fbb_: _fbb,
+                    start_: start,
+                }
+            }
+
+            #[inline]
+            pub fn finish(self) -> ::flatbuffers::WIPOffset<Clock<'a>> {
+                let o = self.fbb_.end_table(self.start_);
+                ::flatbuffers::WIPOffset::new(o.value())
+            }
+        }
+
+        impl ::core::fmt::Debug for Clock<'_> {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                let mut ds = f.debug_struct("Clock");
+                ds.field("name", &self.name());
+                ds.field("sources", &self.sources());
+                ds.field("period", &self.period());
+                ds.field("rise", &self.rise());
+                ds.field("fall", &self.fall());
+                ds.field("generated", &self.generated());
+                ds.field("propagated", &self.propagated());
+                ds.finish()
+            }
+        }
+
+        pub enum VendorExtensionOffset {}
+
+        #[derive(Copy, Clone, PartialEq)]
         pub struct VendorExtension<'a> {
             pub _tab: ::flatbuffers::Table<'a>,
         }
 
         impl<'a> ::flatbuffers::Follow<'a> for VendorExtension<'a> {
             type Inner = VendorExtension<'a>;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 Self {
@@ -2302,6 +2750,7 @@ pub mod jacquard {
             pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
                 VendorExtension { _tab: table }
             }
+
             #[allow(unused_mut)]
             pub fn create<
                 'bldr: 'args,
@@ -2340,6 +2789,7 @@ pub mod jacquard {
                         .unwrap()
                 }
             }
+
             #[inline]
             pub fn source_tool(&self) -> Option<&'a str> {
                 // Safety:
@@ -2352,6 +2802,7 @@ pub mod jacquard {
                     )
                 }
             }
+
             #[inline]
             pub fn kind(&self) -> Option<&'a str> {
                 // Safety:
@@ -2362,6 +2813,7 @@ pub mod jacquard {
                         .get::<::flatbuffers::ForwardsUOffset<&str>>(VendorExtension::VT_KIND, None)
                 }
             }
+
             #[inline]
             pub fn raw_bytes(&self) -> Option<::flatbuffers::Vector<'a, u8>> {
                 // Safety:
@@ -2404,12 +2856,14 @@ pub mod jacquard {
                 Ok(())
             }
         }
+
         pub struct VendorExtensionArgs<'a> {
             pub source: VendorSource,
             pub source_tool: Option<::flatbuffers::WIPOffset<&'a str>>,
             pub kind: Option<::flatbuffers::WIPOffset<&'a str>>,
             pub raw_bytes: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, u8>>>,
         }
+
         impl<'a> Default for VendorExtensionArgs<'a> {
             #[inline]
             fn default() -> Self {
@@ -2426,6 +2880,7 @@ pub mod jacquard {
             fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
             start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
         }
+
         impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> VendorExtensionBuilder<'a, 'b, A> {
             #[inline]
             pub fn add_source(&mut self, source: VendorSource) {
@@ -2435,6 +2890,7 @@ pub mod jacquard {
                     VendorSource::Cadence,
                 );
             }
+
             #[inline]
             pub fn add_source_tool(&mut self, source_tool: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(
@@ -2442,6 +2898,7 @@ pub mod jacquard {
                     source_tool,
                 );
             }
+
             #[inline]
             pub fn add_kind(&mut self, kind: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(
@@ -2449,6 +2906,7 @@ pub mod jacquard {
                     kind,
                 );
             }
+
             #[inline]
             pub fn add_raw_bytes(
                 &mut self,
@@ -2459,6 +2917,7 @@ pub mod jacquard {
                     raw_bytes,
                 );
             }
+
             #[inline]
             pub fn new(
                 _fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
@@ -2469,6 +2928,7 @@ pub mod jacquard {
                     start_: start,
                 }
             }
+
             #[inline]
             pub fn finish(self) -> ::flatbuffers::WIPOffset<VendorExtension<'a>> {
                 let o = self.fbb_.end_table(self.start_);
@@ -2486,15 +2946,17 @@ pub mod jacquard {
                 ds.finish()
             }
         }
-        pub enum InputFileOffset {}
-        #[derive(Copy, Clone, PartialEq)]
 
+        pub enum InputFileOffset {}
+
+        #[derive(Copy, Clone, PartialEq)]
         pub struct InputFile<'a> {
             pub _tab: ::flatbuffers::Table<'a>,
         }
 
         impl<'a> ::flatbuffers::Follow<'a> for InputFile<'a> {
             type Inner = InputFile<'a>;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 Self {
@@ -2513,6 +2975,7 @@ pub mod jacquard {
             pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
                 InputFile { _tab: table }
             }
+
             #[allow(unused_mut)]
             pub fn create<
                 'bldr: 'args,
@@ -2547,6 +3010,7 @@ pub mod jacquard {
                         .get::<::flatbuffers::ForwardsUOffset<&str>>(InputFile::VT_PATH, None)
                 }
             }
+
             #[inline]
             pub fn role(&self) -> InputRole {
                 // Safety:
@@ -2558,6 +3022,7 @@ pub mod jacquard {
                         .unwrap()
                 }
             }
+
             #[inline]
             pub fn corner(&self) -> Option<&'a str> {
                 // Safety:
@@ -2568,6 +3033,7 @@ pub mod jacquard {
                         .get::<::flatbuffers::ForwardsUOffset<&str>>(InputFile::VT_CORNER, None)
                 }
             }
+
             #[inline]
             pub fn sha256(&self) -> Option<&'a str> {
                 // Safety:
@@ -2607,12 +3073,14 @@ pub mod jacquard {
                 Ok(())
             }
         }
+
         pub struct InputFileArgs<'a> {
             pub path: Option<::flatbuffers::WIPOffset<&'a str>>,
             pub role: InputRole,
             pub corner: Option<::flatbuffers::WIPOffset<&'a str>>,
             pub sha256: Option<::flatbuffers::WIPOffset<&'a str>>,
         }
+
         impl<'a> Default for InputFileArgs<'a> {
             #[inline]
             fn default() -> Self {
@@ -2629,27 +3097,32 @@ pub mod jacquard {
             fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
             start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
         }
+
         impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> InputFileBuilder<'a, 'b, A> {
             #[inline]
             pub fn add_path(&mut self, path: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_
                     .push_slot_always::<::flatbuffers::WIPOffset<_>>(InputFile::VT_PATH, path);
             }
+
             #[inline]
             pub fn add_role(&mut self, role: InputRole) {
                 self.fbb_
                     .push_slot::<InputRole>(InputFile::VT_ROLE, role, InputRole::Liberty);
             }
+
             #[inline]
             pub fn add_corner(&mut self, corner: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_
                     .push_slot_always::<::flatbuffers::WIPOffset<_>>(InputFile::VT_CORNER, corner);
             }
+
             #[inline]
             pub fn add_sha256(&mut self, sha256: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_
                     .push_slot_always::<::flatbuffers::WIPOffset<_>>(InputFile::VT_SHA256, sha256);
             }
+
             #[inline]
             pub fn new(
                 _fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
@@ -2660,6 +3133,7 @@ pub mod jacquard {
                     start_: start,
                 }
             }
+
             #[inline]
             pub fn finish(self) -> ::flatbuffers::WIPOffset<InputFile<'a>> {
                 let o = self.fbb_.end_table(self.start_);
@@ -2677,15 +3151,17 @@ pub mod jacquard {
                 ds.finish()
             }
         }
-        pub enum ConversionOffset {}
-        #[derive(Copy, Clone, PartialEq)]
 
+        pub enum ConversionOffset {}
+
+        #[derive(Copy, Clone, PartialEq)]
         pub struct Conversion<'a> {
             pub _tab: ::flatbuffers::Table<'a>,
         }
 
         impl<'a> ::flatbuffers::Follow<'a> for Conversion<'a> {
             type Inner = Conversion<'a>;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 Self {
@@ -2702,6 +3178,7 @@ pub mod jacquard {
             pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
                 Conversion { _tab: table }
             }
+
             #[allow(unused_mut)]
             pub fn create<
                 'bldr: 'args,
@@ -2732,6 +3209,7 @@ pub mod jacquard {
                         .get::<::flatbuffers::ForwardsUOffset<&str>>(Conversion::VT_TOP, None)
                 }
             }
+
             #[inline]
             pub fn inputs(
                 &self,
@@ -2767,6 +3245,7 @@ pub mod jacquard {
                 Ok(())
             }
         }
+
         pub struct ConversionArgs<'a> {
             pub top: Option<::flatbuffers::WIPOffset<&'a str>>,
             pub inputs: Option<
@@ -2775,6 +3254,7 @@ pub mod jacquard {
                 >,
             >,
         }
+
         impl<'a> Default for ConversionArgs<'a> {
             #[inline]
             fn default() -> Self {
@@ -2789,12 +3269,14 @@ pub mod jacquard {
             fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
             start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
         }
+
         impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> ConversionBuilder<'a, 'b, A> {
             #[inline]
             pub fn add_top(&mut self, top: ::flatbuffers::WIPOffset<&'b str>) {
                 self.fbb_
                     .push_slot_always::<::flatbuffers::WIPOffset<_>>(Conversion::VT_TOP, top);
             }
+
             #[inline]
             pub fn add_inputs(
                 &mut self,
@@ -2805,6 +3287,7 @@ pub mod jacquard {
                 self.fbb_
                     .push_slot_always::<::flatbuffers::WIPOffset<_>>(Conversion::VT_INPUTS, inputs);
             }
+
             #[inline]
             pub fn new(
                 _fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
@@ -2815,6 +3298,7 @@ pub mod jacquard {
                     start_: start,
                 }
             }
+
             #[inline]
             pub fn finish(self) -> ::flatbuffers::WIPOffset<Conversion<'a>> {
                 let o = self.fbb_.end_table(self.start_);
@@ -2830,15 +3314,17 @@ pub mod jacquard {
                 ds.finish()
             }
         }
-        pub enum TimingIROffset {}
-        #[derive(Copy, Clone, PartialEq)]
 
+        pub enum TimingIROffset {}
+
+        #[derive(Copy, Clone, PartialEq)]
         pub struct TimingIR<'a> {
             pub _tab: ::flatbuffers::Table<'a>,
         }
 
         impl<'a> ::flatbuffers::Follow<'a> for TimingIR<'a> {
             type Inner = TimingIR<'a>;
+
             #[inline]
             unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
                 Self {
@@ -2859,11 +3345,13 @@ pub mod jacquard {
             pub const VT_GENERATOR_VERSION: ::flatbuffers::VOffsetT = 20;
             pub const VT_INPUT_FILES: ::flatbuffers::VOffsetT = 22;
             pub const VT_CONVERSION: ::flatbuffers::VOffsetT = 24;
+            pub const VT_CLOCKS: ::flatbuffers::VOffsetT = 26;
 
             #[inline]
             pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
                 TimingIR { _tab: table }
             }
+
             #[allow(unused_mut)]
             pub fn create<
                 'bldr: 'args,
@@ -2875,6 +3363,9 @@ pub mod jacquard {
                 args: &'args TimingIRArgs<'args>,
             ) -> ::flatbuffers::WIPOffset<TimingIR<'bldr>> {
                 let mut builder = TimingIRBuilder::new(_fbb);
+                if let Some(x) = args.clocks {
+                    builder.add_clocks(x);
+                }
                 if let Some(x) = args.conversion {
                     builder.add_conversion(x);
                 }
@@ -2921,6 +3412,7 @@ pub mod jacquard {
                         .get::<SchemaVersion>(TimingIR::VT_SCHEMA_VERSION, None)
                 }
             }
+
             #[inline]
             pub fn corners(
                 &self,
@@ -2935,6 +3427,7 @@ pub mod jacquard {
                     >>(TimingIR::VT_CORNERS, None)
                 }
             }
+
             #[inline]
             pub fn timing_arcs(
                 &self,
@@ -2949,6 +3442,7 @@ pub mod jacquard {
                     >>(TimingIR::VT_TIMING_ARCS, None)
                 }
             }
+
             #[inline]
             pub fn interconnect_delays(
                 &self,
@@ -2967,6 +3461,7 @@ pub mod jacquard {
                     >>(TimingIR::VT_INTERCONNECT_DELAYS, None)
                 }
             }
+
             #[inline]
             pub fn setup_hold_checks(
                 &self,
@@ -2981,6 +3476,7 @@ pub mod jacquard {
                     >>(TimingIR::VT_SETUP_HOLD_CHECKS, None)
                 }
             }
+
             #[inline]
             pub fn clock_arrivals(
                 &self,
@@ -2995,6 +3491,7 @@ pub mod jacquard {
                     >>(TimingIR::VT_CLOCK_ARRIVALS, None)
                 }
             }
+
             #[inline]
             pub fn vendor_extensions(
                 &self,
@@ -3010,6 +3507,7 @@ pub mod jacquard {
                     >>(TimingIR::VT_VENDOR_EXTENSIONS, None)
                 }
             }
+
             #[inline]
             pub fn generator_tool(&self) -> Option<&'a str> {
                 // Safety:
@@ -3022,6 +3520,7 @@ pub mod jacquard {
                     )
                 }
             }
+
             #[inline]
             pub fn generator_version(&self) -> Option<&'a str> {
                 // Safety:
@@ -3034,6 +3533,7 @@ pub mod jacquard {
                     )
                 }
             }
+
             #[inline]
             pub fn input_files(
                 &self,
@@ -3048,6 +3548,7 @@ pub mod jacquard {
                     >>(TimingIR::VT_INPUT_FILES, None)
                 }
             }
+
             #[inline]
             pub fn conversion(&self) -> Option<Conversion<'a>> {
                 // Safety:
@@ -3058,6 +3559,21 @@ pub mod jacquard {
                         TimingIR::VT_CONVERSION,
                         None,
                     )
+                }
+            }
+
+            #[inline]
+            pub fn clocks(
+                &self,
+            ) -> Option<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Clock<'a>>>>
+            {
+                // Safety:
+                // Created from valid Table for this object
+                // which contains a valid value in this slot
+                unsafe {
+                    self._tab.get::<::flatbuffers::ForwardsUOffset<
+                        ::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Clock>>,
+                    >>(TimingIR::VT_CLOCKS, None)
                 }
             }
         }
@@ -3111,10 +3627,14 @@ pub mod jacquard {
                         Self::VT_CONVERSION,
                         false,
                     )?
+                    .visit_field::<::flatbuffers::ForwardsUOffset<
+                        ::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<Clock>>,
+                    >>("clocks", Self::VT_CLOCKS, false)?
                     .finish();
                 Ok(())
             }
         }
+
         pub struct TimingIRArgs<'a> {
             pub schema_version: Option<&'a SchemaVersion>,
             pub corners: Option<
@@ -3158,7 +3678,13 @@ pub mod jacquard {
                 >,
             >,
             pub conversion: Option<::flatbuffers::WIPOffset<Conversion<'a>>>,
+            pub clocks: Option<
+                ::flatbuffers::WIPOffset<
+                    ::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Clock<'a>>>,
+                >,
+            >,
         }
+
         impl<'a> Default for TimingIRArgs<'a> {
             #[inline]
             fn default() -> Self {
@@ -3174,6 +3700,7 @@ pub mod jacquard {
                     generator_version: None,
                     input_files: None,
                     conversion: None,
+                    clocks: None,
                 }
             }
         }
@@ -3182,6 +3709,7 @@ pub mod jacquard {
             fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
             start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
         }
+
         impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> TimingIRBuilder<'a, 'b, A> {
             #[inline]
             pub fn add_schema_version(&mut self, schema_version: &SchemaVersion) {
@@ -3190,6 +3718,7 @@ pub mod jacquard {
                     schema_version,
                 );
             }
+
             #[inline]
             pub fn add_corners(
                 &mut self,
@@ -3200,6 +3729,7 @@ pub mod jacquard {
                 self.fbb_
                     .push_slot_always::<::flatbuffers::WIPOffset<_>>(TimingIR::VT_CORNERS, corners);
             }
+
             #[inline]
             pub fn add_timing_arcs(
                 &mut self,
@@ -3212,6 +3742,7 @@ pub mod jacquard {
                     timing_arcs,
                 );
             }
+
             #[inline]
             pub fn add_interconnect_delays(
                 &mut self,
@@ -3227,6 +3758,7 @@ pub mod jacquard {
                     interconnect_delays,
                 );
             }
+
             #[inline]
             pub fn add_setup_hold_checks(
                 &mut self,
@@ -3239,6 +3771,7 @@ pub mod jacquard {
                     setup_hold_checks,
                 );
             }
+
             #[inline]
             pub fn add_clock_arrivals(
                 &mut self,
@@ -3251,6 +3784,7 @@ pub mod jacquard {
                     clock_arrivals,
                 );
             }
+
             #[inline]
             pub fn add_vendor_extensions(
                 &mut self,
@@ -3263,6 +3797,7 @@ pub mod jacquard {
                     vendor_extensions,
                 );
             }
+
             #[inline]
             pub fn add_generator_tool(
                 &mut self,
@@ -3273,6 +3808,7 @@ pub mod jacquard {
                     generator_tool,
                 );
             }
+
             #[inline]
             pub fn add_generator_version(
                 &mut self,
@@ -3283,6 +3819,7 @@ pub mod jacquard {
                     generator_version,
                 );
             }
+
             #[inline]
             pub fn add_input_files(
                 &mut self,
@@ -3295,6 +3832,7 @@ pub mod jacquard {
                     input_files,
                 );
             }
+
             #[inline]
             pub fn add_conversion(&mut self, conversion: ::flatbuffers::WIPOffset<Conversion<'b>>) {
                 self.fbb_
@@ -3303,6 +3841,18 @@ pub mod jacquard {
                         conversion,
                     );
             }
+
+            #[inline]
+            pub fn add_clocks(
+                &mut self,
+                clocks: ::flatbuffers::WIPOffset<
+                    ::flatbuffers::Vector<'b, ::flatbuffers::ForwardsUOffset<Clock<'b>>>,
+                >,
+            ) {
+                self.fbb_
+                    .push_slot_always::<::flatbuffers::WIPOffset<_>>(TimingIR::VT_CLOCKS, clocks);
+            }
+
             #[inline]
             pub fn new(
                 _fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
@@ -3313,6 +3863,7 @@ pub mod jacquard {
                     start_: start,
                 }
             }
+
             #[inline]
             pub fn finish(self) -> ::flatbuffers::WIPOffset<TimingIR<'a>> {
                 let o = self.fbb_.end_table(self.start_);
@@ -3334,73 +3885,81 @@ pub mod jacquard {
                 ds.field("generator_version", &self.generator_version());
                 ds.field("input_files", &self.input_files());
                 ds.field("conversion", &self.conversion());
+                ds.field("clocks", &self.clocks());
                 ds.finish()
             }
         }
-        #[inline]
+
         /// Verifies that a buffer of bytes contains a `TimingIR`
         /// and returns it.
         /// Note that verification is still experimental and may not
         /// catch every error, or be maximally performant. For the
         /// previous, unchecked, behavior use
         /// `root_as_timing_ir_unchecked`.
+        #[inline]
         pub fn root_as_timing_ir(
             buf: &[u8],
         ) -> Result<TimingIR<'_>, ::flatbuffers::InvalidFlatbuffer> {
             ::flatbuffers::root::<TimingIR>(buf)
         }
-        #[inline]
+
         /// Verifies that a buffer of bytes contains a size prefixed
         /// `TimingIR` and returns it.
         /// Note that verification is still experimental and may not
         /// catch every error, or be maximally performant. For the
         /// previous, unchecked, behavior use
         /// `size_prefixed_root_as_timing_ir_unchecked`.
+        #[inline]
         pub fn size_prefixed_root_as_timing_ir(
             buf: &[u8],
         ) -> Result<TimingIR<'_>, ::flatbuffers::InvalidFlatbuffer> {
             ::flatbuffers::size_prefixed_root::<TimingIR>(buf)
         }
-        #[inline]
+
         /// Verifies, with the given options, that a buffer of bytes
         /// contains a `TimingIR` and returns it.
         /// Note that verification is still experimental and may not
         /// catch every error, or be maximally performant. For the
         /// previous, unchecked, behavior use
         /// `root_as_timing_ir_unchecked`.
+        #[inline]
         pub fn root_as_timing_ir_with_opts<'b, 'o>(
             opts: &'o ::flatbuffers::VerifierOptions,
             buf: &'b [u8],
         ) -> Result<TimingIR<'b>, ::flatbuffers::InvalidFlatbuffer> {
             ::flatbuffers::root_with_opts::<TimingIR<'b>>(opts, buf)
         }
-        #[inline]
+
         /// Verifies, with the given verifier options, that a buffer of
         /// bytes contains a size prefixed `TimingIR` and returns
         /// it. Note that verification is still experimental and may not
         /// catch every error, or be maximally performant. For the
         /// previous, unchecked, behavior use
         /// `root_as_timing_ir_unchecked`.
+        #[inline]
         pub fn size_prefixed_root_as_timing_ir_with_opts<'b, 'o>(
             opts: &'o ::flatbuffers::VerifierOptions,
             buf: &'b [u8],
         ) -> Result<TimingIR<'b>, ::flatbuffers::InvalidFlatbuffer> {
             ::flatbuffers::size_prefixed_root_with_opts::<TimingIR<'b>>(opts, buf)
         }
-        #[inline]
+
         /// Assumes, without verification, that a buffer of bytes contains a TimingIR and returns it.
         /// # Safety
         /// Callers must trust the given bytes do indeed contain a valid `TimingIR`.
+        #[inline]
         pub unsafe fn root_as_timing_ir_unchecked(buf: &[u8]) -> TimingIR<'_> {
             unsafe { ::flatbuffers::root_unchecked::<TimingIR>(buf) }
         }
-        #[inline]
+
         /// Assumes, without verification, that a buffer of bytes contains a size prefixed TimingIR and returns it.
         /// # Safety
         /// Callers must trust the given bytes do indeed contain a valid size prefixed `TimingIR`.
+        #[inline]
         pub unsafe fn size_prefixed_root_as_timing_ir_unchecked(buf: &[u8]) -> TimingIR<'_> {
             unsafe { ::flatbuffers::size_prefixed_root_unchecked::<TimingIR>(buf) }
         }
+
         pub const TIMING_IR_IDENTIFIER: &str = "JTIR";
 
         #[inline]

@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2026-12-31
-**Branch:** `feat/clock-pair-slack` in `.claude/worktrees/rocket-bench`. Start new work from `main`.
+**Branch:** `feat/sdc-clocks` in `.claude/worktrees/rocket-bench`. Start new work from `main`.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -20,21 +20,27 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 **Next session should pick up:** these, in order.
 
-1. **Merge Phase 2 of [#247](https://github.com/gpu-eda/Jacquard/issues/247)**, `feat/clock-pair-slack`, once CI is green. It's reviewed
-   and closes #247. Results are in the [plan](../plans/cosim-timing-reports.md).
-   It's [#315](https://github.com/gpu-eda/Jacquard/pull/315).
-   Then [#316](https://github.com/gpu-eda/Jacquard/pull/316), the plan for taking clocks from the netlist and SDC, with Decision 0037. Rob
-   approved it on 2026-12-31. It's in the merge queue.
-   **Its Phase 1 is written** on `feat/find-divided-clocks`, on top of #315: reviewed, and all CI scripts pass locally. Rebase it onto `main` once both
-   are merged (its docs link to Decision 0037), open the pull request, and record its results in the plan. Then Phase 2: the SDC's clocks in the
-   timing file, stopping on a difference, and `overrides_sdc`.
-2. **[#314](https://github.com/gpu-eda/Jacquard/pull/314)**, Rocket running Dhrystone in CI's speed job. CI is green, and the job took 17
+1. **[#315](https://github.com/gpu-eda/Jacquard/pull/315)**, slack for several clocks, closes
+   [#247](https://github.com/gpu-eda/Jacquard/issues/247). It passed CI once, then conflicted with #316 in the queue. It's rebased, and set to
+   merge when its checks pass. If it's still open with no queue entry, look for a conflict.
+2. **[Clocks from the design and its SDC](../plans/clocks-from-sdc.md)**, Decision 0037, approved on 2026-12-31:
+   - **Phase 1** is on `feat/find-divided-clocks`, on top of #315: reviewed, and all CI scripts pass locally. After #315 merges, rebase it onto
+     `main`, open the pull request, and record its results in the plan.
+   - **Phase 2** is started on `feat/sdc-clocks`, on top of Phase 1. The converter writes the SDC's clocks (`clocks` in the timing file, version 0.4.0),
+     tested with OpenSTA 3.1.0. **Still to do, all in Jacquard:**
+     - Compare them with the config's clocks in `src/sim/clocking.rs`, and stop on a difference. An SDC source such as `clk_pad/Y` has to be traced
+       back to the input or divider flop that `ClockEdge::source` names.
+     - `overrides_sdc` in `ClockConfig`, `--override-sdc-period`, and overrides in the log and the timing report.
+     - Periods from the timing file, where the config has none. No hold checks on a clock that isn't propagated.
+     - `warn_if_outdated` for files older than 0.4.0: clocks can't be compared.
+   - CI scripts and tests that pass `--clock-period` with a timing file may need `--override-sdc-period`.
+3. **[#314](https://github.com/gpu-eda/Jacquard/pull/314)**, Rocket running Dhrystone in CI's speed job. CI is green, and the job took 17
    minutes of its 30. **Rob has to agree first,** because it adds a 55 KB recording to a public repo, and GEM-dataset has no licence.
-3. **Rob was asked** whether Phase 4 of the CPU backend plan should profile Rocket running Dhrystone before `sha256`. The CPU
+4. **Rob was asked** whether Phase 4 of the CPU backend plan should profile Rocket running Dhrystone before `sha256`. The CPU
    backend takes 71 µs per cycle on it on an idle M2, against 1.9 when the core waits. Metal takes 130 either way.
-4. Watch whether HIP jobs still fail now that #310 is in. If they do, #287 isn't solved.
-5. #312, the same reports for `sim`. The cost is small.
-6. Then Phase 4, and Phase 5, threads.
+5. Watch whether HIP jobs still fail now that #310 is in. If they do, #287 isn't solved.
+6. #312, the same reports for `sim`. The cost is small.
+7. Then Phase 4, and Phase 5, threads.
 
 **How several clocks work** (Decision 0036):
 
