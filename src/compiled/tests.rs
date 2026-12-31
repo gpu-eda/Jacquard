@@ -2,6 +2,7 @@
 //! Compares the compiled model with a plain interpreter on random designs.
 
 use super::divide::{assign, Division};
+use super::threads::{Runner, Threads};
 use super::Model;
 use crate::aig::{DisplayNode, DriverType, RAMBlock, SimControlNode, AIG, DFF};
 use crate::aigpdk::{AIGPDK_SRAM_ADDR_WIDTH, AIGPDK_SRAM_SIZE};
@@ -477,6 +478,78 @@ fn a_running_design_divides_and_joins() {
             }
         });
     });
+}
+
+/// Run a recording on up to `max` threads, dividing the design at step 40. It goes back to
+/// one thread at step `back`. Returns the states and what each step changed.
+fn run_recording(
+    aig: &AIG,
+    script: &FlattenedScriptV1,
+    mut states: Vec<u32>,
+    max: usize,
+    back: Option<usize>,
+) -> (Vec<u32>, Vec<Vec<(u32, u32)>>) {
+    let slot = script.effective_state_size() as usize;
+    let model = Model::new(aig, script, true);
+    let threads = Threads {
+        max,
+        divide_at: Some(40),
+    };
+    let mut runner = Runner::new(aig, script, model, threads);
+    let steps = states.len() / slot - 1;
+    let mut changes = Vec::new();
+    // A batch ends with the recording, so a shorter one makes it stop at `back`.
+    for range in [0..back.unwrap_or(0), back.unwrap_or(0)..steps] {
+        for step in range.clone() {
+            let seen = &mut states[..(range.end + 1) * slot];
+            let later = seen[(step + 2) * slot..].to_vec();
+            changes.push(runner.step(seen, step).to_vec());
+            // The caller may stop here, so steps that have run already don't show.
+            assert_eq!(seen[(step + 2) * slot..], later);
+        }
+        if range.end == back.unwrap_or(0) && range.end > 0 {
+            assert_eq!(runner.is_divided(), max > 1);
+            if max > 1 {
+                runner.go_back();
+            }
+        }
+    }
+    assert_eq!(runner.is_divided(), max > 1 && back.is_none());
+    (states, changes)
+}
+
+/// Outputs, X and changes don't depend on the number of threads.
+#[test]
+fn several_threads_give_the_same_results() {
+    for (seed, xprop) in [(11, false), (12, true)] {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let (aig, layout) = random_design(&mut rng, 3000);
+        let mut script = FlattenedScriptV1::io_only(&aig, layout, xprop);
+        script.place_flops(&aig);
+        let slot = script.effective_state_size() as usize;
+        let steps = 300;
+        let mut states = vec![0; (steps + 1) * slot];
+        let (mut inputs, mut inputs_x) = ([0u32; 2], [0u32; 2]);
+        for snapshot in states.chunks_mut(slot) {
+            // Quiet steps let one thread get ahead of another.
+            if rng.gen_bool(0.7) {
+                inputs = rng.gen();
+            }
+            snapshot[..2].copy_from_slice(&inputs);
+            if xprop {
+                inputs_x[rng.gen_range(0..2)] ^= 1 << rng.gen_range(0..32);
+                snapshot[script.xprop_state_offset as usize..][..2].copy_from_slice(&inputs_x);
+            }
+        }
+        let expected = run_recording(&aig, &script, states.clone(), 1, None);
+        assert!(expected.1.iter().filter(|c| !c.is_empty()).count() > steps / 3);
+        for threads in 2..=4 {
+            for back in [None, Some(150)] {
+                let got = run_recording(&aig, &script, states.clone(), threads, back);
+                assert!(got == expected, "{threads} threads, back at {back:?}");
+            }
+        }
+    }
 }
 
 #[test]
