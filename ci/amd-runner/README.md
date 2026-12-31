@@ -55,9 +55,17 @@ standalone HIP program that shows it. Each run below makes 8,000 launches, with
 | The same, with the test kept off that core too | 28 of 200 |
 | Any CPU, but limited to 10 CPUs' worth of time | 28 of 80 |
 
-A few runs with no loops, and with 11, had no failures. So the Blackwell runner, on the same
-host, is kept off that core by `--cpuset-cpus`. That makes the failures much rarer,
-but doesn't rule them out.
+On a quiet host, 1,600 runs had no failures (2026-12-31). So the two runners on this host take turns:
+
+- **One GPU job at a time.** The HIP and Blackwell jobs in `test.yml` share the concurrency group `nvidia1-gpu`,
+  with `queue: max` so that waiting jobs aren't cancelled. If the Blackwell runner is down, its waiting job
+  holds up the HIP job too. A new job on this host needs the same group.
+- **A free core.** `--cpuset-cpus` keeps the Blackwell runner off one core. This was tried alone first, and wasn't
+  enough. The HIP job failed in 4 of the 37 runs that overlapped a Blackwell job after the change, and
+  in 5 of 37 before it.
+
+It isn't known what the Blackwell job does to set this off. With that core left free, busy loops, large memory writes and
+short-lived processes didn't, in 100 to 200 runs each.
 
 None of these prevents it: waiting after every launch, `AMD_SERIALIZE_KERNEL=3`,
 `AMD_SERIALIZE_COPY=3`, or code built for `gfx1036` and run without the override.
