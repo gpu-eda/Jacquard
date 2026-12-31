@@ -1,0 +1,228 @@
+diff --git a/src/bin/jacquard.rs b/src/bin/jacquard.rs
+index c7d2f94a..85d0163e 100644
+--- a/src/bin/jacquard.rs
++++ b/src/bin/jacquard.rs
+@@ -1325,6 +1325,9 @@ fn sim_cpu(
+     num_cycles: usize,
+ ) -> Vec<u32> {
+     let script = &design.script;
++    if std::env::var("JQ_THREADS").is_ok() {
++        return jacquard::compiled::threads::run(&design.aig, script, states, num_cycles);
++    }
+     let start = std::time::Instant::now();
+     let mut model = jacquard::compiled::Model::new(&design.aig, script);
+     let plan = model.plan();
+diff --git a/src/compiled/merge.rs b/src/compiled/merge.rs
+index ad1c0ae2..d45b240c 100644
+--- a/src/compiled/merge.rs
++++ b/src/compiled/merge.rs
+@@ -64,6 +64,20 @@ impl Profile {
+         }
+     }
+ 
++    /// SPIKE: runs of each gate per step.
++    pub fn gate_runs(&self, pins: usize) -> Vec<f32> {
++        let mut runs = vec![0.; pins];
++        for (chunk, count) in self.program.chunks.iter().zip(&self.counts) {
++            for &(pin, ..) in &chunk.gates {
++                runs[pin] = count.runs as f32 / self.steps() as f32;
++            }
++        }
++        runs
++    }
++    pub fn never_merge(&mut self) {
++        self.next_look = u64::MAX;
++    }
++
+     /// Steps so far.
+     pub fn steps(&self) -> u64 {
+         self.step - 1
+diff --git a/src/compiled/mod.rs b/src/compiled/mod.rs
+index 86031245..4f3f38f8 100644
+--- a/src/compiled/mod.rs
++++ b/src/compiled/mod.rs
+@@ -14,6 +14,7 @@ pub mod codegen;
+ pub mod merge;
+ pub mod model;
+ pub mod plan;
++pub mod threads;
+ 
+ pub use model::Model;
+ 
+diff --git a/src/compiled/model.rs b/src/compiled/model.rs
+index b844ba69..4993a80c 100644
+--- a/src/compiled/model.rs
++++ b/src/compiled/model.rs
+@@ -36,6 +36,11 @@ pub struct Model {
+     reads: Vec<(usize, u32)>,
+     /// Counts what runs, until busy neighbours are merged.
+     profile: Option<Box<Profile>>,
++    // SPIKE: exported bit of each state slot, and the bits changed in this step.
++    export_bit: Vec<u32>,
++    export_diff: Vec<u64>,
++    export_words: Vec<u32>,
++    pin_slots: Vec<u32>,
+ }
+ 
+ impl Model {
+@@ -56,12 +61,46 @@ impl Model {
+             pending: vec![false; plan.ranges.len()],
+             commits: vec![false; plan.domains.len()],
+             reads: Vec::new(),
++            export_bit: vec![NONE; plan.num_slots],
++            export_diff: Vec::new(),
++            export_words: Vec::new(),
++            pin_slots: program.slot_of.clone(),
+             profile: Some(Box::new(Profile::new(program))),
+             plan,
+             code,
+         }
+     }
+ 
++    pub fn never_merge(&mut self) {
++        self.profile.as_mut().unwrap().never_merge();
++    }
++    pub fn gate_runs(&self, pins: usize) -> Vec<f32> {
++        self.profile.as_ref().unwrap().gate_runs(pins)
++    }
++    pub fn slot(&self, pin: usize) -> u32 {
++        self.pin_slots[pin]
++    }
++    pub fn snapshot_words(&self) -> usize {
++        let last = self.plan.outputs.iter().map(|o| o.word + 1).max();
++        last.unwrap_or(0).max(self.inputs.len())
++    }
++    pub fn export(&mut self, pins: &[usize]) {
++        for (bit, &pin) in pins.iter().enumerate() {
++            self.export_bit[self.pin_slots[pin] as usize] = bit as u32;
++        }
++        self.export_diff = vec![0; pins.len().div_ceil(64)];
++    }
++    pub fn poke(&mut self, slot: u32, value: bool) {
++        self.state[slot as usize] = splat(value);
++        wake_users(&self.plan, &mut self.wake, slot as usize);
++    }
++    pub fn take_exports(&mut self) -> impl Iterator<Item = (usize, u64)> + '_ {
++        let diff = &mut self.export_diff;
++        self.export_words
++            .drain(..)
++            .map(move |w| (w as usize, std::mem::take(&mut diff[w as usize])))
++    }
++
+     pub fn plan(&self) -> &Plan {
+         &self.plan
+     }
+@@ -226,6 +265,12 @@ impl Model {
+                 if slot != NONE {
+                     let value = splat(data >> bit & 1 != 0);
+                     if std::mem::replace(&mut self.state[slot as usize], value) != value {
++                        note(
++                            &self.export_bit,
++                            &mut self.export_diff,
++                            &mut self.export_words,
++                            slot as usize,
++                        );
+                         wake_users(&self.plan, &mut self.wake, slot as usize);
+                     }
+                 }
+@@ -244,6 +289,12 @@ impl Model {
+                     // Flop slots come first in the state, in the order of `next`.
+                     if self.state[flop] != self.next[flop] {
+                         self.state[flop] = self.next[flop];
++                        note(
++                            &self.export_bit,
++                            &mut self.export_diff,
++                            &mut self.export_words,
++                            flop,
++                        );
+                         wake_users(&self.plan, &mut self.wake, flop);
+                     }
+                 }
+@@ -252,6 +303,17 @@ impl Model {
+     }
+ }
+ 
++fn note(bits: &[u32], diff: &mut [u64], words: &mut Vec<u32>, slot: usize) {
++    let bit = bits[slot];
++    if bit != NONE {
++        let w = bit as usize / 64;
++        if diff[w] == 0 {
++            words.push(w as u32);
++        }
++        diff[w] ^= 1 << (bit % 64);
++    }
++}
++
+ fn read_bit(state: &[u64], iv: SlotIv) -> bool {
+     (state[(iv >> 1) as usize] ^ iv as u64) & 1 != 0
+ }
+diff --git a/src/compiled/plan.rs b/src/compiled/plan.rs
+index 08dbce3e..dc295fd9 100644
+--- a/src/compiled/plan.rs
++++ b/src/compiled/plan.rs
+@@ -123,7 +123,7 @@ fn order_gates(aig: &AIG, roots: &[usize]) -> Vec<usize> {
+     order
+ }
+ 
+-fn ram_inputs(ram: &RAMBlock) -> impl Iterator<Item = usize> + '_ {
++pub fn ram_inputs(ram: &RAMBlock) -> impl Iterator<Item = usize> + '_ {
+     std::iter::once(ram.port_r_en_iv)
+         .chain(ram.port_r_addr_iv)
+         .chain(ram.port_w_addr_iv)
+diff --git a/src/repcut.rs b/src/repcut.rs
+index 861556c3..5f9c3c61 100644
+--- a/src/repcut.rs
++++ b/src/repcut.rs
+@@ -56,6 +56,14 @@ impl EndpointSet {
+ 
+ impl RCHyperGraph {
+     pub fn from_staged_aig(aig: &AIG, staged: &StagedAIG) -> RCHyperGraph {
++        Self::weighted(aig, staged, None)
++    }
++
++    /// SPIKE: `work` is how often each pin's gate runs, from 0 to 1.
++    pub fn weighted(aig: &AIG, staged: &StagedAIG, work: Option<&[f32]>) -> RCHyperGraph {
++        // Weights are whole numbers, so scale up.
++        let scale = if work.is_some() { 100. } else { 1. };
++        let weight = |i: usize| work.map_or(1., |w| w[i]) * scale;
+         let timer_repcut_endpoint_process = clilog::stimer!("repcut endpoint process");
+         let num_blocks = staged
+             .num_endpoint_groups()
+@@ -120,7 +128,7 @@ impl RCHyperGraph {
+                     .collect(),
+             });
+             if es.popcount() >= 2 {
+-                *clusters.entry(es).or_default() += 1;
++                *clusters.entry(es).or_default() += weight(i).round().max(1.) as usize;
+             }
+         }
+         clilog::finish!(timer_repcut_endpoint_process);
+@@ -139,7 +147,7 @@ impl RCHyperGraph {
+         );
+         let mut node_weights = vec![0.0f32; aig.num_aigpins + 1];
+         for &i in &order_all {
+-            node_weights[i] = 1.;
++            node_weights[i] = weight(i);
+             if let DriverType::AndGate(a, b) = aig.drivers[i] {
+                 if (a >> 1) != 0 {
+                     node_weights[i] += node_weights[a >> 1]
+@@ -222,6 +230,10 @@ impl RCHyperGraph {
+ 
+     /// Run mt-kahypar to partition this hypergraph.
+     pub fn partition(&self, num_parts: usize) -> Vec<usize> {
++        self.partition_eps(num_parts, 0.2)
++    }
++
++    pub fn partition_eps(&self, num_parts: usize, eps: f64) -> Vec<usize> {
+         // Handle the special case where num_parts = 1
+         // mt-kahypar requires k >= 2, so we handle k=1 manually
+         if num_parts == 1 {
+@@ -234,7 +246,7 @@ impl RCHyperGraph {
+         let ctx = mt_kahypar::Context::builder()
+             .preset(mt_kahypar::Preset::Deterministic)
+             .k(num_parts as i32)
+-            .epsilon(0.2)
++            .epsilon(eps)
+             .objective(mt_kahypar::Objective::Soed)
+             .verbose(true)
+             .build()
