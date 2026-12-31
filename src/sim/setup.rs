@@ -458,6 +458,14 @@ fn load_aig(args: &DesignArgs) -> (NetlistDB, AIG, PathBuf) {
     (netlistdb, aig, json_path)
 }
 
+impl DesignArgs {
+    /// Whether to look for the design's delays. `timed` is enough: they can come from a
+    /// cell library's descriptor.
+    fn has_timing_source(&self) -> bool {
+        self.timing_ir.is_some() || self.sdf.is_some() || self.liberty.is_some() || self.timed
+    }
+}
+
 /// Every primary input and clock flag, in state-buffer order.
 fn input_layout(aig: &AIG) -> Vec<usize> {
     let mut input_layout = Vec::new();
@@ -470,17 +478,15 @@ fn input_layout(aig: &AIG) -> Vec<usize> {
 }
 
 /// Load a design for the compiled CPU backend, which needs no partitions. The
-/// script holds only the layout of the inputs and outputs. With `timing_reports`, it
-/// also has a place for each flop that a report needs.
-pub fn load_design_io_only(args: &DesignArgs, timing_reports: bool) -> LoadedDesign {
+/// script holds only the layout of the inputs and outputs, and of what timing reports read.
+pub fn load_design_io_only(args: &DesignArgs) -> LoadedDesign {
     let (netlistdb, aig, json_path) = load_aig(args);
     let mut script = FlattenedScriptV1::io_only(&aig, input_layout(&aig), args.xprop);
-    let first_flop = script.reg_io_state_size * 32;
-    if timing_reports {
-        script.place_flops(&aig);
+    if args.has_timing_source() {
+        let first_flop = script.place_flops(&aig);
+        load_timing(&mut script, &aig, &netlistdb, args);
+        script.keep_report_bits(first_flop);
     }
-    load_timing(&mut script, &aig, &netlistdb, args);
-    script.keep_report_bits(first_flop);
     LoadedDesign {
         netlistdb,
         aig,
@@ -554,7 +560,9 @@ pub fn load_design(args: &DesignArgs) -> LoadedDesign {
         );
     }
 
-    load_timing(&mut script, &aig, &netlistdb, args);
+    if args.has_timing_source() {
+        load_timing(&mut script, &aig, &netlistdb, args);
+    }
 
     // Print script hash
     use std::collections::hash_map::DefaultHasher;
@@ -571,7 +579,7 @@ pub fn load_design(args: &DesignArgs) -> LoadedDesign {
     }
 }
 
-/// Work out the design's path timing, if `args` have a source of delays.
+/// Work out the design's path timing, from the first source of delays that `args` have.
 fn load_timing(
     script: &mut FlattenedScriptV1,
     aig: &AIG,
@@ -614,16 +622,14 @@ fn load_timing(
             args.corner.as_deref(),
             args.sdf_debug,
         );
-    }
-
-    // Pre-layout (no-SDF, no-IR) timing. ADR 0019 D5: source per-cell-type L4
-    // from the cell-model-IR descriptor (explicit > bundled > netlist-prefix
-    // auto-select), with `--liberty` as an explicit `.lib` override and AIGPDK
-    // as the default — one implementation via `resolve_timing_library`. The
-    // trigger stays opt-in so functional runs pay no timing cost: fire when
-    // `--liberty` was passed (legacy) or `--timed` requested it (the D5 case —
-    // timing from the embedded descriptor with no `--liberty`).
-    if args.sdf.is_none() && args.timing_ir.is_none() && (args.liberty.is_some() || args.timed) {
+    } else {
+        // Pre-layout (no-SDF, no-IR) timing. ADR 0019 D5: source per-cell-type L4
+        // from the cell-model-IR descriptor (explicit > bundled > netlist-prefix
+        // auto-select), with `--liberty` as an explicit `.lib` override and AIGPDK
+        // as the default — one implementation via `resolve_timing_library`. The
+        // trigger stays opt-in so functional runs pay no timing cost: fire when
+        // `--liberty` was passed (legacy) or `--timed` requested it (the D5 case —
+        // timing from the embedded descriptor with no `--liberty`).
         let lib = crate::liberty_parser::resolve_timing_library(
             netlistdb.celltypes.iter().map(|s| s.as_str()),
             args.cell_descriptor.as_deref(),

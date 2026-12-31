@@ -1424,15 +1424,18 @@ impl FlattenedScriptV1 {
 
     /// Give every flop and RAM output a place in an [`io_only`](Self::io_only) state
     /// buffer, after what's already there. Path timing needs one to describe a flop.
-    pub fn place_flops(&mut self, aig: &AIG) {
+    /// Returns the first place, for [`keep_report_bits`](Self::keep_report_bits).
+    pub fn place_flops(&mut self, aig: &AIG) -> u32 {
         let ram_data = aig.srams.values().flat_map(|ram| ram.port_r_rd_data);
         let connected = ram_data.filter(|&pin| pin != 0);
-        let mut next = self.reg_io_state_size * 32;
+        let first_flop = self.reg_io_state_size * 32;
+        let mut next = first_flop;
         for pin in aig.dffs.values().map(|f| f.q).chain(connected) {
             self.input_map.insert(pin, next);
             next += 1;
         }
         self.resize_io_only(next);
+        first_flop
     }
 
     /// Keep only the places that timing reports read, and close the gaps. A run has a
@@ -1445,12 +1448,8 @@ impl FlattenedScriptV1 {
             place.insert(pos, if pos < first_flop { pos } else { next });
             next += (pos >= first_flop) as u32;
         }
-        self.input_map.retain(|_, pos| {
-            let kept = place.get(pos).copied();
-            let is_input = *pos < first_flop;
-            *pos = kept.unwrap_or(*pos);
-            is_input || kept.is_some()
-        });
+        self.input_map
+            .retain(|_, pos| *pos < first_flop || place.get(pos).map(|&new| *pos = new).is_some());
         if let Some(timing) = &mut self.path_timing {
             timing.move_report_bits(&place);
         }

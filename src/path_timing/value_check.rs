@@ -24,7 +24,7 @@ use crate::aig::{DriverType, TopoTraverser, AIG};
 use crate::flatten::FlattenedScriptV1;
 use crate::timing_report::ViolationKind;
 
-/// The simulation state after each clock edge, as the GPU backends keep it.
+/// The simulation state after each clock edge, as a `sim` backend keeps it.
 #[derive(Clone, Copy)]
 pub struct States<'a> {
     pub words: &'a [u32],

@@ -4,7 +4,7 @@
 use super::codegen::{self, Code};
 use super::lanes;
 use super::merge::{self, Profile};
-use super::plan::{OutputWord, Plan, Ram, SlotIv, NONE};
+use super::plan::{Plan, Ram, SlotIv, StateWord, NONE};
 use crate::aig::{DriverType, AIG};
 use crate::aigpdk::AIGPDK_SRAM_SIZE;
 use crate::flatten::FlattenedScriptV1;
@@ -14,10 +14,10 @@ use std::ops::Range;
 struct XState {
     /// Where the X bits start in a snapshot, which has the values first.
     half: usize,
-    watched: Vec<u32>,
     /// The bits that are X in the model's `inputs`, `outputs`, `watched` and `memory`.
     inputs: Vec<u32>,
     outputs: Vec<u32>,
+    watched: Vec<u32>,
     memory: Vec<u32>,
     /// The flop ranges of each clock domain.
     domain_ranges: Vec<Vec<u32>>,
@@ -66,7 +66,7 @@ struct Read {
 
 impl Model {
     /// Compile `aig`. `script` gives the place of its inputs and outputs in the
-    /// state buffer, and can come from [`FlattenedScriptV1::io_only`].
+    /// state buffer, and of any flops and RAM outputs to watch, and can come from [`FlattenedScriptV1::io_only`].
     ///
     /// If `script` has X, `inputs_can_be_x` says whether inputs may be X too.
     pub fn new(aig: &AIG, script: &FlattenedScriptV1, inputs_can_be_x: bool) -> Self {
@@ -207,22 +207,14 @@ impl Model {
     /// Copy the watched flops and RAM outputs into a state-buffer snapshot. Before the
     /// first step, that's their state at power-up.
     pub fn write_watched(&self, snapshot: &mut [u32]) {
-        for (w, OutputWord { word, .. }) in self.plan.watched.iter().enumerate() {
-            snapshot[*word] = self.watched[w];
-            if let Some(x) = &self.x {
-                snapshot[x.half + *word] = x.watched[w];
-            }
-        }
+        let x = self.x.as_ref().map(|x| (x.half, &x.watched[..]));
+        write_words(&self.plan.watched, &self.watched, x, snapshot);
     }
 
     /// Copy the outputs into their words of a state-buffer snapshot.
     pub fn write_outputs(&self, snapshot: &mut [u32]) {
-        for (w, OutputWord { word, .. }) in self.plan.outputs.iter().enumerate() {
-            snapshot[*word] = self.outputs[w];
-            if let Some(x) = &self.x {
-                snapshot[x.half + *word] = x.outputs[w];
-            }
-        }
+        let x = self.x.as_ref().map(|x| (x.half, &x.outputs[..]));
+        write_words(&self.plan.outputs, &self.outputs, x, snapshot);
     }
 
     fn set_inputs(&mut self, snapshot: &[u32]) {
@@ -282,7 +274,7 @@ impl Model {
     }
 
     fn read_outputs(&mut self) {
-        for (w, OutputWord { bits, .. }) in self.plan.outputs.iter().enumerate() {
+        for (w, StateWord { bits, .. }) in self.plan.outputs.iter().enumerate() {
             if clear_wake(&mut self.wake, self.plan.output_wake_base + w) {
                 self.outputs[w] = gather_bits(&self.state, bits, read_bit);
                 if let Some(x) = &mut self.x {
@@ -294,7 +286,7 @@ impl Model {
 
     fn compare_watched(&mut self) {
         self.changes.clear();
-        for (w, OutputWord { word, bits }) in self.plan.watched.iter().enumerate() {
+        for (w, StateWord { word, bits }) in self.plan.watched.iter().enumerate() {
             if !clear_wake(&mut self.wake, self.plan.watch_wake_base + w) {
                 continue;
             }
@@ -454,11 +446,26 @@ fn gather_bits(state: &[u64], bits: &[(SlotIv, u32)], read: fn(&[u64], SlotIv) -
         .fold(0, |word, &(iv, bit)| word | (read(state, iv) as u32) << bit)
 }
 
-fn gather_words(state: &[u64], words: &[OutputWord], read: fn(&[u64], SlotIv) -> bool) -> Vec<u32> {
+fn gather_words(state: &[u64], words: &[StateWord], read: fn(&[u64], SlotIv) -> bool) -> Vec<u32> {
     words
         .iter()
         .map(|word| gather_bits(state, &word.bits, read))
         .collect()
+}
+
+/// Copy words to their places in a snapshot. `x` has their X bits, and where those start.
+fn write_words(
+    words: &[StateWord],
+    values: &[u32],
+    x: Option<(usize, &[u32])>,
+    snapshot: &mut [u32],
+) {
+    for (w, StateWord { word, .. }) in words.iter().enumerate() {
+        snapshot[*word] = values[w];
+        if let Some((half, x)) = x {
+            snapshot[half + *word] = x[w];
+        }
+    }
 }
 
 /// Change a slot, and wake its users if that makes a difference.

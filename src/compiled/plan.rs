@@ -60,8 +60,8 @@ pub struct Ram {
     pub write_data: [SlotIv; 32],
 }
 
-/// One 32-bit word of outputs in the state buffer.
-pub struct OutputWord {
+/// One 32-bit word of the state buffer.
+pub struct StateWord {
     pub word: usize,
     pub bits: Vec<(SlotIv, u32)>,
 }
@@ -96,10 +96,10 @@ pub struct Plan {
     /// Slot fed by each bit of the state buffer's input words, or [`NONE`].
     pub input_slots: Vec<u32>,
     pub rams: Vec<Ram>,
-    pub outputs: Vec<OutputWord>,
+    pub outputs: Vec<StateWord>,
     /// Flops and RAM outputs that have a place in the state buffer. Timing reports
     /// read them there.
-    pub watched: Vec<OutputWord>,
+    pub watched: Vec<StateWord>,
     /// Wake flags cover the chunks, then the RAMs, the output words and the watched
     /// words.
     pub ram_wake_base: usize,
@@ -199,7 +199,8 @@ impl Plan {
     }
 
     /// Plan the logic behind the script's outputs, the flops and the RAMs.
-    /// `script` gives only the place of each input and output in the state buffer.
+    /// `script` gives only places in the state buffer: of each input and output, and of any
+    /// flops and RAM outputs to watch.
     /// `x_capable` says which pins can be X, and is empty in a run without X.
     pub fn new(aig: &AIG, script: &FlattenedScriptV1, mut x_capable: Vec<bool>) -> (Self, Program) {
         let num_pins = aig.drivers.len();
@@ -336,13 +337,12 @@ impl Plan {
         for &iv in &domain_ivs {
             shared[iv >> 1] = true;
         }
-        let ram_data = aig.srams.values().flat_map(|ram| ram.port_r_rd_data);
-        let mut watched: Vec<(usize, u32)> = aig
-            .dffs
-            .values()
-            .map(|f| f.q)
-            .chain(ram_data)
-            .filter_map(|pin| Some((pin << 1, *script.input_map.get(&pin)?)))
+        let places = script.input_map.iter();
+        let mut watched: Vec<(usize, u32)> = places
+            .filter(|(&pin, _)| {
+                matches!(aig.drivers[pin], DriverType::DFF(_) | DriverType::SRAM(_))
+            })
+            .map(|(&pin, &pos)| (pin << 1, pos))
             .collect();
         watched.sort_unstable_by_key(|&(_, pos)| pos);
         let watched_words: Vec<&[(usize, u32)]> =
@@ -435,8 +435,8 @@ impl Plan {
                 write_data: ram.port_w_wr_data_iv.map(slot_iv),
             })
             .collect();
-        let place = |words: &[&[(usize, u32)]]| -> Vec<OutputWord> {
-            let word = |bits: &&[(usize, u32)]| OutputWord {
+        let place = |words: &[&[(usize, u32)]]| -> Vec<StateWord> {
+            let word = |bits: &&[(usize, u32)]| StateWord {
                 word: (bits[0].1 >> 5) as usize,
                 bits: bits.iter().map(|&(iv, p)| (slot_iv(iv), p & 31)).collect(),
             };
