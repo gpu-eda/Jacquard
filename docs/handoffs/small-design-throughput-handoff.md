@@ -20,8 +20,8 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 **Next session should pick up:** these, in order.
 
-1. **Finish Phase 2 of [#247](https://github.com/gpu-eda/Jacquard/issues/247)** ([plan](../plans/cosim-timing-reports.md)), on
-   `feat/clock-pair-slack`, which is pushed and has no pull request yet. The code is written. The steps are below.
+1. **Merge Phase 2 of [#247](https://github.com/gpu-eda/Jacquard/issues/247)**, `feat/clock-pair-slack`, once CI is green. It's reviewed
+   and closes #247. Results are in the [plan](../plans/cosim-timing-reports.md).
 2. **[#314](https://github.com/gpu-eda/Jacquard/pull/314)**, Rocket running Dhrystone in CI's speed job. CI is green, and the job took 17
    minutes of its 30. **Rob has to agree first,** because it adds a 55 KB recording to a public repo, and GEM-dataset has no licence.
 3. **Rob was asked** whether Phase 4 of the CPU backend plan should profile Rocket running Dhrystone before `sha256`. The CPU
@@ -37,27 +37,6 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 - The value check (`src/path_timing/value_check.rs`) looks back over as many ticks of the root clock as the slowest path needs
   (`Ticks`), and times each change from its own tick. One clock is the same with one tick.
 - `a_real_violation_is_never_ruled_out` checks it against random circuits simulated event by event.
-
-**Checked so far:**
-
-- On the C64's layout of 2026-12-30, corner `max_ss_125C_4v50`, 283 flops fail setup in both Jacquard and OpenSTA 3.1.0, the same ones.
-  With one period, 5,708 did. No flop fails hold. Setup slack is at most 164 ps lower than OpenSTA's.
-- The SoC's reports are byte-identical to `main`'s at 15 and 25 ns, for 60,000 edges.
-- C64, first 2,000,000 edges, CPU backend: 0.8 µs per edge without reports, 0.9 with them at `nom_tt_025C_5v00`, where nothing fails.
-  At the slowest corner 14.8, with 1,162 reports and 27,241 ruled out in 200,000 edges.
-- All five CI check scripts pass locally, on Metal and the CPU backend.
-
-**Left to do in Phase 2:**
-
-1. **Fix from review:** a clock that the scheduler divides (no flop drives it) starts with a falling edge, but `clocking.rs` assumes a rising one.
-   Leave those clocks out, with the warning. Decision 0027 already says that their phase may be wrong.
-2. **One rule for each part of the config,** shared by the scheduler and `clocking.rs`: which GPIO an input pin is (`port_mapping` wins over
-   `gpio_in[N]`), and which nets are derived clocks (`TestbenchConfig::derived_clock_nets`).
-3. **Tidying from review:** drop flops that can't be checked before building their cones; make the window once per edge, not per flop;
-   one `Clock` per clock in `ViolationWatch`, with `Ticks::at`; use `clock_pin2aigpins` instead of `Clocks::flags`; `edge_of_cell` on
-   `AIG`; `relation` on `Clocking`, so that `PathTiming::new` has one path.
-4. The correctness review (`/code-review high`) and a full C64 boot with reports, compared by frame with one without, were still running.
-5. Record the results in both plans, `/simplify`'s fixes checked against the SoC's reports, then the pull request. It closes #247.
 
 To repeat the OpenSTA comparison: `scripts/opensta_slack.tcl` takes a list of Liberty files, and `examples/flop_slack.rs` takes a cosim
 config and cell libraries. The SDC needs `create_clock`, `create_generated_clock` and `set_propagated_clock`, without the uncertainty.

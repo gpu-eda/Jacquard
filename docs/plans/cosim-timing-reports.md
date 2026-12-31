@@ -71,6 +71,26 @@ the GPU backends.
 - The C64 boots on the CPU backend with reports on. The cost is recorded here and in the
   [CPU backend plan](compiled-cpu-backend.md), whose Phase 3 is waiting for it.
 
+**Measured (2026-12-31),** on the C64's layout of 2026-12-30:
+
+- **Against OpenSTA 3.1.0** at the slowest corner (`max_ss_125C_4v50`), the same 283 flops fail setup in both, of 6,223. None fails hold.
+  With one period for every path, 5,708 failed. Slack is never higher than OpenSTA's, and at most 164 ps lower.
+- **Boot:** at the typical corner (`nom_tt_025C_5v00`), 282,000,000 edges, as far as READY, give no reports. All 111 video frames are the
+  same as without reports.
+- **Cost on the CPU backend:** 2.1 µs per edge against 2.0, over the whole boot, on a very busy M4 Pro. A run of 2,000,000 edges on a quieter one
+  took 0.9 against 0.8. At the slowest corner it's 15 to 22 µs, because about 140 reports per 1,000 edges are checked against the values.
+- The MCU SoC's reports, with its one clock, are byte-identical to those of Phase 1.
+
+**Where Phase 2 departed from the plan:**
+
+- The distances come from how the clocks are divided, not from the schedule. The schedule also fixes a phase between clocks that have none in
+  hardware.
+- The hand-calculated slacks are for a small design in a unit test. For `derived_clock_crossing`, a test checks the time that each pair of
+  clocks gets.
+- A clock that no flop divides, which the scheduler drives, is only related to itself. Its phase may not be the design's
+  ([Decision 0027](../architecture/decisions/0027-internal-clocks-from-design-state.md)).
+- A path from a RAM that the AIG doesn't model is checked as if it was on the capturing flop's clock.
+
 ## Not included
 
 - **Paths from input ports.** Neither `sim` nor `cosim` checks them. A peripheral model gives no time within the cycle.

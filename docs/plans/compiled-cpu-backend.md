@@ -148,6 +148,9 @@ three runs of the whole input (20,000 to 50,000 edges):
 | `fft` | 31.9 | 32.1 |
 | `sha256` | 4.85 | 4.90 |
 
+In `cosim`, reports take the C64 from 0.8 to 0.9 µs per edge on an M4 Pro at the typical corner, where nothing fails. See
+[timing reports in cosim](cosim-timing-reports.md).
+
 A design with failures costs more, by the number of reports. Shorter runs, on the same machine:
 
 | | Edges | Failing flops | Reports kept | Nothing fails | With failures |
