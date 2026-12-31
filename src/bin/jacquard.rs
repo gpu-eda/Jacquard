@@ -346,7 +346,8 @@ struct CosimArgs {
     #[clap(long)]
     flash_verbose: bool,
 
-    /// Clock period in picoseconds.
+    /// Clock period in picoseconds, instead of the config's `clock_period_ps`. Doesn't
+    /// change the clocks of a `clocks` list.
     #[clap(long)]
     clock_period: Option<u64>,
 
@@ -2088,8 +2089,13 @@ fn cmd_cosim(args: CosimArgs) {
         // Load testbench config
         let file = std::fs::File::open(&args.config).expect("Failed to open config file");
         let reader = std::io::BufReader::new(file);
-        let config: TestbenchConfig =
+        let mut config: TestbenchConfig =
             serde_json::from_reader(reader).expect("Failed to parse config JSON");
+        if args.clock_period.is_some() {
+            // The clock has to run at it too, or peripherals would be out of step with it.
+            // A `clocks` list has its own periods, and comes before this one.
+            config.clock_period_ps = args.clock_period;
+        }
         clilog::info!("Loaded testbench config: {:?}", config);
 
         let on_cpu = args.backend == SimBackend::Cpu;
@@ -2204,11 +2210,19 @@ fn cmd_cosim(args: CosimArgs) {
 
         let timing_report = (args.timing_report.is_some() || args.timing_summary).then(|| {
             let Some(timing) = &design.script.path_timing else {
-                eprintln!("Error: --timing-report and --timing-summary need --timing-ir");
+                eprintln!("Error: --timing-report and --timing-summary need --timing-ir, with a file that loads");
                 std::process::exit(1);
             };
-            if let Err(e) = config.one_clock_period() {
-                eprintln!("Error: --timing-report and --timing-summary: {e}");
+            let slack_period = timing.clock_period_ps;
+            let problem = match config.one_clock_period() {
+                Err(e) => Some(e),
+                Ok(Some(period)) if period != slack_period => Some(format!(
+                    "the clocks have a period of {period} ps, but slacks would use {slack_period} ps"
+                )),
+                Ok(_) => None,
+            };
+            if let Some(problem) = problem {
+                eprintln!("Error: --timing-report and --timing-summary: {problem}");
                 std::process::exit(1);
             }
             TimingReportConfig {

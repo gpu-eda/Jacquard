@@ -435,8 +435,8 @@ impl TestbenchConfig {
         }
     }
 
-    /// Whether one period describes every clock. If not, says why.
-    pub fn one_clock_period(&self) -> Result<(), String> {
+    /// The period that all clocks share. If they differ, says how.
+    pub fn one_clock_period(&self) -> Result<Option<u64>, String> {
         let clocks = self.effective_clocks();
         let name = |c: &ClockConfig| c.name.clone().unwrap_or("unnamed".to_string());
         if let Some(clock) = clocks.iter().find(|c| c.is_derived()) {
@@ -446,7 +446,7 @@ impl TestbenchConfig {
             ));
         }
         match clocks.iter().find(|c| c.period_ps != clocks[0].period_ps) {
-            None => Ok(()),
+            None => Ok(clocks.first().and_then(|c| c.period_ps)),
             Some(clock) => Err(format!(
                 "clocks {} and {} have different periods, and slacks can only use one so far",
                 name(&clocks[0]),
