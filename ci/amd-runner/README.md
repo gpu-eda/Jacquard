@@ -61,11 +61,15 @@ On a quiet host, 1,600 runs had no failures (2026-12-31). So the two runners on 
   with `queue: max` so that waiting jobs aren't cancelled. If the Blackwell runner is down, its waiting job
   holds up the HIP job too. A new job on this host needs the same group.
 - **A free core.** `--cpuset-cpus` keeps the Blackwell runner off one core. This was tried alone first, and wasn't
-  enough. The HIP job failed in 4 of the 37 runs that overlapped a Blackwell job after the change, and
-  in 5 of 37 before it.
+  enough. Of the HIP jobs that overlapped a Blackwell job, 4 of 37 failed this way before the change, and 5 of 38 after it.
 
-It isn't known what the Blackwell job does to set this off. With that core left free, busy loops, large memory writes and
-short-lived processes didn't, in 100 to 200 runs each.
+In CI the fault nearly always shows as a `flash_state.bin` that differs in one of the QSPI checkpoint tests, at edge 111 or
+185. The host's copy is from before the last launch. The places repeat because a late copy only shows where the
+last edge changed that state.
+
+CI's QSPI tests, run again and again on this host, failed in 1 of 50 rounds beside the Blackwell suite and in 0 of 53 without it.
+It isn't known what in that suite sets it off. Busy loops, large memory writes and short-lived processes on the same CPUs didn't, in 100 to
+200 runs of the test program each.
 
 None of these prevents it: waiting after every launch, `AMD_SERIALIZE_KERNEL=3`,
 `AMD_SERIALIZE_COPY=3`, or code built for `gfx1036` and run without the override.
