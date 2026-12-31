@@ -513,3 +513,41 @@ support cooperative launch.
 [ryzinstall]: https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installryz/native_linux/install-ryzen.html
 [5339]: https://github.com/ROCm/ROCm/issues/5339
 [ollama11451]: https://github.com/ollama/ollama/issues/11451
+
+## Launch cost, hipGraph and HRX (2026-12-31)
+
+**Launches aren't what makes this GPU slow.** Replaying them from a hipGraph saves nothing, so there's no case here for HRX on speed.
+
+[`launch_cost.hip.cpp`](https://github.com/gpu-eda/Jacquard/blob/main/docs/architecture/decisions/spikes/amd-laptop-backend/launch_cost.hip.cpp) launches
+thousands of kernels in order, on the CI runner's `gfx1036` with ROCm 7.2.4 and an idle host. Medians of nine runs, in µs per launch:
+
+| Kernel | Queued | Replayed from a hipGraph | Waiting after each |
+|---|---:|---:|---:|
+| Empty, 1 block | 1.43 | 1.43 | 6.68 |
+| Empty, 8 blocks | 1.43 | 1.43 | 6.55 |
+| Short, 1 block | 6.60 | 6.62 | 11.78 |
+| Short, 8 blocks | 16.77 | 16.80 | 21.93 |
+
+`cosim` on the MCU SoC (8 partitions, 100,000 edges, no timing), on the same machine:
+
+| Backend | µs per edge |
+|---|---:|
+| HIP | 136.4 |
+| Compiled CPU, one thread of the Ryzen 5 7600 | 1.4 |
+
+- The output VCDs are identical.
+- `cosim` makes five launches per edge for this design, about 7 µs or 5% of the time. The rest is the kernels' own work.
+- The design is mostly idle, which suits the CPU backend because it skips logic whose inputs didn't change. A busy design would narrow the gap.
+- This is a very small integrated GPU. The figures say nothing about a discrete AMD card, which hasn't been measured.
+- `sim`'s share wasn't measured. It makes one launch per cycle and stage, so the same 1.4 µs applies to each.
+
+### HRX
+
+[HRX](https://github.com/ROCm/hrx-system) is an experimental AMD runtime with a drop-in `libamdhip64.so`. Read at commit `ca2bea57`, not run:
+
+- Its queue setup rejects RDNA2, so it can't use this GPU (`compute_storage.c` and `pm4_queue.c`, in `libamdf/src/gpu/umd/kfd/target/`).
+- It allows cooperative launch only on `gfx11` and some CDNA parts (`user_queue.c`, same directory).
+- It doesn't need ROCm installed at run time. That would remove most of [the install contract](#the-install-contract-is-the-real-problem), which is the
+  reason to look again. It needs a recent `amdgpu` driver, and its README says that the API and packaging are still changing.
+
+**Next:** on an RDNA3 machine, run the goldens with HRX's `libamdhip64.so` in place of HIP's. No port is needed for that.
