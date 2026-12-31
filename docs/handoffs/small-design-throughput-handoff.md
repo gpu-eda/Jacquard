@@ -20,12 +20,9 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 **Next session should pick up:** these, in order.
 
-1. **[#315](https://github.com/gpu-eda/Jacquard/pull/315)**, slack for several clocks, closes
-   [#247](https://github.com/gpu-eda/Jacquard/issues/247). It passed CI once, then conflicted with #316 in the queue. It's rebased, and set to
-   merge when its checks pass. If it's still open with no queue entry, look for a conflict.
+1. #315, slack for several clocks, is merged, and #247 is closed.
 2. **[Clocks from the design and its SDC](../plans/clocks-from-sdc.md)**, Decision 0037, approved on 2026-12-31:
-   - **Phase 1** is on `feat/find-divided-clocks`, on top of #315: reviewed, and all CI scripts pass locally. After #315 merges, rebase it onto
-     `main`, open the pull request, and record its results in the plan.
+   - **Phase 1** is [#317](https://github.com/gpu-eda/Jacquard/pull/317), reviewed. Merge it once CI is green.
    - **Phase 2** is started on `feat/sdc-clocks`, on top of Phase 1. The converter writes the SDC's clocks (`clocks` in the timing file, version 0.4.0),
      tested with OpenSTA 3.1.0. **Still to do, all in Jacquard:**
      - Compare them with the config's clocks in `src/sim/clocking.rs`, and stop on a difference. An SDC source such as `clk_pad/Y` has to be traced
@@ -35,7 +32,7 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
      - `warn_if_outdated` for files older than 0.4.0: clocks can't be compared.
    - CI scripts and tests that pass `--clock-period` with a timing file may need `--override-sdc-period`.
 3. **[#314](https://github.com/gpu-eda/Jacquard/pull/314)**, Rocket running Dhrystone in CI's speed job. Rob approved it, and it's in the merge
-   queue behind #315. Check the benchmarks page afterwards, and that the speed job stays under its 30 minutes.
+   queue. Check the benchmarks page afterwards, and that the speed job stays under its 30 minutes.
 4. Phase 4 of the CPU backend plan profiles Rocket running Dhrystone before `sha256` (Rob, 2026-12-31).
 5. Watch whether HIP jobs still fail now that #310 is in. If they do, #287 isn't solved.
 6. #312, the same reports for `sim`. The cost is small.
