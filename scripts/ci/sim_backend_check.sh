@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks that `jacquard sim` writes the same VCD on the GPU and with
-# `--backend cpu`, with and without --xprop. Needs a binary built for a GPU, and that GPU.
+# `--backend cpu`, with and without --xprop, and on one to four threads. Needs a binary
+# built for a GPU, and that GPU.
 #
 #   JACQUARD_BIN=target/release/jacquard bash scripts/ci/sim_backend_check.sh
 set -euo pipefail
@@ -8,6 +9,11 @@ set -euo pipefail
 BIN="${JACQUARD_BIN:-target/release/jacquard}"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
+
+# The violations in the log of the last run, without the time and colour of each line.
+violations() {
+  sed -n 's/.*\(\[cycle [0-9]*\] [A-Z]* VIOLATION\)/\1/p' "$OUT/log"
+}
 
 # Run both backends and compare their output. "BACKEND" in an option is replaced.
 # run_both <netlist> <stimulus> [sim options...]
@@ -26,6 +32,30 @@ run_both() {
     echo "ERROR: the GPU and CPU backends differ on $netlist $*"
     exit 1
   }
+  violations > "$OUT/violations"
+
+  # Any number of threads gives the same outputs, and the same violations in the same
+  # order. These runs are too short to use threads unless told when.
+  local threads
+  for threads in 2 3 4; do
+    "$BIN" sim "$netlist" "$stimulus" "$OUT/cpu$threads.vcd" 1 --backend cpu \
+      --threads "$threads" --divide-at-edge 3 "${@//BACKEND/cpu$threads}" > "$OUT/log" 2>&1 || {
+      cat "$OUT/log"
+      echo "ERROR: sim $netlist $* failed on $threads threads"
+      exit 1
+    }
+    grep -q "Divided the design for" "$OUT/log" || {
+      cat "$OUT/log"
+      echo "ERROR: sim $netlist $* didn't use $threads threads, so it tests nothing"
+      exit 1
+    }
+    violations > "$OUT/violations$threads"
+    if ! cmp "$OUT/cpu.vcd" "$OUT/cpu$threads.vcd" ||
+      ! cmp "$OUT/violations" "$OUT/violations$threads"; then
+      echo "ERROR: $threads threads and one differ on $netlist $*"
+      exit 1
+    fi
+  done
 }
 
 check() {
@@ -54,7 +84,7 @@ echo "same on both backends: $CROSSING/dut_synth.gv"
 # The same timing report too, in any order within a cycle. A flop's place in the state
 # differs between the backends, so leave out the word and bit.
 check_report() {
-  local design="$1" xprop backend
+  local design="$1" xprop backend threads
   shift
   for xprop in "" --xprop; do
     run_both "$@" --timing-ir "tests/kernel_variants/$design.jtir" --clock-period 25000 --timed $xprop \
@@ -72,6 +102,12 @@ check_report() {
       echo "ERROR: $design $xprop has no violations, so it tests nothing"
       exit 1
     }
+    for threads in 2 3 4; do
+      cmp "$OUT/cpu.json" "$OUT/cpu$threads.json" || {
+        echo "ERROR: $threads threads and one report different timing on $design $xprop"
+        exit 1
+      }
+    done
   done
   echo "same timing report on both backends: $design"
 }
