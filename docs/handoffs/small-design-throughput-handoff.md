@@ -53,10 +53,12 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 - `Clocks::rising` in `value_check.rs` finds a flop's clock from the clock flag in its enable, and gives up on falling edges and on
   several flags. A flop behind an on-die divider has the parent's flag in its enable (`derived_clocks` in `aig.rs`), so the flag alone can't tell the
   C64's 32 MHz flops from its 64 MHz ones. `trace_clock_pin` does know: it stops at the divided clock's net (`derived_clocks`) or at
-  a root, and knows the edge. Plan: record that for each flop and RAM in the AIG, and find the clock from there.
-- Where a divided clock's edges fall within its parent's cycle depends on the divider's state, so two dividers on one parent have no
-  known phase, unless one net is the other's inverse (`DividerFlop::inverted`). Without one, use the parent's period, which is the shortest
-  distance they can have.
+  a root, and knows the edge.
+- Where a divided clock's edges fall within its parent's cycle depends on the divider's state, so it isn't known. But they only come on
+  the parent edge that the divider captures on. So follow both clocks of a pair back to an edge of their root, and use the distance
+  between those: a period if it's the same edge, or the high or low time if not. `clkdiv_n` in the test design divides
+  from the falling edge, so it can be half a period from `clkdiv`. For a path within one clock edge, use that clock's own period.
+- `AIG::clock_edges` now has the source and edge for each clock pin.
 - `tests/derived_clock_crossing` has four clocks to test with: 15,625 ps, two divided by 2 (`clkdiv`, `clkdiv_n`) and one by 4.
 - Periods and phases are only known in `cosim/mod.rs`, after the timing is loaded. `PathTiming` has to get them earlier, or
   work out slacks later.

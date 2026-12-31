@@ -62,6 +62,16 @@ impl DFF {
     }
 }
 
+/// The clock edge that a flop or RAM captures on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ClockEdge {
+    /// The pin that drives the clock: a top-level input, or the driver of a net in
+    /// [`AIG::derived_clocks`]. Buffers, inverters and clock gates are looked through.
+    pub source: usize,
+    /// Whether it's the falling edge of the source.
+    pub falling: bool,
+}
+
 /// The flop whose output is an on-die divided clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DividerFlop {
@@ -328,6 +338,10 @@ pub struct AIG {
     /// (gpu-eda/Jacquard#185).
     pub derived_clocks: IndexMap<usize, Option<DividerFlop>>,
 
+    /// The clock edge behind each flop's and RAM's clock pin. The enables only have the
+    /// parent's edge for a clock that a flop divides.
+    pub clock_edges: IndexMap<usize, ClockEdge>,
+
     /// For each divider flop clocked by another divided clock, that clock's net.
     /// Only used while building, to wire dividers in order; empty afterwards.
     pub(crate) derived_clock_of_cell: IndexMap<usize, usize>,
@@ -358,6 +372,7 @@ impl Default for AIG {
             aigpin_cell_origins: Vec::new(),
             extra_observable_names: IndexMap::new(),
             derived_clocks: IndexMap::new(),
+            clock_edges: IndexMap::new(),
             derived_clock_of_cell: IndexMap::new(),
         }
     }
@@ -1010,6 +1025,11 @@ impl AIG {
             }
             let pinid = current_pinid;
             let is_negedge = current_is_negedge;
+            let record = |aig: &mut Self, source| {
+                let falling = is_negedge;
+                let edge = ClockEdge { source, falling };
+                aig.clock_edges.insert(start_pinid, edge);
+            };
 
             if netlistdb.pindirect[pinid] == Direction::I {
                 let netid = netlistdb.pin2net[pinid];
@@ -1023,6 +1043,7 @@ impl AIG {
                     // into its divider. The divider still builds as ordinary
                     // logic, so the net's observable value is unaffected.
                     if let Some(&divider) = self.derived_clocks.get(&netid) {
+                        record(self, dp);
                         let result = match divider {
                             // The registering pass runs before any flop is
                             // wired, and discards the enable.
@@ -1045,6 +1066,7 @@ impl AIG {
                 // Net has no driver - treat this input pin as a primary input (clock source)
                 // This handles floating nets / undriven primary inputs
                 // Create a clock signal for this undriven net
+                record(self, pinid);
                 let result = self.clock_flag(pinid, is_negedge);
 
                 return Ok(self.and_clock_enables(result, &cklnqd_stack, ignore_cklnqd));
@@ -1053,6 +1075,7 @@ impl AIG {
             let cellid = netlistdb.pin2cell[pinid];
             if cellid == 0 {
                 // Reached primary input - this is the clock source
+                record(self, pinid);
                 let result = self.clock_flag(pinid, is_negedge);
 
                 return Ok(self.and_clock_enables(result, &cklnqd_stack, ignore_cklnqd));
@@ -5789,6 +5812,7 @@ mod splice_comb_logic_tests {
 #[cfg(test)]
 mod derived_clock_tests {
     use super::*;
+    use netlistdb::GeneralHierName;
 
     /// `clk` divided by two into `div`, and a flop clocked by `gck`.
     fn build(clock_logic: &str) -> (NetlistDB, AIG) {
@@ -5817,6 +5841,33 @@ mod derived_clock_tests {
 
     fn divider(aig: &AIG) -> Option<DividerFlop> {
         *aig.derived_clocks.values().next().expect("net resolves")
+    }
+
+    /// The pin behind a flop's clock, and whether it captures on its fall.
+    fn clock_of(netlistdb: &NetlistDB, aig: &AIG, flop: &str) -> (String, bool) {
+        let clock_pin = (0..netlistdb.num_pins).find(|&pin| {
+            let cell = netlistdb.cellnames[netlistdb.pin2cell[pin]].dbg_fmt_hier();
+            cell == flop && netlistdb.pinnames[pin].1.as_str() == "CLK"
+        });
+        let edge = aig.clock_edges[&clock_pin.expect("the flop has a clock pin")];
+        let pin = netlistdb.pinnames[edge.source].dbg_fmt_pin();
+        (pin, edge.falling)
+    }
+
+    /// The enables of these two flops both have `clk`'s edge. Only the record tells
+    /// their clocks apart.
+    #[test]
+    fn each_flop_has_its_clock_edge() {
+        let (netlistdb, aig) = build(
+            "BUF b0 (.A(div), .Y(gck));
+             wire clk_n; wire q2;
+             INV i1 (.A(clk), .Y(clk_n));
+             DFFSR inverted (.CLK(clk_n), .D(d), .R(rst_n), .S(1'h1), .Q(q2));",
+        );
+        let clock_of = |flop| clock_of(&netlistdb, &aig, flop);
+        assert_eq!(clock_of("divider"), ("clk".to_string(), false));
+        assert_eq!(clock_of("inverted"), ("clk".to_string(), true));
+        assert_eq!(clock_of("user"), ("b0:Y".to_string(), false));
     }
 
     /// A flop is found through clock buffers and inverters, and the clock then
