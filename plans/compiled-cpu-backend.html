@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-a65d8b7b.js";
+            window.path_to_searchindex_js = "../searchindex-6f8583d4.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-ae8a9102.js"></script>
+        <script src="../toc-708c52e5.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -189,7 +189,7 @@ that Verilator doesn’t have. The first target is the C64 tapeout in cosim. The
 <ul>
 <li><strong>Spatial: islands with thin boundaries.</strong> This backend does the same at a finer grain. A chunk is
 an island that runs only when an input changes, and a shared enable is a clock domain. On the C64
-the second idea took 4.1 µs per edge to 0.67. Islands are also the natural unit for threads.</li>
+the second idea took 4.1 µs per edge to 0.67.</li>
 <li><strong>Temporal: stimulus produced apart from its use.</strong> On a GPU this avoids a round trip on every edge.
 A CPU backend has no round trip, so lockstep peripherals are cheap and this plan doesn’t need it.
 Record and replay is still useful for debugging.</li>
@@ -288,11 +288,26 @@ cycle. A run that ends just after the merge loses that time: <code>sha256</code>
 <p>This comes before X and timing because it is small, and because it changes what a chunk is. X and timing code are
 generated for each chunk, so their costs are only worth measuring afterwards.</p>
 <h3 id="phase-3--x-and-timing"><a class="header" href="#phase-3--x-and-timing">Phase 3 — X and timing</a></h3>
+<p>Several threads come later, in Phase 5, but this phase has to leave room for them
+(<a href="../architecture/decisions/0034-cpu-threads-own-state.html">Decision 0034</a>):</p>
 <ul>
-<li>X as a compile-time variant. The spike built X only through C++, so measure it with Cranelift first.</li>
-<li>Arrivals computed once per run, then checked when a flop captures. The GPU kernel’s arrivals are too
+<li>
+<p>A model can hold part of a design, and shares nothing with another model.</p>
+</li>
+<li>
+<p>Find which logic can be X on the whole design, before anything divides it.</p>
+</li>
+<li>
+<p>Check a flop where it commits. Record each report with its step and flop, and sort by both.</p>
+</li>
+<li>
+<p>X as a compile-time variant. The spike built X only through C++, so measure it with Cranelift first.</p>
+</li>
+<li>
+<p>Arrivals computed once per run, then checked when a flop captures. The GPU kernel’s arrivals are too
 small today (<a href="https://github.com/gpu-eda/Jacquard/issues/281">#281</a>), so fix that first and agree on
-the right values against OpenSTA.</li>
+the right values against OpenSTA.</p>
+</li>
 </ul>
 <p><strong>Exit:</strong> X-masks identical to <code>--xprop</code>; violations identical to the corrected kernel; the cost of
 each on the C64 recorded here.</p>
@@ -304,10 +319,21 @@ and the reason isn’t known yet.</p>
 <li>Recover XOR and multiplexer operations from the AIG. This is worth less than expected: a count of the simple cases
 finds 8% fewer operations on <code>fft</code>, 15% on <code>sha256</code> and 19% on Rocket.</li>
 <li>Lay out state so that a chunk’s values sit together.</li>
-<li>Run islands on several threads.</li>
 </ul>
 <p><strong>Exit:</strong> no slower than one-thread Verilator on <code>sha256</code>, and on Rocket with every chunk running, or a
 recorded reason why not.</p>
+<h3 id="phase-5--several-threads"><a class="header" href="#phase-5--several-threads">Phase 5 — several threads</a></h3>
+<p>The <a href="../architecture/decisions/spikes/cpu-threads.html">threads spike</a> tested the design in Decision 0034.</p>
+<ul>
+<li>First, move a running design from one model to several, between two steps. The spike didn’t try this.</li>
+<li>One model per thread, divided by <code>src/repcut.rs</code>, weighted by the counts that merging already takes.</li>
+<li><code>--threads N</code> allows up to <code>N</code>, and one is the default. Jacquard uses fewer if a step is too short.</li>
+<li>Find the step time at which threads start to pay with X and timing on. In the spike, without them, it was about 2 µs.</li>
+<li>Go back to one thread if several are slower, as they are on a busy machine.</li>
+<li><code>sim</code> first. In <code>cosim</code> the peripheral models need every edge’s outputs, so measure that separately.</li>
+</ul>
+<p><strong>Exit:</strong> <code>fft</code> faster than four-thread Verilator; Rocket and the C64 no slower than on one thread; the same outputs and reports
+for any number of threads.</p>
 <h3 id="later"><a class="header" href="#later">Later</a></h3>
 <ul>
 <li><strong>Fault simulation.</strong> 128 to 512 faulty copies per word already work in the spike. The CPU beat both

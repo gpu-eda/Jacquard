@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-a65d8b7b.js";
+            window.path_to_searchindex_js = "searchindex-6f8583d4.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-ae8a9102.js"></script>
+        <script src="toc-708c52e5.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -7718,6 +7718,7 @@ retired as the records are reframed to the immutable model.</em></p>
 <tr><td><a href="#decision-0031--arrival-times-are-computed-once-on-the-host">0031</a></td><td>Arrival times are computed once, on the host</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0032--path-timing-keeps-rise-and-fall-apart-with-each-arcs-sense">0032</a></td><td>Path timing keeps rise and fall apart, with each arc’s sense</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0033--a-timing-report-is-checked-against-the-cycles-values">0033</a></td><td>A timing report is checked against the cycle’s values</td><td>Accepted</td></tr>
+<tr><td><a href="#decision-0034--cpu-threads-each-own-part-of-the-state">0034</a></td><td>CPU threads each own part of the state</td><td>Accepted</td></tr>
 </tbody>
 </table>
 </div>
@@ -12359,9 +12360,135 @@ it.</li>
 false ones.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="decision-0034--cpu-threads-each-own-part-of-the-state"><a class="header" href="#decision-0034--cpu-threads-each-own-part-of-the-state">Decision 0034 — CPU threads each own part of the state</a></h1>
+<p><strong>Status:</strong> Accepted</p>
+<p><strong>Current architecture:</strong> <a href="#simulation-engine">Simulation engine</a>.</p>
+<p><strong>Evidence:</strong> <a href="#spike-can-one-design-run-on-several-cpu-threads">the threads spike</a>, with all measurements and how Verilator, RepCut and P²SIM work.</p>
+<p><strong>Relates to:</strong> <a href="#decision-0030--a-cpu-backend-compiled-from-the-aig">Decision 0030</a> (the CPU backend, which runs on one thread),
+<a href="#decision-0016--selective-x-propagation">Decision 0016</a> (X), <a href="#decision-0031--arrival-times-are-computed-once-on-the-host">Decision 0031</a> and
+<a href="#decision-0033--a-timing-report-is-checked-against-the-cycles-values">Decision 0033</a> (timing), and the
+<a href="#compiled-cpu-backend">compiled CPU backend plan</a>.</p>
+<h2 id="context-31"><a class="header" href="#context-31">Context</a></h2>
+<p>On <code>fft</code>, a design that is busy on every cycle, the CPU backend matches Verilator on one thread. Verilator gets about
+twice as fast on four threads, and the backend can use only one. X and timing come next in the plan, and they could be
+built in a way that makes threads hard to add. So the layout is decided now, and built after them.</p>
+<p>The spike ran one design on several threads. These are µs per step on an idle M2 with four performance cores:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>1 thread</th><th>2</th><th>3</th><th>4</th><th>Verilator, 4 threads</th><th>Logic copied for 4</th></tr>
+</thead>
+<tbody>
+<tr><td><code>fft</code>, busy</td><td>32.4</td><td>17.5</td><td>9.2</td><td>5.5</td><td>14.3</td><td>0%</td></tr>
+<tr><td><code>sha256</code>, busy</td><td>4.9</td><td>3.0</td><td>2.6</td><td>2.3</td><td>not run</td><td>13%</td></tr>
+<tr><td>Rocket, mostly idle</td><td>1.7</td><td>1.6</td><td>1.4</td><td>1.5</td><td>not run</td><td>1%</td></tr>
+</tbody>
+</table>
+</div>
+<p>A step is one edge of the schedule, for which <code>Model::step</code> runs once.</p>
+<h2 id="decision-30"><a class="header" href="#decision-30">Decision</a></h2>
+<h3 id="who-owns-what"><a class="header" href="#who-owns-what">Who owns what</a></h3>
+<ul>
+<li>Each flop, RAM and output belongs to one thread. The thread has its own <code>Model</code>, with a copy of all the logic that its
+flops, RAMs and outputs depend on. Two threads may evaluate the same gate.</li>
+<li>A model shares no memory with another model, apart from the published state below.</li>
+<li>A RAM is never divided, because a read has to see the contents from before a write on the same edge.</li>
+<li><code>src/repcut.rs</code> divides the design, as it does for the GPU. Each gate is weighted by how often it ran. The run loop
+already counts that for merging chunks.</li>
+</ul>
+<h3 id="one-step"><a class="header" href="#one-step">One step</a></h3>
+<ol>
+<li>Wait until every other thread has published the previous step.</li>
+<li>Read the published state that this part uses. Where a bit changed, set it in the model and wake the logic behind it.</li>
+<li>Apply the inputs, evaluate, and commit this part’s flops and RAMs.</li>
+<li>Wait until every other thread has finished step 2.</li>
+<li>Publish the bits that changed.</li>
+</ol>
+<p>Threads don’t wait in the middle of an evaluation. The second wait is short, because the others read before they
+evaluate. In the spike it took at most 0.07 µs on the M2.</p>
+<p>Published bits are packed 64 to a word. Each cache line has one writer, and each thread also publishes the last step in
+which anything changed, so that a quiet thread costs its readers one load. A counter for each thread says how far it is.
+Waiting threads spin, because waking a sleeping thread takes longer than a whole step.</p>
+<h3 id="when-to-use-threads"><a class="header" href="#when-to-use-threads">When to use threads</a></h3>
+<ul>
+<li>One thread is the default. <code>--threads N</code> allows up to <code>N</code>. Regressions often run many simulations at once, and there
+threads make each one slower.</li>
+<li>Jacquard uses fewer than <code>N</code> when a step is too short. The first rule is about 1 µs of work for each thread, which fits
+the three designs in the table. It has to be measured again once X and timing exist.</li>
+<li>It never uses more threads than there are performance cores. Six threads on the M2 were slower than four on every
+design.</li>
+<li>If threads turn out slower than one thread was, the run goes back to one and says so in the log.</li>
+</ul>
+<h3 id="dividing-a-running-design"><a class="header" href="#dividing-a-running-design">Dividing a running design</a></h3>
+<p>A run starts on one thread, because the counts come from the run itself. The design is divided at the point where busy
+chunks are merged today, so the code is generated again only once. Between two steps, Jacquard:</p>
+<ol>
+<li>divides the design and compiles one model for each thread</li>
+<li>copies the value of every flop and RAM output, and the contents of every RAM, to the model that owns it, and the values
+to each model that reads them</li>
+<li>wakes everything, so that the next step computes the rest. Merging chunks already relies on this.</li>
+</ol>
+<p>The spike divided designs only before the first step, so this move hasn’t been tried. It’s the first thing to build.</p>
+<h3 id="what-the-caller-sees"><a class="header" href="#what-the-caller-sees">What the caller sees</a></h3>
+<ul>
+<li><strong>The same results for any number of threads.</strong> That covers outputs, X, reports and their order.</li>
+<li><strong><code>sim</code></strong> runs many steps without returning to the calling thread. Each model writes its outputs to a buffer of its own,
+and the caller joins them. It then handles <code>$display</code>, assertions and <code>$finish</code> in step order. The threads may have
+run past a <code>$finish</code>, and those steps are thrown away.</li>
+<li><strong><code>cosim</code></strong> needs every edge’s outputs before it can set the next inputs. The thread that runs the peripheral models
+therefore takes part in both waits. This isn’t measured, and may leave little gain. <code>sim</code> comes first.</li>
+</ul>
+<h3 id="rules-for-x-and-timing"><a class="header" href="#rules-for-x-and-timing">Rules for X and timing</a></h3>
+<p>These apply from the start, while there’s still one thread:</p>
+<ul>
+<li><strong>Find X-capable logic on the whole design,</strong> before dividing it. A part can’t tell whether a flop that it only reads can
+be X.</li>
+<li><strong>Keep a value and its X bit together.</strong> Both are published in the same step, and a change of either wakes the logic
+that reads them. X-free flops publish only a value.</li>
+<li><strong>Check setup and hold where a flop commits,</strong> in the model that owns it. The arrival times and the lists of failing
+flops are computed once for the whole design, and only read during the run.</li>
+<li><strong>Record a violation with its step and flop.</strong> Each model keeps its own list. The caller sorts them by step, then flop,
+before it applies the report’s size limit. Otherwise the limit would keep different entries on each run.</li>
+<li><strong>Run the value check from the owner’s state.</strong> It reads the flops behind the failing path before and after the edge.
+The model holds them all, because it evaluates that logic.</li>
+</ul>
+<h2 id="consequences-31"><a class="header" href="#consequences-31">Consequences</a></h2>
+<ul>
+<li>Busy designs can beat four-thread Verilator. Quiet ones, such as the C64 at 0.7 µs per edge, are expected to gain
+nothing, and stay on one thread.</li>
+<li>Some logic runs more than once, and the share grows with the number of threads. <code>sha256</code> goes from 13% on four threads
+to 32% on eight.</li>
+<li>The slowest thread sets the speed. An even division on average isn’t even in each step: with activity counted, Rocket’s
+threads still waited for about half of the time.</li>
+<li>A thread that loses its core stops all the others. With another job on eight cores of an M4 Pro, <code>fft</code> on four threads took
+29 µs, no better than on one.</li>
+<li>Dividing takes 0.2 s for <code>fft</code> and 2 to 3 s for Rocket on the M2. Like merging, it should wait until the run is long enough
+to repay it.</li>
+<li>Memory grows with the number of threads, because each model has its own state and code.</li>
+<li>Another thing to test: every check of the backend has to run with several threads as well as one.</li>
+</ul>
+<h2 id="alternatives-rejected-11"><a class="header" href="#alternatives-rejected-11">Alternatives rejected</a></h2>
+<ul>
+<li><strong>Verilator’s schedule of tasks.</strong> <code>fft</code> on four threads needs 77 waits in a step, against two for each thread here. It
+also fixes the schedule for a design in which every task runs on every edge.</li>
+<li><strong>One thread for each clock domain.</strong> The plan suggested this. <code>fft</code> has a single clock, so it couldn’t be divided.</li>
+<li><strong>Share the state and divide only the chunks.</strong> No logic would be copied, but chunks wake later chunks within a step, so
+threads would have to wait for each other in the middle of it.</li>
+<li><strong>Threads before X and timing.</strong> X changes what is published, and both add work to each step. The point where threads
+start to pay would have to be found again.</li>
+<li><strong>Use threads by default.</strong> It would surprise anyone who runs several simulations at once.</li>
+</ul>
+<h2 id="open-questions-3"><a class="header" href="#open-questions-3">Open questions</a></h2>
+<p>These don’t change the layout, and Phase 5 of the plan answers them:</p>
+<ul>
+<li>how long a step must be for threads to pay with X and timing on</li>
+<li>whether <code>cosim</code> gains</li>
+<li>how much Linux and x86 differ, where cores share caches in other ways.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0003--opentimer-as-in-process-reference-sta"><a class="header" href="#decision-0003--opentimer-as-in-process-reference-sta">Decision 0003 — OpenTimer as in-process reference STA</a></h1>
 <p><strong>Status:</strong> Superseded (2026-05-01). Spike (<code>../spikes/opentimer-sky130.md</code>) failed Q2 — OpenTimer’s input pipeline cannot handle real OpenROAD-flow <code>.v</code>/<code>.spef</code> for SKY130 designs with bus ports. Fallback is OpenSTA subprocess validation only (Decision 0001); a future ADR may revisit libreda-sta or an in-house walker if an in-process reference is wanted later.</p>
-<h2 id="context-31"><a class="header" href="#context-31">Context</a></h2>
+<h2 id="context-32"><a class="header" href="#context-32">Context</a></h2>
 <p>Jacquard needs an in-process reference STA path to:</p>
 <ul>
 <li>Validate SDF-derived timing against an independent computation at load time and on demand (requirement R2 in <code>timing-correctness.md</code>).</li>
@@ -12375,7 +12502,7 @@ false ones.</li>
 <li><strong>Tatum</strong> (MIT, C++). Analysis engine only; does not parse Liberty/SDF/Verilog. Using Tatum would require supplying our own parsers, so it does not solve the problem directly.</li>
 <li><strong>In-house Rust walker.</strong> Author-shared blind spots with Jacquard’s main pipeline reduce the independence benefit.</li>
 </ul>
-<h2 id="decision-30"><a class="header" href="#decision-30">Decision</a></h2>
+<h2 id="decision-31"><a class="header" href="#decision-31">Decision</a></h2>
 <p><strong>Subject to the spike’s success</strong>, OpenTimer becomes Jacquard’s in-process reference STA, integrated via C++ FFI (<code>bindgen</code> or equivalent).</p>
 <ul>
 <li>Linked directly; MIT licence satisfies <code>project-scope.md</code>.</li>
@@ -12383,7 +12510,7 @@ false ones.</li>
 <li>Emits timing IR (per Decision 0002) so its output is directly diffable against Jacquard’s SDF-derived IR.</li>
 </ul>
 <p>Spike criteria in <code>../spikes/opentimer-sky130.md</code>. On spike failure, fallback is to drop the in-process reference entirely and rely on OpenSTA subprocess validation (Decision 0001). This weakens per-PR feedback on timing correctness but is not fatal.</p>
-<h2 id="consequences-31"><a class="header" href="#consequences-31">Consequences</a></h2>
+<h2 id="consequences-32"><a class="header" href="#consequences-32">Consequences</a></h2>
 <ul>
 <li>C++ FFI dependency; <code>bindgen</code>-generated bindings; build complexity rises modestly.</li>
 <li>Direct linking preserves permissive licensing (MIT).</li>
@@ -12557,7 +12684,7 @@ it’s the surrounding ecosystem that doesn’t.</p>
 <p>Q3 (cross-check vs OpenSTA) and Q4 (correlation with Jacquard’s
 <code>timing-analysis</code>) both depend on OpenTimer producing arrivals. With Q2
 unable to produce a single path, they’re moot for this spike.</p>
-<h3 id="decision-31"><a class="header" href="#decision-31">Decision</a></h3>
+<h3 id="decision-32"><a class="header" href="#decision-32">Decision</a></h3>
 <p><strong>Decision 0003 → Superseded.</strong> Per the spike’s decision matrix
 (“Fail on any → Decision 0003 → Superseded. Fall back to OpenSTA-subprocess-only
 validation”), the right move is to retire the in-process-OpenTimer plan
@@ -14411,6 +14538,108 @@ wrapper, <code>openframe_project_wrapper</code>.</p>
 the arrivals of a run with <code>NOWIRE=1 ARRIVALS=&lt;cycles&gt;</code> at 15 ns. <code>tests/timing_test/cvc/Dockerfile</code>
 failed to build here, because the CVC repository has no <code>makefile.cvc64</code>. An image from the same day, tagged <code>jacquard-cvc</code>, was already on the machine.</p>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="spike-can-one-design-run-on-several-cpu-threads"><a class="header" href="#spike-can-one-design-run-on-several-cpu-threads">Spike: can one design run on several CPU threads?</a></h1>
+<p><strong>Status:</strong> Executed 2026-12-31 with the CPU backend, after it learned to merge busy chunks.
+<strong>Answer:</strong> yes, for busy designs. On an idle M2 with four performance cores:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>µs per step</th><th>1 thread</th><th>2</th><th>3</th><th>4</th><th>6</th><th>Verilator, 1 and 4 threads</th></tr>
+</thead>
+<tbody>
+<tr><td><code>fft</code>, 55,000 gates</td><td>32.4</td><td>17.5</td><td>9.2</td><td><strong>5.5</strong></td><td>9.1</td><td>33.6 and 14.3</td></tr>
+<tr><td><code>sha256</code>, 19,000 gates</td><td>4.9</td><td>3.0</td><td>2.6</td><td><strong>2.3</strong></td><td>4.3</td><td>not run</td></tr>
+<tr><td>Rocket, 345,000 gates, mostly idle</td><td>1.7</td><td>1.6</td><td>1.4</td><td>1.5</td><td>1.6</td><td>not run</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li><strong>Little logic has to be copied:</strong> none for <code>fft</code> on four threads, 13% for <code>sha256</code> and 1% for Rocket.</li>
+<li><strong>Below about 2 µs per step, threads gain little.</strong> The threads still meet once per step, and the busiest one
+decides how long the step takes.</li>
+<li><strong>X and timing fit this layout,</strong> if they follow the rules <a href="#what-x-and-timing-need">below</a>.</li>
+</ul>
+<p>These are averages over the second half of each run, after the chunks merge, and the median of three runs. Every output
+matched the one-thread backend’s, on every design and number of threads.</p>
+<h2 id="how-others-do-it"><a class="header" href="#how-others-do-it">How others do it</a></h2>
+<p><strong>Verilator 5.054</strong> cuts the gates into tasks and fixes each one’s thread and order when it builds the model. For <code>fft</code> on
+four threads it made 70 tasks and 77 places where a thread waits for another during a step. Every task runs on every
+clock edge.</p>
+<p><strong><a href="https://scottbeamer.net/pubs/wang-asplos23.pdf">RepCut</a></strong> gives each thread some of the registers and outputs, with a
+copy of all the logic they need. Threads never wait in the middle of a step. They compute, meet, publish the new state and
+meet again. It scales up to 6.3 times better than Verilator on large multicore chips. On one Rocket core the two scale
+about the same.</p>
+<p><strong><a href="https://yibolin.com/publications/papers/SIM_DAC2026_Zhou.pdf">P²SIM</a></strong> adds skipping idle logic, as our backend does. It
+profiles 2% of the run, then divides the design again by measured activity. Without that, over half of its 12 threads sat
+idle for more than 45% of the time. On one Rocket core its best result is 1.7 times that of the single-threaded simulator
+it is built on.</p>
+<p>The M4 Pro gave the same picture in a quiet spell: <code>fft</code> went from 25.1 to 4.7 µs on four threads, and <code>sha256</code> from 4.1
+to 2.0.</p>
+<h2 id="method-7"><a class="header" href="#method-7">Method</a></h2>
+<p><code>threads.rs</code> gives each thread its own <code>Model</code>, built from a cut-down AIG that holds its flops, RAMs and outputs and the
+logic behind them. The GPU path’s RepCut partitioner, in <code>src/repcut.rs</code>, divides them. The changes to other files
+are in <code>hooks.patch</code>, which applies to the commit that added <code>src/compiled/merge.rs</code>.</p>
+<p>In each step a thread:</p>
+<ol>
+<li>waits until every other thread has published the last step</li>
+<li>reads the published flops and RAM outputs that it needs, and wakes the logic they changed</li>
+<li>evaluates its part, and updates its own state</li>
+<li>waits until every other thread has done its reading, which is nearly always the case by then</li>
+<li>publishes which of its bits changed.</li>
+</ol>
+<p>So a thread normally blocks once per step. Published bits are packed 64 to a word, and each cache line has one writer.
+Outputs go to a buffer for each thread, joined after the run.</p>
+<p><code>barrier.rs</code> measures only the meeting. On the M4 Pro it takes about 40 ns for two threads, 90 to 170 for three or four, and
+350 for eight, on a machine that was in use.</p>
+<h2 id="findings"><a class="header" href="#findings">Findings</a></h2>
+<p><strong><code>fft</code> is close to the best case.</strong> Its four parts share no gates, and exchange 156 bits. It gains more than four
+times from four threads. The likely reason, not checked with counters, is that a quarter of the code fits in a core’s
+instruction cache. RepCut reports the same effect.</p>
+<p><strong>Balance decides the gain on quiet designs.</strong> With the parts weighted by their number of gates, one Rocket thread had
+nearly all the work and the other waited for 1.3 of 1.7 µs. Weighted by measured activity, the results on the M2 were:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Rocket, share of the run profiled</th><th>2 threads</th><th>4 threads</th></tr>
+</thead>
+<tbody>
+<tr><td>none</td><td>1.59 µs</td><td>1.50 µs</td></tr>
+<tr><td>20%</td><td>1.64 µs</td><td>0.97 µs</td></tr>
+<tr><td>all</td><td>1.54 µs</td><td>1.50 µs</td></tr>
+</tbody>
+</table>
+</div>
+<p>The work is then even on average, but not in each step, so threads still wait for about half of the time. The 0.97 µs
+didn’t repeat with a longer profile, so it isn’t a gain to count on.</p>
+<p><strong>Slow cores hurt.</strong> Six threads on the M2 use two efficiency cores, and every design got slower than on four.
+<code>fft</code> took 1.7 times as long and <code>sha256</code> 1.8.</p>
+<p><strong>A busy machine removes the gain.</strong> With another job using eight of the M4 Pro’s cores, <code>fft</code> on four threads took 29 µs
+per step, and four-thread Verilator took 25 to 29. A thread that loses its core stops all the others.</p>
+<p><strong>Dividing the design takes time:</strong> 0.2 s for <code>fft</code>, 0.5 s for <code>sha256</code> and 2 to 3 s for Rocket on the M2.</p>
+<h2 id="what-x-and-timing-need"><a class="header" href="#what-x-and-timing-need">What X and timing need</a></h2>
+<ul>
+<li><strong>X doubles what is exchanged.</strong> Each published bit needs its X bit in the same step, and a change of either wakes the
+logic. Which logic can be X has to be worked out on the whole design, before it is divided.</li>
+<li><strong>Setup and hold checks stay inside a thread.</strong> A flop is reported when it captures a new value and its path fails. Only
+the thread that owns the flop needs to know. Arrival times are computed once for the whole design.</li>
+<li><strong>The value check should stay inside a thread too.</strong> It needs the flops behind the reported one before and after the
+edge. The thread has them, because it evaluates that logic. This comes from reading the code, not from a test.</li>
+<li><strong>Reports need an order.</strong> Threads find violations at the same time, so each must record the step and the flop. Sorting
+by both gives the same report for any number of threads.</li>
+</ul>
+<p>So a <code>Model</code> must work on part of a design, with no state shared between models. The one we have does. Checks belong
+where a flop commits, in the model that owns it.</p>
+<h2 id="not-measured"><a class="header" href="#not-measured">Not measured</a></h2>
+<ul>
+<li><strong>Dividing a design during a run.</strong> The prototype divides it before the first step. To use the activity of the run
+itself, the flops and RAMs have to move to new models between two steps.</li>
+<li><strong>The C64.</strong> A step takes 0.7 µs, less than half of Rocket’s on this M2, so no gain is expected. It runs only in <code>cosim</code>,
+which the prototype doesn’t cover.</li>
+<li><strong><code>cosim</code> in general.</strong> The peripheral models read outputs and set inputs on every edge, so all threads must also meet
+the one that runs them.</li>
+<li><strong>Linux and x86.</strong></li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="spike--architecture-documentation-redesign"><a class="header" href="#spike--architecture-documentation-redesign">Spike — Architecture documentation redesign</a></h1>
 <p><strong>Status:</strong> adopted. The foundation landed in #227 (2026-07-21) and the
 migration in #232 (2026-10-20). The body below is the proposal as explored;
@@ -16078,7 +16307,7 @@ that Verilator doesn’t have. The first target is the C64 tapeout in cosim. The
 <ul>
 <li><strong>Spatial: islands with thin boundaries.</strong> This backend does the same at a finer grain. A chunk is
 an island that runs only when an input changes, and a shared enable is a clock domain. On the C64
-the second idea took 4.1 µs per edge to 0.67. Islands are also the natural unit for threads.</li>
+the second idea took 4.1 µs per edge to 0.67.</li>
 <li><strong>Temporal: stimulus produced apart from its use.</strong> On a GPU this avoids a round trip on every edge.
 A CPU backend has no round trip, so lockstep peripherals are cheap and this plan doesn’t need it.
 Record and replay is still useful for debugging.</li>
@@ -16177,11 +16406,26 @@ cycle. A run that ends just after the merge loses that time: <code>sha256</code>
 <p>This comes before X and timing because it is small, and because it changes what a chunk is. X and timing code are
 generated for each chunk, so their costs are only worth measuring afterwards.</p>
 <h3 id="phase-3--x-and-timing"><a class="header" href="#phase-3--x-and-timing">Phase 3 — X and timing</a></h3>
+<p>Several threads come later, in Phase 5, but this phase has to leave room for them
+(<a href="#decision-0034--cpu-threads-each-own-part-of-the-state">Decision 0034</a>):</p>
 <ul>
-<li>X as a compile-time variant. The spike built X only through C++, so measure it with Cranelift first.</li>
-<li>Arrivals computed once per run, then checked when a flop captures. The GPU kernel’s arrivals are too
+<li>
+<p>A model can hold part of a design, and shares nothing with another model.</p>
+</li>
+<li>
+<p>Find which logic can be X on the whole design, before anything divides it.</p>
+</li>
+<li>
+<p>Check a flop where it commits. Record each report with its step and flop, and sort by both.</p>
+</li>
+<li>
+<p>X as a compile-time variant. The spike built X only through C++, so measure it with Cranelift first.</p>
+</li>
+<li>
+<p>Arrivals computed once per run, then checked when a flop captures. The GPU kernel’s arrivals are too
 small today (<a href="https://github.com/gpu-eda/Jacquard/issues/281">#281</a>), so fix that first and agree on
-the right values against OpenSTA.</li>
+the right values against OpenSTA.</p>
+</li>
 </ul>
 <p><strong>Exit:</strong> X-masks identical to <code>--xprop</code>; violations identical to the corrected kernel; the cost of
 each on the C64 recorded here.</p>
@@ -16193,10 +16437,21 @@ and the reason isn’t known yet.</p>
 <li>Recover XOR and multiplexer operations from the AIG. This is worth less than expected: a count of the simple cases
 finds 8% fewer operations on <code>fft</code>, 15% on <code>sha256</code> and 19% on Rocket.</li>
 <li>Lay out state so that a chunk’s values sit together.</li>
-<li>Run islands on several threads.</li>
 </ul>
 <p><strong>Exit:</strong> no slower than one-thread Verilator on <code>sha256</code>, and on Rocket with every chunk running, or a
 recorded reason why not.</p>
+<h3 id="phase-5--several-threads"><a class="header" href="#phase-5--several-threads">Phase 5 — several threads</a></h3>
+<p>The <a href="#spike-can-one-design-run-on-several-cpu-threads">threads spike</a> tested the design in Decision 0034.</p>
+<ul>
+<li>First, move a running design from one model to several, between two steps. The spike didn’t try this.</li>
+<li>One model per thread, divided by <code>src/repcut.rs</code>, weighted by the counts that merging already takes.</li>
+<li><code>--threads N</code> allows up to <code>N</code>, and one is the default. Jacquard uses fewer if a step is too short.</li>
+<li>Find the step time at which threads start to pay with X and timing on. In the spike, without them, it was about 2 µs.</li>
+<li>Go back to one thread if several are slower, as they are on a busy machine.</li>
+<li><code>sim</code> first. In <code>cosim</code> the peripheral models need every edge’s outputs, so measure that separately.</li>
+</ul>
+<p><strong>Exit:</strong> <code>fft</code> faster than four-thread Verilator; Rocket and the C64 no slower than on one thread; the same outputs and reports
+for any number of threads.</p>
 <h3 id="later"><a class="header" href="#later">Later</a></h3>
 <ul>
 <li><strong>Fault simulation.</strong> 128 to 512 faulty copies per word already work in the spike. The CPU beat both
@@ -16535,7 +16790,7 @@ assert the expected DMI register accesses (DMCONTROL/DMSTATUS) appear.</li>
 <li>Build: <code>cargo build --release --features metal</code> clean; existing cosim tests
 (single-UART, WbTrace) unaffected since <code>bus_traces</code> defaults empty.</li>
 </ul>
-<h2 id="open-questions-3"><a class="header" href="#open-questions-3">Open questions</a></h2>
+<h2 id="open-questions-4"><a class="header" href="#open-questions-4">Open questions</a></h2>
 <ul>
 <li><strong>AHB integration test design.</strong> APB3 validates on the existing Hazard3
 JTAG-DM. Phase 2 needs an AHB-Lite/AHB5 design — do we have one, or synthesize
@@ -17224,7 +17479,7 @@ flat.load_timing_from_ir(&amp;aig, &amp;netlistdb, &amp;ir, ...);
 </table>
 </div>
 <p>Each phase exits cleanly. Phase 3.4 is the irreversible deletion — gates on phases 3.1-3.3 having green CI on the migration tests.</p>
-<h2 id="open-questions-4"><a class="header" href="#open-questions-4">Open questions</a></h2>
+<h2 id="open-questions-5"><a class="header" href="#open-questions-5">Open questions</a></h2>
 <ul>
 <li><strong>Hierarchy separator</strong>: SDF uses <code>.</code>, OpenSTA’s default divider is <code>/</code>. Our IR’s <code>cell_instance</code> strings come from OpenSTA so use <code>/</code>. The flatten.rs hierarchy-prefix detection logic uses <code>.</code>. After cutover, the logic needs to use <code>/</code>. Verify by running on a hierarchical design (MCU SoC) before declaring 3.4 ready.</li>
 <li><strong><code>--sdf-corner</code> semantics under IR</strong>: today this picks one of <code>Min/Typ/Max</code> from SDF triples. The IR has min/typ/max per <code>TimingValue</code> already; the corner selection becomes “pick which of the three to use” applied per-arc rather than per-file. Document the mapping.</li>
