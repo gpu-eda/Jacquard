@@ -117,6 +117,7 @@ retired as the records are reframed to the immutable model.*
 | [0034](0034-cpu-threads-own-state.md) | CPU threads each own part of the state | Accepted |
 | [0035](0035-cosim-violations-on-the-host.md) | Cosim finds timing violations on the host | Accepted |
 | [0036](0036-slack-per-clock-pair.md) | Slack is worked out for each pair of clocks | Accepted |
+| [0037](0037-clocks-from-the-design-and-sdc.md) | Clocks come from the design and its SDC | Proposed |
 
 ## How the decisions relate
 
