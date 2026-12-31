@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2026-12-31
-**Branch:** `feat/merge-busy-chunks` in `.claude/worktrees/rocket-bench`. Start new work from `main`.
+**Branch:** `docs/cpu-threads` in `.claude/worktrees/rocket-bench`. Start new work from `main`.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -20,9 +20,29 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 **Next session should pick up:** these, in order.
 
-1. Merge the pull request for `feat/merge-busy-chunks`, Phase 3a of the CPU backend plan. It merges busy chunks during
-   a run, and brings `fft` level with one-thread Verilator. Results are in the plan.
-2. Phase 3, X and timing.
+1. Merge [#306](https://github.com/gpu-eda/Jacquard/pull/306), merging busy chunks. It passed CI and is in the merge
+   queue. Afterwards, check that [the benchmark page](https://gpu-eda.github.io/Jacquard/benchmarks.html) shows the new
+   `fft` figure. Expect only part of the gain there, because the run is short.
+2. Then rebase and merge [#307](https://github.com/gpu-eda/Jacquard/pull/307), the threads spike with
+   [Decision 0034](../architecture/decisions/0034-cpu-threads-own-state.md). **Rob approved it on 2026-12-31**, and it's
+   marked Accepted. Its base is #306's branch, so point it at `main` first.
+3. **CPU backend Phase 3: X, then timing.** Rob approved starting. No code is written yet. Use a new branch from `main`, and
+   follow the rules for X and timing in Decision 0034. Threads come later, in Phase 5.
+
+**X rules that the CPU backend has to match,** from `simulate_block_v1_xprop` in `src/sim/cpu_reference.rs`:
+
+- **Gate**, after inverting the operands: the value is `a & b`, and X is `(ax | bx) & (a | ax) & (b | bx)`. A known 0 on
+  either side gives a known 0. Inverting keeps X.
+- **Flop or RAM output:** an X enable makes it X. Otherwise the enable's value picks the new or the old value, with its X.
+- **RAM read:** the data and X of the addressed word. X on the address is ignored.
+- **RAM write:** stores data and its X where the write enable's value is 1. X on the address or enable is ignored.
+- **Power-up:** flop outputs, RAM outputs and all RAM contents are X. Flops held at a constant are known. Inputs are known in
+  `sim`, and X in `cosim` until something drives them. See `xprop_xmask_template` and its `cosim` version in
+  `src/sim/vcd_io.rs`.
+- `AIG::compute_x_capable_pins` finds which pins can be X. The first step is to measure what X costs with Cranelift: in the
+  spike's C++ it was 2.7 to 4 times.
+- `SimArgs::refuse_unsupported_on_cpu` in `src/bin/jacquard.rs` and its `cosim` twin list what the backend refuses today.
+- Compare masks with the GPU through `scripts/ci/sim_backend_check.sh`, which has no `--xprop` case yet.
 
 The LogikBench trial, from 2026-12-30: random data for 20,000 cycles, on a busy M4 Pro, so rough. Every output bit
 matched the RTL on every simulator. All in µs per cycle:
@@ -53,7 +73,7 @@ repeats the check for `fft`; nothing in the repo covers `sha256`.
   don't return where it ended (nothing can end one early today), and `sim` holds three or four copies of the
   state history.
 
-**After that:** Phase 3 of the CPU backend. The other LogikBench candidates were `picorv32` and `tpu`.
+The other LogikBench candidates were `picorv32` and `tpu`.
 
 **Rocket on the M4 Pro, first 50,000 cycles, busy machine, so rough:** Verilator 76 to 89 µs per cycle on one
 thread and 23 to 52 on four, the CPU backend 2 to 7, Metal about 250 in all. Partitioning for Metal takes a
@@ -74,6 +94,8 @@ $J cosim --backend cpu --config $K/c64_raster.json \
 
 | PR | What | State |
 |---|---|---|
+| [#306](https://github.com/gpu-eda/Jacquard/pull/306) | Merge busy chunks (CPU backend Phase 3a) | In the merge queue |
+| [#307](https://github.com/gpu-eda/Jacquard/pull/307) | Threads spike, Decision 0034, plan Phase 5 | Approved. Merge after #306 |
 | [#291](https://github.com/gpu-eda/Jacquard/pull/291) | Open questions on SDF simulation | Don't merge. Rob has asked outside reviewers |
 
 Merged: #285, #288 to #290, #292 to #305, and c64-tapeout #1 to #4.
@@ -96,8 +118,7 @@ All three merged in #292.
 1. **Smaller script format for the GPU**, a spike (throughput plan, Phase 4). Rob was asked whether to
    put it after the timing spikes, and approved running those alongside the CPU work instead. Ask before
    starting it: the CPU is now about 25 times faster on the C64.
-2. **CPU backend Phase 3**, X and timing. Checkpoints and `reg_init` are also refused today. Several
-   threads come later, in Phase 4; Rob agreed.
+2. **CPU backend:** checkpoints and `reg_init` are also refused today. Several threads come in Phase 5.
 3. **A realistic workload.** Benchmarks are either nearly idle or fed random data on every cycle. Real ones lie between.
 4. **One period for each pair of clocks** in the timing checks. #288 checks every path against one full
    period. See Q1 of the open questions.
@@ -126,6 +147,10 @@ All three merged in #292.
    tighter. Measure on a design with many failing flops first.
 
 ## Critical context
+
+- **Time threads only on a quiet machine.** Another session's synthesis used eight cores of Rob's Mac on 2026-12-31, and
+  four threads were then no faster than one. The local branch `spike/cpu-threads` holds the prototype, run with
+  `JQ_THREADS=4 jacquard sim ... --backend cpu`. #307 has the same code.
 
 - **c64-tapeout has another Claude session working in it.** Use the worktrees in
   `~/Code/Retro/c64-tapeout-wt/`, not Rob's checkout. `before-chip-selects` and `register-chip-selects` hold
