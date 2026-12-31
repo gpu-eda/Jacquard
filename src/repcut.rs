@@ -56,6 +56,26 @@ impl EndpointSet {
 
 impl RCHyperGraph {
     pub fn from_staged_aig(aig: &AIG, staged: &StagedAIG) -> RCHyperGraph {
+        Self::with_weights(aig, staged, |_| 1)
+    }
+
+    /// Weigh each pin's gate by `work`, which can be any measure of how much it runs.
+    pub fn from_activity(aig: &AIG, staged: &StagedAIG, work: &[f32]) -> RCHyperGraph {
+        assert_eq!(work.len(), aig.drivers.len());
+        let total: f64 = work.iter().map(|&w| w as f64).sum();
+        // mt-kahypar takes whole numbers, and adds them up in 32 bits.
+        const TOTAL_WEIGHT: f64 = 1e8;
+        let scale = if total > 0. { TOTAL_WEIGHT / total } else { 0. };
+        Self::with_weights(aig, staged, |pin| {
+            ((work[pin] as f64 * scale).round() as usize).max(1)
+        })
+    }
+
+    fn with_weights(
+        aig: &AIG,
+        staged: &StagedAIG,
+        weight: impl Fn(usize) -> usize,
+    ) -> RCHyperGraph {
         let timer_repcut_endpoint_process = clilog::stimer!("repcut endpoint process");
         let num_blocks = staged
             .num_endpoint_groups()
@@ -120,7 +140,7 @@ impl RCHyperGraph {
                     .collect(),
             });
             if es.popcount() >= 2 {
-                *clusters.entry(es).or_default() += 1;
+                *clusters.entry(es).or_default() += weight(i);
             }
         }
         clilog::finish!(timer_repcut_endpoint_process);
@@ -139,7 +159,7 @@ impl RCHyperGraph {
         );
         let mut node_weights = vec![0.0f32; aig.num_aigpins + 1];
         for &i in &order_all {
-            node_weights[i] = 1.;
+            node_weights[i] = weight(i) as f32;
             if let DriverType::AndGate(a, b) = aig.drivers[i] {
                 if (a >> 1) != 0 {
                     node_weights[i] += node_weights[a >> 1]
@@ -220,8 +240,15 @@ impl RCHyperGraph {
             .collect()
     }
 
-    /// Run mt-kahypar to partition this hypergraph.
+    /// Run mt-kahypar to partition this hypergraph. Parts can be up to 20% heavier than
+    /// their share.
     pub fn partition(&self, num_parts: usize) -> Vec<usize> {
+        self.partition_with(num_parts, 0.2, true)
+    }
+
+    /// As [`partition`](Self::partition), with parts up to `imbalance` heavier than
+    /// their share. mt-kahypar only prints to stdout if `verbose` is set.
+    pub fn partition_with(&self, num_parts: usize, imbalance: f64, verbose: bool) -> Vec<usize> {
         // Handle the special case where num_parts = 1
         // mt-kahypar requires k >= 2, so we handle k=1 manually
         if num_parts == 1 {
@@ -234,9 +261,9 @@ impl RCHyperGraph {
         let ctx = mt_kahypar::Context::builder()
             .preset(mt_kahypar::Preset::Deterministic)
             .k(num_parts as i32)
-            .epsilon(0.2)
+            .epsilon(imbalance)
             .objective(mt_kahypar::Objective::Soed)
-            .verbose(true)
+            .verbose(verbose)
             .build()
             .unwrap();
         let edges = self.to_edges();

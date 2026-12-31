@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compares the compiled model with a plain interpreter on random designs.
 
+use super::divide::{assign, Division};
 use super::Model;
-use crate::aig::{DriverType, RAMBlock, AIG, DFF};
+use crate::aig::{DisplayNode, DriverType, RAMBlock, SimControlNode, AIG, DFF};
 use crate::aigpdk::{AIGPDK_SRAM_ADDR_WIDTH, AIGPDK_SRAM_SIZE};
 use crate::flatten::FlattenedScriptV1;
 use rand::{Rng, SeedableRng};
@@ -114,6 +115,8 @@ struct Pair<'a> {
     aig: &'a AIG,
     script: &'a FlattenedScriptV1,
     model: Model,
+    /// Runs instead of the model while the design is divided, with the steps so far.
+    division: Option<(Division, u64)>,
     reference: Interpreter,
 }
 
@@ -124,6 +127,7 @@ impl<'a> Pair<'a> {
             aig,
             script,
             model: Model::new(aig, script, true),
+            division: None,
             reference: Interpreter::new(aig, xprop),
         }
     }
@@ -134,14 +138,19 @@ impl<'a> Pair<'a> {
         let mut snapshot = vec![0; 2 * half];
         snapshot[..inputs.len()].copy_from_slice(inputs);
         snapshot[half..][..inputs_x.len()].copy_from_slice(inputs_x);
-        self.model.step(&snapshot);
-        self.model.write_outputs(&mut snapshot);
         let before = self.watched();
         let mut changes = vec![0; half];
-        for &(word, bits) in self.model.changes() {
-            changes[word as usize] = bits;
+        if let Some((division, steps)) = &mut self.division {
+            *steps += 1;
+            step_in_turn(division, *steps, &mut snapshot, &mut changes);
+        } else {
+            self.model.step(&snapshot);
+            self.model.write_outputs(&mut snapshot);
+            self.model.write_watched(&mut snapshot);
+            for &(word, bits) in self.model.changes() {
+                changes[word as usize] = bits;
+            }
         }
-        self.model.write_watched(&mut snapshot);
         let (values, x) = snapshot.split_at(half);
         let expected = self.reference.step(self.aig, self.script, inputs, inputs_x);
         for &(pos, bit) in &expected {
@@ -158,6 +167,31 @@ impl<'a> Pair<'a> {
         expected
     }
 
+    /// Divide the design between two steps, as `owners` says.
+    fn divide(&mut self, owners: &[usize]) {
+        assert!(self.division.is_none());
+        let division = Division::new(self.aig, self.script, &self.model, owners);
+        self.division = Some((division, 0));
+    }
+
+    /// Give the design back to the one model.
+    fn join(&mut self) {
+        let (division, _) = self.division.take().expect("a divided design");
+        division.join(self.aig, self.script, &mut self.model);
+        self.check_rams();
+    }
+
+    /// Compare what the RAMs hold.
+    fn check_rams(&self) {
+        let ours = self.model.memory().iter().copied();
+        let expected = self.reference.memory.iter().flatten();
+        assert!(ours.eq(expected.clone().map(|word| word.0)));
+        if self.script.xprop_enabled {
+            let ours = self.model.memory_x().iter().copied();
+            assert!(ours.eq(expected.map(|word| word.1)));
+        }
+    }
+
     /// The interpreter's flops and RAM outputs that have a place in the state.
     fn watched(&self) -> Vec<(u32, Bit)> {
         let is_state = |pin: usize| {
@@ -171,6 +205,36 @@ impl<'a> Pair<'a> {
             .filter(|(&pin, _)| is_state(pin))
             .map(|(&pin, &pos)| (pos, self.reference.pins[pin]))
             .collect()
+    }
+}
+
+/// Step every part of a divided design on this thread, and join what they compute.
+fn step_in_turn(division: &mut Division, step: u64, snapshot: &mut [u32], changes: &mut [u32]) {
+    let Division { parts, published } = division;
+    for part in parts.iter_mut() {
+        part.pull(published, step);
+    }
+    let mut joined = vec![0; snapshot.len()];
+    for part in parts.iter_mut() {
+        assert!(part.model.evaluate(snapshot).is_none());
+        let mut record = Vec::new();
+        part.model.record(&mut record);
+        let places = part.model.recorded_words();
+        assert_eq!(places.len(), record.len());
+        for (place, bits) in places.into_iter().zip(record) {
+            assert_eq!(joined[place] & bits, 0, "two parts computed one bit");
+            joined[place] |= bits;
+        }
+        for &(word, bits) in part.model.changes() {
+            assert_eq!(changes[word as usize] & bits, 0);
+            changes[word as usize] |= bits;
+        }
+    }
+    for (part, own) in parts.iter().zip(published) {
+        part.publish(own, step);
+    }
+    for (word, bits) in snapshot.iter_mut().zip(joined) {
+        *word |= bits;
     }
 }
 
@@ -195,6 +259,12 @@ fn random_design(rng: &mut ChaCha8Rng, gates: usize) -> (AIG, Vec<usize>) {
             })
         })
         .collect();
+    // An opaque RAM can have output pins that nothing drives, so they stay 0. All parts
+    // may read one.
+    let undriven: [usize; 2] = std::array::from_fn(|r| {
+        drivers.push(DriverType::SRAM(r));
+        drivers.len() - 1
+    });
     for _ in 0..gates {
         let last = drivers.len();
         // Recent pins give depth, and any pin gives sharing.
@@ -275,6 +345,22 @@ fn random_design(rng: &mut ChaCha8Rng, gates: usize) -> (AIG, Vec<usize>) {
     for _ in 0..100 {
         aig.primary_outputs.insert(rng.gen_range(2..ivs));
     }
+    for pin in undriven {
+        aig.primary_outputs.extend([pin * 2, pin * 2 + 1]);
+    }
+    let control = SimControlNode {
+        control_type: None,
+        condition_iv: rng.gen_range(2..ivs),
+        message_id: 0,
+    };
+    aig.simcontrols.insert(0, control);
+    let display = DisplayNode {
+        enable_iv: rng.gen_range(2..ivs),
+        args_iv: (0..8).map(|_| rng.gen_range(2..ivs)).collect(),
+        ..Default::default()
+    };
+    aig.displays.insert(0, display);
+    aig.index_fanouts();
     (aig, inputs)
 }
 
@@ -303,6 +389,26 @@ fn random_groups(rng: &mut ChaCha8Rng, chunks: usize) -> Vec<Range<usize>> {
 }
 
 fn compare_with_interpreter(merge_at: Option<usize>, xprop: bool) {
+    compare(
+        xprop,
+        &format!("merged at {merge_at:?}"),
+        |pair, rng, cycle| {
+            if merge_at == Some(cycle) {
+                let groups = random_groups(rng, pair.model.plan().chunk_ranges.len());
+                pair.model.merge_chunks(&groups);
+                assert_eq!(pair.model.plan().chunk_ranges.len(), groups.len());
+            }
+        },
+    );
+}
+
+/// Run random designs on a model and the interpreter. `before_cycle` can change how the
+/// model runs, between two steps.
+fn compare(
+    xprop: bool,
+    what: &str,
+    mut before_cycle: impl FnMut(&mut Pair, &mut ChaCha8Rng, usize),
+) {
     for (seed, gates) in [(1, 0), (2, 150), (3, 3000), (4, 3000), (5, 10_000)] {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
         let (aig, layout) = random_design(&mut rng, gates);
@@ -318,11 +424,7 @@ fn compare_with_interpreter(merge_at: Option<usize>, xprop: bool) {
         let (mut toggles, mut known, mut unknown) = (0, 0, 0);
         let mut before = Vec::new();
         for cycle in 0..300 {
-            if merge_at == Some(cycle) {
-                let groups = random_groups(&mut rng, pair.model.plan().chunk_ranges.len());
-                pair.model.merge_chunks(&groups);
-                assert_eq!(pair.model.plan().chunk_ranges.len(), groups.len());
-            }
+            before_cycle(&mut pair, &mut rng, cycle);
             // Quiet spells test that idle logic is skipped safely.
             if cycle % 50 < 25 {
                 for _ in 0..rng.gen_range(1..8) {
@@ -332,7 +434,7 @@ fn compare_with_interpreter(merge_at: Option<usize>, xprop: bool) {
                     inputs_x[rng.gen_range(0..2)] ^= 1 << rng.gen_range(0..32);
                 }
             }
-            let when = format!("seed {seed}, cycle {cycle}, merged at {merge_at:?}");
+            let when = format!("seed {seed}, cycle {cycle}, {what}");
             let outputs = pair.step(&inputs, &inputs_x, &when);
             unknown += outputs.iter().filter(|(_, bit)| bit.1).count();
             known += outputs.iter().filter(|(_, bit)| !bit.1).count();
@@ -345,6 +447,36 @@ fn compare_with_interpreter(merge_at: Option<usize>, xprop: bool) {
             "{known} {unknown}"
         );
     }
+}
+
+/// Move running designs to several models and back, in busy and quiet spells. The parts
+/// are the partitioner's or random. In a random division, other parts read nearly every
+/// flop.
+#[test]
+fn a_running_design_divides_and_joins() {
+    let cases: Vec<(usize, bool)> = (1..=4)
+        .flat_map(|parts| [(parts, false), (parts, true)])
+        .collect();
+    cases.into_par_iter().for_each(|(parts, xprop)| {
+        compare(xprop, &format!("{parts} parts"), |pair, rng, cycle| {
+            let endpoints = pair.aig.num_endpoint_groups();
+            let owners = match cycle {
+                0 | 190 => (0..endpoints).map(|_| rng.gen_range(0..parts)).collect(),
+                110 => assign(pair.aig, pair.model.profile().unwrap(), parts),
+                60 | 140 => return pair.join(),
+                _ => return,
+            };
+            pair.divide(&owners);
+            let division = &pair.division.as_ref().unwrap().0;
+            assert_eq!(division.parts.len(), parts);
+            let rams = division.parts.iter().map(|p| p.model.plan().rams.len());
+            assert_eq!(rams.sum::<usize>(), pair.aig.srams.len());
+            if cycle != 110 {
+                let reads = |p: usize| (0..parts).filter(|&o| division.parts[p].reads(o)).count();
+                assert!((0..parts).all(|p| reads(p) == parts - 1));
+            }
+        });
+    });
 }
 
 #[test]

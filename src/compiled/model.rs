@@ -3,9 +3,9 @@
 
 use super::codegen::{self, Code};
 use super::lanes;
-use super::merge::{self, Profile};
-use super::plan::{Plan, Ram, SlotIv, StateWord, NONE};
-use crate::aig::{DriverType, AIG};
+use super::merge::{self, Merge, Profile};
+use super::plan::{Plan, Program, Ram, SlotIv, StateWord, NONE};
+use crate::aig::{DriverType, RAMBlock, AIG, DFF};
 use crate::aigpdk::AIGPDK_SRAM_SIZE;
 use crate::flatten::FlattenedScriptV1;
 use crate::sim::violations::changed_bits;
@@ -52,6 +52,12 @@ pub struct Model {
     commits: Vec<bool>,
     /// RAMs read on this edge.
     reads: Vec<Read>,
+    /// The words of [`Plan::published`], each with its X bits, after the last step.
+    published: Vec<(u64, u64)>,
+    /// Which of them the last step changed.
+    published_changes: Vec<u32>,
+    /// The flops and RAM outputs that this model computes: aigpin and slot.
+    state_slots: Vec<(u32, u32)>,
     /// Only in a run with X.
     x: Option<Box<XState>>,
     /// Counts what runs, until busy neighbours are merged.
@@ -63,6 +69,40 @@ struct Read {
     /// Without data, the outputs keep their values and only become X.
     data: Option<u32>,
     x: u32,
+}
+
+/// The flops, RAM outputs and RAM contents of a design between two steps, to move them
+/// from one model to another.
+pub struct DesignState {
+    /// Each flop's and RAM output's lanes, by aigpin.
+    signals: Vec<u64>,
+    /// As [`Model::memory`] and [`Model::memory_x`].
+    memory: Vec<u32>,
+    memory_x: Vec<u32>,
+}
+
+/// Marks a pin that no model has saved. No signal has this in its lanes.
+const UNSAVED: u64 = 1;
+
+/// The pins that change when flops and RAMs commit.
+pub(super) fn state_pins<'a>(
+    dffs: impl Iterator<Item = &'a DFF> + 'a,
+    srams: impl Iterator<Item = &'a RAMBlock> + 'a,
+) -> impl Iterator<Item = usize> + 'a {
+    let data = srams.flat_map(|ram| ram.port_r_rd_data);
+    let connected = data.filter(|&pin| pin != 0 && pin != usize::MAX);
+    dffs.map(|flop| flop.q).chain(connected)
+}
+
+impl DesignState {
+    pub fn new(aig: &AIG, xprop: bool) -> Self {
+        let words = aig.srams.len() * AIGPDK_SRAM_SIZE;
+        Self {
+            signals: vec![UNSAVED; aig.drivers.len()],
+            memory: vec![0; words],
+            memory_x: vec![0; if xprop { words } else { 0 }],
+        }
+    }
 }
 
 impl Model {
@@ -77,18 +117,36 @@ impl Model {
             false => Vec::new(),
         };
         let (plan, program) = Plan::new(aig, script, x_capable);
-        let code = codegen::compile(&program);
+        let mut model = Self::from_plan(aig, script, plan, &program);
+        model.profile = Some(Box::new(Profile::new(program)));
+        model
+    }
+
+    /// Compile a plan of `aig` that is final, so nothing counts what runs.
+    pub(super) fn from_plan(
+        aig: &AIG,
+        script: &FlattenedScriptV1,
+        plan: Plan,
+        program: &Program,
+    ) -> Self {
+        let xprop = script.xprop_enabled;
+        let code = codegen::compile(program);
         assert_eq!(code.functions().len(), plan.chunk_ranges.len());
         let mut state = vec![0; plan.num_slots];
-        for (pin, _) in program.x_capable.iter().enumerate().filter(|(_, &x)| x) {
-            if matches!(aig.drivers[pin], DriverType::DFF(_) | DriverType::SRAM(_)) {
-                let slot = program.slot_of[pin];
-                // A flop with both Q and Q_N connected leaves a pin without a slot.
-                if slot != NONE {
+        for (pin, driver) in aig.drivers.iter().enumerate() {
+            let slot = program.slot_of[pin];
+            // A flop with both Q and Q_N connected leaves a pin without a slot.
+            if slot != NONE && matches!(driver, DriverType::DFF(_) | DriverType::SRAM(_)) {
+                if xprop && program.x_capable[pin] {
                     state[slot as usize] = lanes::signal(false, true);
                 }
             }
         }
+        // An opaque RAM can have output pins that aren't in its read data. They have a slot
+        // and stay 0, so no model computes them.
+        let state_slots = state_pins(aig.dffs.values(), aig.srams.values())
+            .map(|pin| (pin as u32, program.slot_of[pin]))
+            .collect();
         let x = xprop.then(|| {
             Box::new(XState {
                 watched: gather_words(&state, &plan.watched, read_x),
@@ -103,6 +161,9 @@ impl Model {
         Model {
             watched: gather_words(&state, &plan.watched, read_bit),
             changes: Vec::new(),
+            published: gather_published(&state, &plan),
+            published_changes: Vec::new(),
+            state_slots,
             state,
             next: vec![0; plan.num_flops],
             wake: vec![u64::MAX; plan.num_wakes.div_ceil(8)],
@@ -114,7 +175,7 @@ impl Model {
             commits: vec![false; plan.domains.len()],
             reads: Vec::new(),
             x,
-            profile: Some(Box::new(Profile::new(program))),
+            profile: None,
             plan,
             code,
         }
@@ -151,8 +212,16 @@ impl Model {
         (&mut self.memory, x)
     }
 
-    /// Take the inputs from a state-buffer snapshot, then evaluate.
+    /// Take the inputs from a state-buffer snapshot, then evaluate. Merges busy chunks
+    /// when that is worthwhile.
     pub fn step(&mut self, snapshot: &[u32]) {
+        if let Some(merge) = self.evaluate(snapshot) {
+            self.merge_chunks(&merge.groups);
+        }
+    }
+
+    /// As [`step`](Self::step), but if it's time to merge chunks, leave that to the caller.
+    pub(super) fn evaluate(&mut self, snapshot: &[u32]) -> Option<Merge> {
         self.set_inputs(snapshot);
         self.run_chunks();
         // The enables and outputs show the design before the edge, so read them
@@ -169,9 +238,8 @@ impl Model {
         self.run_rams();
         self.commit_flops();
         self.compare_watched();
-        if let Some(groups) = self.profile.as_mut().and_then(|p| p.end_step()) {
-            self.merge_chunks(&groups);
-        }
+        self.compare_published();
+        self.profile.as_mut()?.end_step()
     }
 
     /// Make each of `groups` one chunk. Call this once, between two steps.
@@ -181,11 +249,7 @@ impl Model {
         let (steps, mut program) = (profile.steps(), profile.program);
         let old_chunks = program.chunks.len();
         merge::merge(&mut self.plan, &mut program, groups);
-        // Run everything in the next step, as at power-up. That computes every flop's
-        // next value again, including those that wait for their domain's enable.
-        self.wake = vec![u64::MAX; self.plan.num_wakes.div_ceil(8)];
-        self.waiting.iter_mut().for_each(Vec::clear);
-        self.pending = vec![false; self.plan.ranges.len()];
+        self.wake_everything();
         if let Some(x) = &mut self.x {
             x.domain_ranges = domain_ranges(&self.plan);
         }
@@ -197,6 +261,86 @@ impl Model {
             steps,
             start.elapsed().as_secs_f64()
         );
+    }
+
+    /// Run everything in the next step, as at power-up. That computes every flop's
+    /// next value again, including those that wait for their domain's enable.
+    fn wake_everything(&mut self) {
+        self.wake = vec![u64::MAX; self.plan.num_wakes.div_ceil(8)];
+        self.waiting.iter_mut().for_each(Vec::clear);
+        self.pending = vec![false; self.plan.ranges.len()];
+    }
+
+    /// What has run so far, until busy chunks merge.
+    pub(super) fn profile(&self) -> Option<&Profile> {
+        self.profile.as_deref()
+    }
+
+    /// Copy the flops, RAM outputs and RAMs that this model computes. `rams` says which
+    /// of the design's RAMs each of its own is.
+    pub(super) fn save(&self, to: &mut DesignState, rams: &[usize]) {
+        assert_eq!(rams.len(), self.plan.rams.len());
+        for &(pin, slot) in &self.state_slots {
+            let old = std::mem::replace(&mut to.signals[pin as usize], self.state[slot as usize]);
+            assert_eq!(old, UNSAVED, "two models compute aigpin {pin}");
+        }
+        copy_rams(&self.memory, own_rams(rams), &mut to.memory);
+        if let Some(x) = &self.x {
+            copy_rams(&x.memory, own_rams(rams), &mut to.memory_x);
+        }
+    }
+
+    /// Take over a design between two steps. `rams` is as in [`save`](Self::save), and
+    /// `imported` are the pins and slots of the state that other models compute.
+    pub(super) fn load(&mut self, from: &DesignState, rams: &[usize], imported: &[(u32, u32)]) {
+        assert_eq!(rams.len(), self.plan.rams.len());
+        for &(pin, slot) in self.state_slots.iter().chain(imported) {
+            let signal = from.signals[pin as usize];
+            assert_ne!(signal, UNSAVED, "no model computed aigpin {pin}");
+            self.state[slot as usize] = signal;
+        }
+        let places = || own_rams(rams).map(|(own, design)| (design, own));
+        copy_rams(&from.memory, places(), &mut self.memory);
+        self.watched = gather_words(&self.state, &self.plan.watched, read_bit);
+        if let Some(x) = &mut self.x {
+            copy_rams(&from.memory_x, places(), &mut x.memory);
+            x.watched = gather_words(&self.state, &self.plan.watched, read_x);
+        }
+        self.published = gather_published(&self.state, &self.plan);
+        self.wake_everything();
+    }
+
+    /// Change a slot that another model computes.
+    pub(super) fn set_imported(&mut self, slot: u32, value: bool, x: bool) {
+        let signal = lanes::signal(value, x);
+        set_slot(&self.plan, &mut self.state, &mut self.wake, slot, signal);
+    }
+
+    /// The words of [`Plan::published`], each with its X bits.
+    pub(super) fn published(&self) -> &[(u64, u64)] {
+        &self.published
+    }
+
+    /// Which words of [`published`](Self::published) the last step changed.
+    pub(super) fn published_changes(&self) -> &[u32] {
+        &self.published_changes
+    }
+
+    /// The words of a state-buffer snapshot that [`record`](Self::record) gives.
+    pub(super) fn recorded_words(&self) -> Vec<usize> {
+        let words = || (self.plan.outputs.iter().chain(&self.plan.watched)).map(|w| w.word);
+        let x = (self.x.iter()).flat_map(|x| words().map(move |word| x.half + word));
+        words().chain(x).collect()
+    }
+
+    /// Add the outputs, and the watched flops and RAM outputs, to the end of `record`.
+    pub(super) fn record(&self, record: &mut Vec<u32>) {
+        record.extend_from_slice(&self.outputs);
+        record.extend_from_slice(&self.watched);
+        if let Some(x) = &self.x {
+            record.extend_from_slice(&x.outputs);
+            record.extend_from_slice(&x.watched);
+        }
     }
 
     /// The watched flops and RAM outputs that the last step changed: a word of the
@@ -301,6 +445,18 @@ impl Model {
             let changed = changed_bits((old, old_x), (new, new_x));
             if changed != 0 {
                 self.changes.push((*word as u32, changed));
+            }
+        }
+    }
+
+    fn compare_published(&mut self) {
+        self.published_changes.clear();
+        for (w, slots) in self.plan.published.iter().enumerate() {
+            if clear_wake(&mut self.wake, self.plan.publish_wake_base + w) {
+                let new = gather_word(&self.state, slots);
+                if std::mem::replace(&mut self.published[w], new) != new {
+                    self.published_changes.push(w as u32);
+                }
             }
         }
     }
@@ -453,6 +609,35 @@ fn gather_words(state: &[u64], words: &[StateWord], read: fn(&[u64], SlotIv) -> 
         .iter()
         .map(|word| gather_bits(state, &word.bits, read))
         .collect()
+}
+
+/// The values and the X bits of up to 64 slots.
+fn gather_word(state: &[u64], slots: &[u32]) -> (u64, u64) {
+    slots.iter().rev().fold((0, 0), |(values, x), &slot| {
+        let lanes = state[slot as usize];
+        (
+            values << 1 | lanes::value(lanes) as u64,
+            x << 1 | lanes::is_x(lanes) as u64,
+        )
+    })
+}
+
+fn gather_published(state: &[u64], plan: &Plan) -> Vec<(u64, u64)> {
+    let words = plan.published.iter();
+    words.map(|slots| gather_word(state, slots)).collect()
+}
+
+/// Pairs of a model's own RAM and the design's.
+fn own_rams(rams: &[usize]) -> impl Iterator<Item = (usize, usize)> + '_ {
+    rams.iter().copied().enumerate()
+}
+
+/// Copy whole RAMs. `pairs` are the RAM's places in `from` and `to`.
+fn copy_rams(from: &[u32], pairs: impl Iterator<Item = (usize, usize)>, to: &mut [u32]) {
+    let words = |ram: usize| ram * AIGPDK_SRAM_SIZE..(ram + 1) * AIGPDK_SRAM_SIZE;
+    for (source, target) in pairs {
+        to[words(target)].copy_from_slice(&from[words(source)]);
+    }
 }
 
 /// Copy words to their places in a snapshot. `x` has their X bits, and where those start.
