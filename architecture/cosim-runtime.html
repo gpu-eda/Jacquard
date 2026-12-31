@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-6f8583d4.js";
+            window.path_to_searchindex_js = "../searchindex-30b1e032.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-708c52e5.js"></script>
@@ -360,7 +360,7 @@ Throughput is not its job.</li>
 Flops and RAMs live in the compiled model, so its state buffer holds only the inputs and the nets
 that something outside the design reads. It needs no edge skipping, because an edge that changes
 nothing wakes no logic. A model-driven clock costs it nothing extra, where a GPU makes a round trip
-on every edge. It refuses X-propagation, timing, checkpoints and <code>reg_init</code>.</li>
+on every edge. It refuses timing, checkpoints and <code>reg_init</code>.</li>
 <li><strong>MetalBackend</strong> — runs a batch in one command buffer with GPU peripherals
 inside it. Unified memory makes the pin drives zero-copy: the CPU’s write to
 an edge’s ops <em>is</em> the upload.</li>

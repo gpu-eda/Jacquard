@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-6f8583d4.js";
+            window.path_to_searchindex_js = "searchindex-30b1e032.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-708c52e5.js"></script>
@@ -602,7 +602,7 @@ argument, <code>1</code>, is <code>NUM_BLOCKS</code> — always <code>1</code> f
 your GPU’s SM/CU count.</p>
 <p><strong>No GPU?</strong> Build without a GPU feature (<code>cargo build -r --bin jacquard</code>) and replace the <code>1</code> with
 <code>--backend cpu</code>. This compiles the design to machine code and runs it on one CPU thread. It’s often
-the faster choice for a small or mostly idle design. It doesn’t support X-propagation or timing yet.</p>
+the faster choice for a small or mostly idle design. It doesn’t support timing yet.</p>
 <hr>
 <h2 id="tier-2--a-reactive-testbench-cosim"><a class="header" href="#tier-2--a-reactive-testbench-cosim">Tier 2 — A reactive testbench (<code>cosim</code>)</a></h2>
 <p><code>jacquard sim</code> drives the design from a <em>fixed</em> input waveform. Real testbenches
@@ -6479,11 +6479,16 @@ small, so that they can still be skipped.</li>
 logic, so an idle clock edge is cheap.</li>
 <li><strong>Code.</strong> <code>codegen.rs</code> compiles each chunk with Cranelift, in parallel. <code>plan.rs</code> knows nothing about
 Cranelift, so another code generator could be added.</li>
+<li><strong>X.</strong> A signal fills a 64-bit word. With <code>--xprop</code> the word has three lanes, described in <code>lanes.rs</code>: whether the
+signal can be 1, its value, and whether it’s surely 1. An AND gate is still one AND instruction. An inversion also
+reverses the bytes, which swaps the outer lanes. The state doesn’t grow, and a change of value or of X wakes the
+same logic. Pins that can never be X skip the swap.</li>
 </ul>
-<p>It runs on one thread, in two states, without timing checks. Tests compare it with a plain AIG
-interpreter on random designs, and CI compares its VCDs with each GPU backend’s. <a href="#backends">Cosim runtime</a> covers its
+<p>It runs on one thread, without timing checks. Tests compare it with a plain AIG
+interpreter on random designs, with and without X, and CI compares its VCDs with each GPU backend’s. <a href="#backends">Cosim runtime</a> covers its
 part in cosim. A flop whose data
-input is constant 1 reads 1 after its first enabled edge, where the GPU script holds it at 0.</p>
+input is constant 1 reads 1 after its first enabled edge, and X before it with <code>--xprop</code>. The GPU script holds it
+at a known 0.</p>
 <h2 id="selective-x-propagation"><a class="header" href="#selective-x-propagation">Selective X-propagation</a></h2>
 <p>By default the engine is two-state: uninitialised DFF and SRAM outputs resolve to 0,
 which hides init bugs and causes false mismatches against four-state RTL simulators.
@@ -6742,7 +6747,7 @@ Throughput is not its job.</li>
 Flops and RAMs live in the compiled model, so its state buffer holds only the inputs and the nets
 that something outside the design reads. It needs no edge skipping, because an edge that changes
 nothing wakes no logic. A model-driven clock costs it nothing extra, where a GPU makes a round trip
-on every edge. It refuses X-propagation, timing, checkpoints and <code>reg_init</code>.</li>
+on every edge. It refuses timing, checkpoints and <code>reg_init</code>.</li>
 <li><strong>MetalBackend</strong> — runs a batch in one command buffer with GPU peripherals
 inside it. Unified memory makes the pin drives zero-copy: the CPU’s write to
 an edge’s ops <em>is</em> the upload.</li>
@@ -16427,6 +16432,25 @@ small today (<a href="https://github.com/gpu-eda/Jacquard/issues/281">#281</a>),
 the right values against OpenSTA.</p>
 </li>
 </ul>
+<p><strong>X is done</strong> (2026-12-31). A value and its X share one word, so the state doesn’t grow and most gates stay one
+instruction. The code is in <code>src/compiled/lanes.rs</code>. Values and X match <code>--xprop</code> on Metal for every design that
+<code>sim_backend_check.sh</code> and <code>cosim_backend_check.sh</code> run, and for 3,000 edges of <code>fft</code>, 6,000 of <code>sha256</code> and 4,000 of
+Rocket. The cost, in µs per edge on an idle M2, median of three runs:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>Without X</th><th>With X</th><th>Ratio</th><th>Ratio in the spike</th></tr>
+</thead>
+<tbody>
+<tr><td>Rocket</td><td>1.9</td><td>2.2</td><td>1.2</td><td>2.8</td></tr>
+<tr><td><code>fft</code></td><td>32</td><td>42</td><td>1.3</td><td>not run</td></tr>
+<tr><td>C64</td><td>0.92</td><td>1.33</td><td>1.5</td><td>4.0</td></tr>
+<tr><td><code>sha256</code></td><td>4.9</td><td>7.7</td><td>1.6</td><td>not run</td></tr>
+</tbody>
+</table>
+</div>
+<p>The spike kept X in a second word, and needed several instructions for each gate. A run without <code>--xprop</code> is as fast as
+before.</p>
 <p><strong>Exit:</strong> X-masks identical to <code>--xprop</code>; violations identical to the corrected kernel; the cost of
 each on the C64 recorded here.</p>
 <h3 id="phase-4--busy-designs"><a class="header" href="#phase-4--busy-designs">Phase 4 — busy designs</a></h3>

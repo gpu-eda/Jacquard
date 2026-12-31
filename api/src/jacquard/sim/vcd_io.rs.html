@@ -1501,7 +1501,7 @@
 <a href=#1501 id=1501 data-nosnippet>1501</a>        <span class="kw">let </span>pins = <span class="kw">crate</span>::aigpdk::AIGPDKLeafPins();
 <a href=#1502 id=1502 data-nosnippet>1502</a>        <span class="kw">let </span>netlistdb = NetlistDB::from_sverilog_source(<span class="kw-2">&amp;</span>source, <span class="prelude-val">None</span>, <span class="kw-2">&amp;</span>pins).unwrap();
 <a href=#1503 id=1503 data-nosnippet>1503</a>        <span class="kw">let </span>aig = AIG::from_netlistdb(<span class="kw-2">&amp;</span>netlistdb);
-<a href=#1504 id=1504 data-nosnippet>1504</a>        <span class="kw">let </span>script = FlattenedScriptV1::io_only(<span class="kw-2">&amp;</span>aig, (<span class="number">1</span>..=aig.num_aigpins).collect());
+<a href=#1504 id=1504 data-nosnippet>1504</a>        <span class="kw">let </span>script = FlattenedScriptV1::io_only(<span class="kw-2">&amp;</span>aig, (<span class="number">1</span>..=aig.num_aigpins).collect(), <span class="bool-val">false</span>);
 <a href=#1505 id=1505 data-nosnippet>1505</a>
 <a href=#1506 id=1506 data-nosnippet>1506</a>        <span class="kw">let </span>header = <span class="macro">format!</span>(
 <a href=#1507 id=1507 data-nosnippet>1507</a>            <span class="string">"$timescale 1ps $end\n$scope module top $end\n$var wire 1 ! clk $end\n{vars}\n\

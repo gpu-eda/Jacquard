@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-6f8583d4.js";
+            window.path_to_searchindex_js = "../searchindex-30b1e032.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-708c52e5.js"></script>
@@ -456,11 +456,16 @@ small, so that they can still be skipped.</li>
 logic, so an idle clock edge is cheap.</li>
 <li><strong>Code.</strong> <code>codegen.rs</code> compiles each chunk with Cranelift, in parallel. <code>plan.rs</code> knows nothing about
 Cranelift, so another code generator could be added.</li>
+<li><strong>X.</strong> A signal fills a 64-bit word. With <code>--xprop</code> the word has three lanes, described in <code>lanes.rs</code>: whether the
+signal can be 1, its value, and whether it’s surely 1. An AND gate is still one AND instruction. An inversion also
+reverses the bytes, which swaps the outer lanes. The state doesn’t grow, and a change of value or of X wakes the
+same logic. Pins that can never be X skip the swap.</li>
 </ul>
-<p>It runs on one thread, in two states, without timing checks. Tests compare it with a plain AIG
-interpreter on random designs, and CI compares its VCDs with each GPU backend’s. <a href="cosim-runtime.html#backends">Cosim runtime</a> covers its
+<p>It runs on one thread, without timing checks. Tests compare it with a plain AIG
+interpreter on random designs, with and without X, and CI compares its VCDs with each GPU backend’s. <a href="cosim-runtime.html#backends">Cosim runtime</a> covers its
 part in cosim. A flop whose data
-input is constant 1 reads 1 after its first enabled edge, where the GPU script holds it at 0.</p>
+input is constant 1 reads 1 after its first enabled edge, and X before it with <code>--xprop</code>. The GPU script holds it
+at a known 0.</p>
 <h2 id="selective-x-propagation"><a class="header" href="#selective-x-propagation">Selective X-propagation</a></h2>
 <p>By default the engine is two-state: uninitialised DFF and SRAM outputs resolve to 0,
 which hides init bugs and causes false mismatches against four-state RTL simulators.

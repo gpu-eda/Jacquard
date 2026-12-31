@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-6f8583d4.js";
+            window.path_to_searchindex_js = "searchindex-30b1e032.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-708c52e5.js"></script>
@@ -225,7 +225,7 @@ argument, <code>1</code>, is <code>NUM_BLOCKS</code> — always <code>1</code> f
 your GPU’s SM/CU count.</p>
 <p><strong>No GPU?</strong> Build without a GPU feature (<code>cargo build -r --bin jacquard</code>) and replace the <code>1</code> with
 <code>--backend cpu</code>. This compiles the design to machine code and runs it on one CPU thread. It’s often
-the faster choice for a small or mostly idle design. It doesn’t support X-propagation or timing yet.</p>
+the faster choice for a small or mostly idle design. It doesn’t support timing yet.</p>
 <hr>
 <h2 id="tier-2--a-reactive-testbench-cosim"><a class="header" href="#tier-2--a-reactive-testbench-cosim">Tier 2 — A reactive testbench (<code>cosim</code>)</a></h2>
 <p><code>jacquard sim</code> drives the design from a <em>fixed</em> input waveform. Real testbenches
