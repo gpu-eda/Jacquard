@@ -25,7 +25,9 @@ use crate::aig::AIG;
 use crate::liberty_parser::{CellTiming, TimingLibrary};
 use crate::timing_report::ViolationKind;
 
+mod clocks;
 mod value_check;
+pub use clocks::{ClockTree, Clocking, Relation};
 use value_check::Cones;
 pub use value_check::{States, ValueCheck};
 
