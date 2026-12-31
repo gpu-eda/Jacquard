@@ -1,6 +1,6 @@
 # Timing reports in cosim
 
-**Status:** Proposed. Depends on [Decision 0035](../architecture/decisions/0035-cosim-violations-on-the-host.md) and
+**Status:** Active. Approved on 2026-12-31, with [Decision 0035](../architecture/decisions/0035-cosim-violations-on-the-host.md) and
 [Decision 0036](../architecture/decisions/0036-slack-per-clock-pair.md).
 
 **Goal:** `cosim --timing-report` and `--timing-summary` on every backend, with the same meaning as in `sim`. This closes

@@ -1,6 +1,6 @@
 # Decision 0035 — Cosim finds timing violations on the host
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Current architecture:** [Timing correctness](../timing-correctness.md), [Cosim runtime](../cosim-runtime.md).
 
