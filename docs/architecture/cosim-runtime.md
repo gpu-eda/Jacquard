@@ -71,6 +71,25 @@ state_prep            apply clock, GPIO, JTAG pin drives via BitOps
 CPU-side peripheral models run *between* batches of edges, not within them, so
 they see the design's output state only at batch boundaries.
 
+## State: two copies, not a history
+
+`sim` and `cosim` run the same kernels, but keep state differently, because of where their inputs come from.
+
+| | `sim` | `cosim` |
+|---|---|---|
+| Inputs | A VCD, known before the run | Models that respond to the design's outputs |
+| State kept | One copy for each clock edge of the run | Two copies: before and after the current edge |
+| Length of a run | Limited by the VCD and by memory | Open-ended |
+
+`sim` sets aside the whole history first and fills in the inputs. Each edge reads one copy and writes the next, so afterwards the
+host can look at any edge. In `cosim` an edge's inputs don't exist until the edge before it has run, and runs can be long: with
+1 KB of state, 10 million edges would need 10 GB. So each edge overwrites the last one's copies.
+
+Anything in `cosim` that needs the state at every edge has to ask for it. The output VCD and signal streams do: the backend then
+records both copies after each edge, for one batch at a time ([ring buffers](#gpucpu-ring-buffers)). The value check for timing
+reports looks back over several edges, which is why `cosim` has no violation reports yet
+([#247](https://github.com/gpu-eda/Jacquard/issues/247)).
+
 ## Batch dispatch
 
 Consecutive scheduler edges are grouped into **batches** of up to
