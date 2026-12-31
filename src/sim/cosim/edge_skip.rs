@@ -453,6 +453,7 @@ mod tests {
             corner: None,
             timed: false,
             derived_clock_nets,
+            testbench: None,
         })
     }
 

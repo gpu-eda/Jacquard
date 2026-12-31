@@ -785,6 +785,7 @@ fn cmd_sim(args: SimArgs) {
         timed: args.timed,
         // Derived clocks are declared in a cosim config, which `sim` doesn't take.
         derived_clock_nets: Vec::new(),
+        testbench: None,
     };
 
     #[allow(unused_mut)]
@@ -1930,6 +1931,7 @@ fn cmd_dump_paths(args: DumpPathsArgs) {
         // dump-paths is static timing analysis; no reactive scheduler, so no
         // derived-clock cut.
         derived_clock_nets: Vec::new(),
+        testbench: None,
     };
 
     let mut design = setup::load_design(&design_args);
@@ -2210,6 +2212,7 @@ fn cmd_cosim(args: CosimArgs) {
             corner: None,
             timed: false,
             derived_clock_nets,
+            testbench: Some(config.clone()),
         };
 
         let mut design = if on_cpu {
@@ -2229,16 +2232,8 @@ fn cmd_cosim(args: CosimArgs) {
             if args.gpu_profile {
                 refuse("don't work with --gpu-profile");
             }
-            let slack_period = timing.clock_period_ps;
-            match config.one_clock_period() {
-                Ok(period) if period == slack_period => {}
-                Ok(period) => refuse(&format!(
-                    "need slacks for the clocks' period of {period} ps, not {slack_period} ps"
-                )),
-                Err(e) => refuse(&format!("need a single clock period: {e}")),
-            }
-            let source = args.timing_ir.as_deref();
-            (args.report).config(&args.netlist_verilog, &args.config, source, slack_period)
+            let (source, period_ps) = (args.timing_ir.as_deref(), timing.clock_period_ps);
+            (args.report).config(&args.netlist_verilog, &args.config, source, period_ps)
         });
 
         let opts = CosimOpts {

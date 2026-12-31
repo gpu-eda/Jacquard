@@ -9,6 +9,7 @@
 //! - [`vcd_io`] — VCD input parsing and output writing utilities
 //! - [`setup`] — Design loading pipeline (netlist → AIG → script)
 
+pub mod clocking;
 pub mod cosim;
 pub mod cpu_reference;
 pub mod input_stim;
