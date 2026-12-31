@@ -44,7 +44,7 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 - `CompiledBackend` copies its flops into the snapshots with `write_watched`, if `record_flops` was called.
 - The exit checks are done, with results in the plan. For the SoC, use a timing file with a propagated clock, as
   `scripts/ci/opensta_slack_check.sh` makes. CI's `mcu-soc-jtir` has none, and gives thousands of false hold reports.
-- Reviewed, in #313, which passed CI on every backend. Once #311 is in, rebase it onto `main` (`--onto`, from the old #311 head `18f63a5e`), then this branch.
+- Merged in #313, on 2026-12-31.
 
 **Starting Phase 2 of #247** (branch `feat/clock-pair-slack`, on top of #313). From reading the code, nothing is written yet:
 
@@ -70,12 +70,9 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 - Last, drop `one_clock_period` from `cosim`, and do the plan's exit checks. The C64 needs a timing file whose SDC defines
   the 32 MHz clock.
 
-**Active Rocket benchmark.** Rob asked (2026-12-31) for CI's Rocket benchmark to run real code. An agent is looking into it, on the
-local branch `bench/rocket-active` in a worktree of its own. It doesn't push. A new dependency or dataset needs Rob's approval.
-- `tests/derived_clock_crossing` has four clocks to test with: 15,625 ps, two divided by 2 (`clkdiv`, `clkdiv_n`) and one by 4.
-- Periods and phases are only known in `cosim/mod.rs`, after the timing is loaded. `PathTiming` has to get them earlier, or
-  work out slacks later.
-- `applies` and `Endpoint` use the one period too, and the value check's window goes by the capturing clock's edges only.
+**Active Rocket benchmark.** #314 (branch `bench/rocket-active`) adds Rocket running Dhrystone to CI's speed job. On an idle M2 the CPU
+backend takes 71 µs per cycle, against 1.9 idle, and Metal 130 either way. Merge it if the speed job stays well under its 30-minute
+limit. If not, drop Dhrystone's GPU runs. Rob hasn't said yet whether Phase 4 of the CPU backend plan should profile this before `sha256`.
 
 **Timing on the CPU backend** is described in `docs/architecture/simulation-engine.md`, with its results in the plan. It can
 still differ from the GPU in three ways:
