@@ -149,7 +149,6 @@ impl CosimArgs {
     /// As [`SimArgs::refuse_unsupported_on_cpu`].
     fn refuse_unsupported_on_cpu(&self, config: &jacquard::testbench::TestbenchConfig) {
         refuse_on_cpu(&[
-            (self.xprop, "--xprop"),
             (self.timing_ir.is_some(), "--timing-ir"),
             (self.checkpoint_out.is_some(), "--checkpoint-out"),
             (self.restore.is_some(), "--restore"),
@@ -166,7 +165,6 @@ impl SimArgs {
     /// Ignoring one would make a run look checked when it wasn't.
     fn refuse_unsupported_on_cpu(&self) {
         refuse_on_cpu(&[
-            (self.xprop, "--xprop"),
             (self.timed, "--timed"),
             (self.sdf.is_some(), "--sdf"),
             (self.timing_ir.is_some(), "--timing-ir"),
@@ -218,7 +216,7 @@ struct SimArgs {
     num_blocks: Option<usize>,
 
     /// Where to simulate. `cpu` compiles the design to machine code and runs on one
-    /// thread, which suits small or mostly idle designs. It doesn't support `--xprop`,
+    /// thread, which suits small or mostly idle designs. It doesn't support
     /// `--timed` or the timing checks yet.
     #[clap(long, value_enum, default_value_t = SimBackend::Gpu)]
     backend: SimBackend,
@@ -407,7 +405,7 @@ struct CosimArgs {
     config: PathBuf,
 
     /// Where to simulate. `cpu` compiles the design to machine code and runs on one
-    /// thread, which suits small or mostly idle designs. It doesn't support `--xprop`,
+    /// thread, which suits small or mostly idle designs. It doesn't support
     /// timing or checkpoints yet.
     #[clap(long, value_enum, default_value_t = SimBackend::Gpu)]
     backend: SimBackend,
@@ -948,7 +946,13 @@ fn cmd_sim(args: SimArgs) {
         if args.enable_timing {
             run_timing_analysis(&mut design.aig, &design.netlistdb, &args);
         }
-        vcd_io::write_output_vcd(&mut writer, &output_mapping, &offsets_timestamps, &states);
+        write_untimed_output(
+            &mut writer,
+            &output_mapping,
+            &offsets_timestamps,
+            &design.script,
+            &states,
+        );
         return;
     }
 
@@ -1051,20 +1055,42 @@ fn cmd_sim(args: SimArgs) {
             xmasks,
             header.timescale,
         );
-    } else if design.script.xprop_enabled {
-        let rio = design.script.reg_io_state_size as usize;
-        let (values, xmasks) = vcd_io::split_xprop_states(&gpu_states[..], rio);
-        vcd_io::write_output_vcd_xprop(
+    } else {
+        write_untimed_output(
             &mut writer,
             &output_mapping,
             &offsets_timestamps,
+            &design.script,
+            &gpu_states[..],
+        );
+    }
+}
+
+/// Write the output VCD of a run without `--timed`. With `--xprop`, also say when the
+/// outputs stopped being X.
+fn write_untimed_output(
+    writer: &mut vcd_ng::Writer<std::io::BufWriter<std::fs::File>>,
+    output_mapping: &jacquard::sim::vcd_io::OutputVCDMapping,
+    offsets_timestamps: &[(usize, u64)],
+    script: &jacquard::flatten::FlattenedScriptV1,
+    states: &[u32],
+) {
+    use jacquard::sim::vcd_io;
+
+    if script.xprop_enabled {
+        let rio = script.reg_io_state_size as usize;
+        let (values, xmasks) = vcd_io::split_xprop_states(states, rio);
+        vcd_io::write_output_vcd_xprop(
+            writer,
+            output_mapping,
+            offsets_timestamps,
             &values,
             &xmasks,
         );
 
         // X-propagation report: count X bits at primary outputs
-        let eff = design.script.effective_state_size() as usize;
-        let num_snapshots = gpu_states.len() / eff;
+        let eff = script.effective_state_size() as usize;
+        let num_snapshots = states.len() / eff;
         let mut first_x_free_cycle: Option<usize> = None;
         for snap_i in 1..num_snapshots {
             let xmask_base = snap_i * eff + rio;
@@ -1073,7 +1099,7 @@ fn cmd_sim(args: SimArgs) {
                 if pos == u32::MAX {
                     continue;
                 }
-                let x = gpu_states[xmask_base + (pos >> 5) as usize] >> (pos & 31) & 1;
+                let x = states[xmask_base + (pos >> 5) as usize] >> (pos & 31) & 1;
                 if x != 0 {
                     has_x = true;
                     break;
@@ -1092,12 +1118,7 @@ fn cmd_sim(args: SimArgs) {
             );
         }
     } else {
-        vcd_io::write_output_vcd(
-            &mut writer,
-            &output_mapping,
-            &offsets_timestamps,
-            &gpu_states[..],
-        );
+        vcd_io::write_output_vcd(writer, output_mapping, offsets_timestamps, states);
     }
 }
 
@@ -1326,7 +1347,8 @@ fn sim_cpu(
 ) -> Vec<u32> {
     let script = &design.script;
     let start = std::time::Instant::now();
-    let mut model = jacquard::compiled::Model::new(&design.aig, script);
+    // `sim` takes every input from the VCD, so no input is X.
+    let mut model = jacquard::compiled::Model::new(&design.aig, script, false);
     let plan = model.plan();
     clilog::info!(
         "Compiled {} gates, {} flops and {} RAMs into {} chunks with {} clock domains in {:.2} s",
@@ -1338,7 +1360,10 @@ fn sim_cpu(
         start.elapsed().as_secs_f64()
     );
 
-    let slot = script.reg_io_state_size as usize;
+    if script.xprop_enabled {
+        states = jacquard::sim::vcd_io::expand_states_for_xprop(&states, script);
+    }
+    let slot = script.effective_state_size() as usize;
     assert_eq!(states.len(), (num_cycles + 1) * slot);
     let mut events = StateEvents::new(script);
     let mut cycles_completed = 0;

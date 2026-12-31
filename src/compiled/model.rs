@@ -2,19 +2,31 @@
 //! The state of a compiled design, and its evaluation.
 
 use super::codegen::{self, Code};
+use super::lanes;
 use super::merge::{self, Profile};
 use super::plan::{OutputWord, Plan, Ram, SlotIv, NONE};
-use crate::aig::AIG;
+use crate::aig::{DriverType, AIG};
 use crate::aigpdk::AIGPDK_SRAM_SIZE;
 use crate::flatten::FlattenedScriptV1;
 use std::ops::Range;
 
-/// Every bit of a slot holds the same value, so a change test is a comparison.
-fn splat(bit: bool) -> u64 {
-    (bit as u64).wrapping_neg()
+/// What a run with X keeps besides the lanes of each slot.
+struct XState {
+    /// Where the X bits start in a snapshot, which has the values first.
+    half: usize,
+    /// The bits that are X in the model's `inputs`, `outputs` and `memory`.
+    inputs: Vec<u32>,
+    outputs: Vec<u32>,
+    memory: Vec<u32>,
+    /// The flop ranges of each clock domain.
+    domain_ranges: Vec<Vec<u32>>,
+    /// Clock domains whose enable is X on this edge.
+    unsure: Vec<bool>,
 }
 
-/// A compiled design. Power-up state is all zeros, as on the GPU backends.
+/// A compiled design. Power-up state is all zeros, as on the GPU backends. With X,
+/// flops and RAMs are also X until something writes them, except a flop whose data is
+/// constant 0.
 pub struct Model {
     plan: Plan,
     code: Code,
@@ -32,21 +44,57 @@ pub struct Model {
     pending: Vec<bool>,
     /// Whether each clock domain commits on this edge.
     commits: Vec<bool>,
-    /// RAMs read on this edge, with their data.
-    reads: Vec<(usize, u32)>,
+    /// RAMs read on this edge.
+    reads: Vec<Read>,
+    /// Only in a run with X.
+    x: Option<Box<XState>>,
     /// Counts what runs, until busy neighbours are merged.
     profile: Option<Box<Profile>>,
+}
+
+struct Read {
+    ram: usize,
+    /// Without data, the outputs keep their values and only become X.
+    data: Option<u32>,
+    x: u32,
 }
 
 impl Model {
     /// Compile `aig`. `script` gives the place of its inputs and outputs in the
     /// state buffer, and can come from [`FlattenedScriptV1::io_only`].
-    pub fn new(aig: &AIG, script: &FlattenedScriptV1) -> Self {
-        let (plan, program) = Plan::new(aig, script);
+    ///
+    /// If `script` has X, `inputs_can_be_x` says whether inputs may be X too.
+    pub fn new(aig: &AIG, script: &FlattenedScriptV1, inputs_can_be_x: bool) -> Self {
+        let xprop = script.xprop_enabled;
+        let x_capable = match xprop {
+            true => aig.compute_x_capable_pins(inputs_can_be_x).0,
+            false => Vec::new(),
+        };
+        let (plan, program) = Plan::new(aig, script, x_capable);
         let code = codegen::compile(&program);
         assert_eq!(code.functions().len(), plan.chunk_ranges.len());
+        let mut state = vec![0; plan.num_slots];
+        for (pin, _) in program.x_capable.iter().enumerate().filter(|(_, &x)| x) {
+            if matches!(aig.drivers[pin], DriverType::DFF(_) | DriverType::SRAM(_)) {
+                let slot = program.slot_of[pin];
+                // A flop with both Q and Q_N connected leaves a pin without a slot.
+                if slot != NONE {
+                    state[slot as usize] = lanes::signal(false, true);
+                }
+            }
+        }
+        let x = xprop.then(|| {
+            Box::new(XState {
+                half: script.xprop_state_offset as usize,
+                inputs: vec![0; plan.input_slots.len().div_ceil(32)],
+                outputs: vec![0; plan.outputs.len()],
+                memory: vec![u32::MAX; plan.rams.len() * AIGPDK_SRAM_SIZE],
+                domain_ranges: domain_ranges(&plan),
+                unsure: vec![false; plan.domains.len()],
+            })
+        });
         Model {
-            state: vec![0; plan.num_slots],
+            state,
             next: vec![0; plan.num_flops],
             wake: vec![u64::MAX; plan.num_wakes.div_ceil(8)],
             inputs: vec![0; plan.input_slots.len().div_ceil(32)],
@@ -56,6 +104,7 @@ impl Model {
             pending: vec![false; plan.ranges.len()],
             commits: vec![false; plan.domains.len()],
             reads: Vec::new(),
+            x,
             profile: Some(Box::new(Profile::new(program))),
             plan,
             code,
@@ -77,14 +126,35 @@ impl Model {
         &mut self.memory
     }
 
-    /// Take the input words at the start of a state-buffer snapshot, then evaluate.
-    pub fn step(&mut self, inputs: &[u32]) {
-        self.set_inputs(inputs);
+    /// Whether a flop is X. `index` is its place in `AIG::dffs`.
+    pub fn flop_is_x(&self, index: usize) -> bool {
+        lanes::is_x(self.state[self.plan.flop_slots[index] as usize])
+    }
+
+    /// Which bits of [`memory`](Self::memory) are X. Empty in a run without X.
+    pub fn memory_x(&self) -> &[u32] {
+        self.x.as_ref().map_or(&[], |x| &x.memory)
+    }
+
+    /// As [`memory_mut`](Self::memory_mut), with the bits that are X if the run has X.
+    pub fn memory_and_x_mut(&mut self) -> (&mut [u32], Option<&mut [u32]>) {
+        let x = self.x.as_mut().map(|x| &mut x.memory[..]);
+        (&mut self.memory, x)
+    }
+
+    /// Take the inputs from a state-buffer snapshot, then evaluate.
+    pub fn step(&mut self, snapshot: &[u32]) {
+        self.set_inputs(snapshot);
         self.run_chunks();
         // The enables and outputs show the design before the edge, so read them
         // before the RAMs and flops change.
         for (commit, &enable) in self.commits.iter_mut().zip(&self.plan.domains) {
             *commit = read_bit(&self.state, enable);
+        }
+        if let Some(x) = &mut self.x {
+            for (unsure, &enable) in x.unsure.iter_mut().zip(&self.plan.domains) {
+                *unsure = read_x(&self.state, enable);
+            }
         }
         self.read_outputs();
         self.run_rams();
@@ -106,6 +176,9 @@ impl Model {
         self.wake = vec![u64::MAX; self.plan.num_wakes.div_ceil(8)];
         self.waiting.iter_mut().for_each(Vec::clear);
         self.pending = vec![false; self.plan.ranges.len()];
+        if let Some(x) = &mut self.x {
+            x.domain_ranges = domain_ranges(&self.plan);
+        }
         self.code = codegen::compile(&program);
         clilog::info!(
             "Merged {} chunks into {} after {} steps, in {:.2} s",
@@ -118,15 +191,23 @@ impl Model {
 
     /// Copy the outputs into their words of a state-buffer snapshot.
     pub fn write_outputs(&self, snapshot: &mut [u32]) {
-        for (OutputWord { word, .. }, &value) in self.plan.outputs.iter().zip(&self.outputs) {
-            snapshot[*word] = value;
+        for (w, OutputWord { word, .. }) in self.plan.outputs.iter().enumerate() {
+            snapshot[*word] = self.outputs[w];
+            if let Some(x) = &self.x {
+                snapshot[x.half + *word] = x.outputs[w];
+            }
         }
     }
 
-    fn set_inputs(&mut self, words: &[u32]) {
+    fn set_inputs(&mut self, snapshot: &[u32]) {
         for word in 0..self.inputs.len() {
-            let mut changed = words[word] ^ self.inputs[word];
-            self.inputs[word] = words[word];
+            let values = snapshot[word];
+            let mut changed = values ^ std::mem::replace(&mut self.inputs[word], values);
+            let mut unknown = 0;
+            if let Some(x) = &mut self.x {
+                unknown = snapshot[x.half + word];
+                changed |= unknown ^ std::mem::replace(&mut x.inputs[word], unknown);
+            }
             while changed != 0 {
                 let bit = changed.trailing_zeros();
                 changed &= changed - 1;
@@ -134,7 +215,8 @@ impl Model {
                 match self.plan.input_slots.get(word * 32 + bit as usize) {
                     None | Some(&NONE) => {}
                     Some(&slot) => {
-                        self.state[slot as usize] = splat(words[word] >> bit & 1 != 0);
+                        self.state[slot as usize] =
+                            lanes::signal(values >> bit & 1 != 0, unknown >> bit & 1 != 0);
                         wake_users(&self.plan, &mut self.wake, slot as usize);
                     }
                 }
@@ -179,6 +261,11 @@ impl Model {
                 self.outputs[w] = bits.iter().fold(0, |word, &(iv, bit)| {
                     word | (read_bit(&self.state, iv) as u32) << bit
                 });
+                if let Some(x) = &mut self.x {
+                    x.outputs[w] = bits.iter().fold(0, |word, &(iv, bit)| {
+                        word | (read_x(&self.state, iv) as u32) << bit
+                    });
+                }
             }
         }
     }
@@ -190,11 +277,7 @@ impl Model {
             if !clear_wake(&mut self.wake, flag) {
                 continue;
             }
-            let gather = |ivs: &[SlotIv]| {
-                ivs.iter().rev().fold(0u32, |word, &iv| {
-                    word << 1 | read_bit(&self.state, iv) as u32
-                })
-            };
+            let gather = |ivs: &[SlotIv]| gather(&self.state, ivs, read_bit);
             let Ram {
                 read_addr,
                 read_en,
@@ -205,55 +288,130 @@ impl Model {
             } = ram;
             let memory = &mut self.memory[r * AIGPDK_SRAM_SIZE..][..AIGPDK_SRAM_SIZE];
             // A read sees the contents from before a write on the same edge.
-            let data = read_bit(&self.state, *read_en).then(|| memory[gather(read_addr) as usize]);
+            let enabled = read_bit(&self.state, *read_en);
+            // An X address or write enable counts as its value, as on the GPU.
+            let unsure = self.x.is_some() && read_x(&self.state, *read_en);
+            if enabled || unsure {
+                let at = gather(read_addr) as usize;
+                self.reads.push(Read {
+                    ram: r,
+                    data: enabled.then(|| memory[at]),
+                    x: match &self.x {
+                        _ if unsure => u32::MAX,
+                        Some(x) => x.memory[r * AIGPDK_SRAM_SIZE + at],
+                        None => 0,
+                    },
+                });
+            }
             let mask = gather(write_en);
             if mask != 0 {
-                let word = &mut memory[gather(write_addr) as usize];
-                let new = *word & !mask | gather(write_data) & mask;
-                if *word != new {
-                    *word = new;
-                    set_wake(&mut self.wake, flag);
+                let at = gather(write_addr) as usize;
+                let mut write = |word: &mut u32, data: u32| {
+                    let new = *word & !mask | data & mask;
+                    if std::mem::replace(word, new) != new {
+                        set_wake(&mut self.wake, flag);
+                    }
+                };
+                write(&mut memory[at], gather(write_data));
+                if let Some(x) = &mut self.x {
+                    let data = self::gather(&self.state, write_data, read_x);
+                    write(&mut x.memory[r * AIGPDK_SRAM_SIZE + at], data);
                 }
-            }
-            if let Some(data) = data {
-                self.reads.push((r, data));
             }
         }
         // One RAM's data can feed another's ports, which must see the old value, so
         // change nothing until every RAM has read its inputs.
-        for (r, data) in self.reads.drain(..) {
-            for (bit, &slot) in self.plan.rams[r].read_data.iter().enumerate() {
+        for read in self.reads.drain(..) {
+            for (bit, &slot) in self.plan.rams[read.ram].read_data.iter().enumerate() {
                 if slot != NONE {
-                    let value = splat(data >> bit & 1 != 0);
-                    if std::mem::replace(&mut self.state[slot as usize], value) != value {
-                        wake_users(&self.plan, &mut self.wake, slot as usize);
-                    }
+                    let value = match read.data {
+                        Some(data) => data >> bit & 1 != 0,
+                        None => lanes::value(self.state[slot as usize]),
+                    };
+                    let signal = lanes::signal(value, read.x >> bit & 1 != 0);
+                    set_slot(&self.plan, &mut self.state, &mut self.wake, slot, signal);
                 }
             }
         }
     }
 
     fn commit_flops(&mut self) {
-        for (domain, ranges) in self.waiting.iter_mut().enumerate() {
-            if !self.commits.get(domain).copied().unwrap_or(true) {
-                continue;
-            }
-            for r in ranges.drain(..) {
-                self.pending[r as usize] = false;
-                for flop in self.plan.ranges[r as usize].flops.clone() {
-                    // Flop slots come first in the state, in the order of `next`.
-                    if self.state[flop] != self.next[flop] {
-                        self.state[flop] = self.next[flop];
-                        wake_users(&self.plan, &mut self.wake, flop);
+        let x = self.x.take();
+        for domain in 0..self.waiting.len() {
+            // The flops past the last domain always commit.
+            let commits = self.commits.get(domain).copied().unwrap_or(true);
+            if let Some(x) = x.as_ref().filter(|x| x.unsure.get(domain) == Some(&true)) {
+                self.make_domain_x(domain, commits, &x.domain_ranges[domain]);
+            } else if commits {
+                for r in self.waiting[domain].drain(..) {
+                    self.pending[r as usize] = false;
+                    for flop in self.plan.ranges[r as usize].flops.clone() {
+                        // Flop slots come first in the state, in the order of `next`.
+                        if self.state[flop] != self.next[flop] {
+                            self.state[flop] = self.next[flop];
+                            wake_users(&self.plan, &mut self.wake, flop);
+                        }
                     }
                 }
+            }
+        }
+        self.x = x;
+    }
+
+    /// After an edge that may or may not have clocked a domain, all its flops are X.
+    /// Their values still follow the enable's value.
+    fn make_domain_x(&mut self, domain: usize, commits: bool, ranges: &[u32]) {
+        for &r in ranges {
+            // A later edge has to commit them, even if their next values don't change.
+            if !std::mem::replace(&mut self.pending[r as usize], true) {
+                self.waiting[domain].push(r);
+            }
+            for flop in self.plan.ranges[r as usize].flops.clone() {
+                let from = if commits { &self.next } else { &self.state };
+                let signal = lanes::signal(lanes::value(from[flop]), true);
+                set_slot(
+                    &self.plan,
+                    &mut self.state,
+                    &mut self.wake,
+                    flop as u32,
+                    signal,
+                );
             }
         }
     }
 }
 
+fn domain_ranges(plan: &Plan) -> Vec<Vec<u32>> {
+    let mut of = vec![Vec::new(); plan.domains.len()];
+    for (r, range) in plan.ranges.iter().enumerate() {
+        // The flops that always commit have no enable to be X.
+        if let Some(ranges) = of.get_mut(range.domain) {
+            ranges.push(r as u32);
+        }
+    }
+    of
+}
+
 fn read_bit(state: &[u64], iv: SlotIv) -> bool {
-    (state[(iv >> 1) as usize] ^ iv as u64) & 1 != 0
+    lanes::value(state[(iv >> 1) as usize]) ^ (iv & 1 != 0)
+}
+
+fn read_x(state: &[u64], iv: SlotIv) -> bool {
+    lanes::is_x(state[(iv >> 1) as usize])
+}
+
+/// A word with one bit for each of `ivs`.
+fn gather(state: &[u64], ivs: &[SlotIv], read: fn(&[u64], SlotIv) -> bool) -> u32 {
+    ivs.iter()
+        .rev()
+        .fold(0, |word, &iv| word << 1 | read(state, iv) as u32)
+}
+
+/// Change a slot, and wake its users if that makes a difference.
+fn set_slot(plan: &Plan, state: &mut [u64], wake: &mut [u64], slot: u32, signal: u64) {
+    if std::mem::replace(&mut state[slot as usize], signal) != signal {
+        wake_users(plan, wake, slot as usize);
+    }
 }
 
 fn wake_users(plan: &Plan, wake: &mut [u64], slot: usize) {

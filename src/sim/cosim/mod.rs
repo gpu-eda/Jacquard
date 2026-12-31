@@ -2270,6 +2270,17 @@ trait CosimBackend {
     /// CPU-side state_prep). First exercised in step 3b; on the trait now so
     /// the seam is complete.
     fn state_mut(&mut self) -> &mut [u32];
+    /// Whether flop `cellid` is X after the last edge. Call it only in a run with X.
+    fn flop_is_x(&self, aig: &AIG, script: &FlattenedScriptV1, cellid: usize) -> bool {
+        let q = aig.dffs[&cellid].q;
+        let pos = *script
+            .input_map
+            .get(&q)
+            .unwrap_or_else(|| panic!("flop {cellid} has no state slot"));
+        let output_state = &self.state()[script.effective_state_size() as usize..];
+        let rio = script.reg_io_state_size as usize;
+        output_vcd_level(output_state, q, pos, true, rio) == 2
+    }
     /// SRAM backing store, `sram_storage_size` words (may be empty for a
     /// SRAM-less design). For final dump / equivalence compare.
     fn sram(&self) -> &[u32];
@@ -2483,28 +2494,20 @@ fn output_vcd_level(
 
 /// The nets of the derived clocks whose divider is unknown (X), under xprop.
 /// Every flop such a clock drives goes unknown too, which hides the cause.
-fn unknown_dividers(
+fn unknown_dividers<B: CosimBackend>(
     aig: &AIG,
     netlistdb: &NetlistDB,
     script: &FlattenedScriptV1,
-    states: &[u32],
+    backend: &B,
 ) -> Vec<String> {
     if !script.xprop_enabled {
         return Vec::new();
     }
-    let rio = script.reg_io_state_size as usize;
-    let output_state = &states[script.effective_state_size() as usize..];
-    let is_unknown = |flop: &crate::aig::DividerFlop| {
-        let q = aig.dffs[&flop.cellid].q;
-        let pos = *script
-            .input_map
-            .get(&q)
-            .unwrap_or_else(|| panic!("divider flop {} has no state slot", flop.cellid));
-        output_vcd_level(output_state, q, pos, true, rio) == 2
-    };
     aig.derived_clocks
         .iter()
-        .filter(|(_, divider)| divider.as_ref().is_some_and(is_unknown))
+        .filter(|(_, divider)| {
+            divider.is_some_and(|flop| backend.flop_is_x(aig, script, flop.cellid))
+        })
         .map(|(&netid, _)| netlistdb.netnames[netid].dbg_fmt_pin())
         .collect()
 }
@@ -4683,7 +4686,7 @@ fn run_cosim_generic<B: CosimBackend>(
         }
         if tick >= reset_edges && tick - batch < reset_edges {
             clilog::info!("Reset released at tick {}", reset_edges);
-            let unknown = unknown_dividers(aig, netlistdb, script, backend.state());
+            let unknown = unknown_dividers(aig, netlistdb, script, &backend);
             assert!(
                 unknown.is_empty(),
                 "--xprop: the divider of derived clock {} is still unknown when reset ends. \
@@ -4703,7 +4706,7 @@ fn run_cosim_generic<B: CosimBackend>(
 
     // A run with no reset has no point at which a divider must be known, so it
     // isn't stopped, only told.
-    let unknown = unknown_dividers(aig, netlistdb, script, backend.state());
+    let unknown = unknown_dividers(aig, netlistdb, script, &backend);
     if !unknown.is_empty() {
         clilog::warn!(
             "--xprop: the divider of derived clock {} is unknown at the end of the run, \

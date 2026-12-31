@@ -124,7 +124,7 @@ design state and runs N consecutive edges per call.
   Flops and RAMs live in the compiled model, so its state buffer holds only the inputs and the nets
   that something outside the design reads. It needs no edge skipping, because an edge that changes
   nothing wakes no logic. A model-driven clock costs it nothing extra, where a GPU makes a round trip
-  on every edge. It refuses X-propagation, timing, checkpoints and `reg_init`.
+  on every edge. It refuses timing, checkpoints and `reg_init`.
 - **MetalBackend** — runs a batch in one command buffer with GPU peripherals
   inside it. Unified memory makes the pin drives zero-copy: the CPU's write to
   an edge's ops *is* the upload.

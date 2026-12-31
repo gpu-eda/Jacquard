@@ -1366,8 +1366,9 @@ impl FlattenedScriptV1 {
     /// A layout of the state buffer without a program, for the compiled CPU
     /// backend: the inputs, then the nets that something outside the design reads.
     ///
-    /// Flops and RAMs get no position, because that backend keeps its own state.
-    pub fn io_only(aig: &AIG, input_layout: Vec<usize>) -> Self {
+    /// Flops and RAMs get no position, because that backend keeps its own state. With
+    /// `xprop`, a second half of the buffer holds the X bits.
+    pub fn io_only(aig: &AIG, input_layout: Vec<usize>, xprop: bool) -> Self {
         let input_map = input_layout
             .iter()
             .enumerate()
@@ -1393,12 +1394,13 @@ impl FlattenedScriptV1 {
             output_map.entry(iv).or_insert(pos);
         }
         let state_bits = first_output + output_map.len() as u32;
+        let reg_io_state_size = state_bits.div_ceil(32);
         FlattenedScriptV1 {
             num_blocks: 0,
             num_major_stages: 0,
             blocks_start: Vec::new().into(),
             blocks_data: Vec::new().into(),
-            reg_io_state_size: state_bits.div_ceil(32),
+            reg_io_state_size,
             // The layout of `compiled::Model::memory`.
             sram_storage_size: (aig.srams.len() * AIGPDK_SRAM_SIZE) as u32,
             sram_cell_storage_offsets: aig
@@ -1414,9 +1416,9 @@ impl FlattenedScriptV1 {
             output_map,
             stages_blocks_parts: Vec::new(),
             path_timing: None,
-            xprop_enabled: false,
+            xprop_enabled: xprop,
             partition_x_capable: Vec::new(),
-            xprop_state_offset: 0,
+            xprop_state_offset: if xprop { reg_io_state_size } else { 0 },
         }
     }
 

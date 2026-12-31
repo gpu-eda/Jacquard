@@ -47,6 +47,8 @@ struct Emitter<'a, 'f> {
     state: Value,
     /// Values of the pins computed or loaded so far.
     values: HashMap<usize, Value>,
+    /// Those with their X lanes swapped.
+    swaps: HashMap<usize, Value>,
 }
 
 impl Emitter<'_, '_> {
@@ -69,26 +71,66 @@ impl Emitter<'_, '_> {
         value
     }
 
+    fn x_capable(&self, pin: usize) -> bool {
+        self.program.x_capable.get(pin).copied().unwrap_or(false)
+    }
+
     fn operand(&mut self, iv: usize) -> Value {
-        let value = self.pin(iv >> 1);
-        if iv & 1 != 0 {
-            self.b.ins().bnot(value)
-        } else {
-            value
+        if iv & 1 == 0 {
+            return self.pin(iv >> 1);
         }
+        let lanes = self.swapped(iv >> 1);
+        self.b.ins().bnot(lanes)
+    }
+
+    /// The pin with its X lanes swapped, which is its inverse once every bit is
+    /// inverted too. See [`super::lanes`].
+    fn swapped(&mut self, pin: usize) -> Value {
+        let value = self.pin(pin);
+        if !self.x_capable(pin) {
+            return value;
+        }
+        if let Some(&swapped) = self.swaps.get(&pin) {
+            return swapped;
+        }
+        let swapped = self.b.ins().bswap(value);
+        self.swaps.insert(pin, swapped);
+        swapped
     }
 
     fn gate(&mut self, a: usize, b: usize) -> Value {
-        let (x, y) = (self.pin(a >> 1), self.pin(b >> 1));
         match (a & 1, b & 1) {
-            (0, 0) => self.b.ins().band(x, y),
-            (0, _) => self.b.ins().band_not(x, y),
-            (_, 0) => self.b.ins().band_not(y, x),
+            (0, 0) => {
+                let (x, y) = (self.pin(a >> 1), self.pin(b >> 1));
+                self.b.ins().band(x, y)
+            }
+            (0, _) => {
+                let (x, y) = (self.pin(a >> 1), self.swapped(b >> 1));
+                self.b.ins().band_not(x, y)
+            }
+            (_, 0) => self.gate(b, a),
             _ => {
+                let (x, y) = (self.swapped(a >> 1), self.swapped(b >> 1));
                 let either = self.b.ins().bor(x, y);
                 self.b.ins().bnot(either)
             }
         }
+    }
+
+    /// `value` while `en_iv` is high, the pin `q` while it's low, and X while it's X.
+    fn hold(&mut self, value: Value, en_iv: usize, q: usize) -> Value {
+        let (en, old) = (self.operand(en_iv), self.pin(q));
+        let off = self.operand(en_iv ^ 1);
+        let taken = self.b.ins().band(value, en);
+        let kept = self.b.ins().band(old, off);
+        let held = self.b.ins().bor(taken, kept);
+        if !self.x_capable(en_iv >> 1) || !self.x_capable(q) {
+            return held;
+        }
+        // Only an X enable is high and low at once, in the lane "can be 1". Then the
+        // result can be 1 too, and already isn't surely 1.
+        let unsure = self.b.ins().band(en, off);
+        self.b.ins().bor(held, unsure)
     }
 }
 
@@ -111,6 +153,7 @@ fn emit(program: &Program, index: usize, ctx: &mut Context, scratch: &mut Functi
         chunk: index as u32,
         state,
         values: HashMap::new(),
+        swaps: HashMap::new(),
     };
     let flags = Emitter::FLAGS;
     for &(pin, x, y) in &chunk.gates {
@@ -120,10 +163,7 @@ fn emit(program: &Program, index: usize, ctx: &mut Context, scratch: &mut Functi
     for v in &chunk.next {
         let mut value = e.operand(v.d_iv);
         if let Some((en_iv, q)) = v.hold {
-            let (en, old) = (e.operand(en_iv), e.pin(q));
-            let taken = e.b.ins().band(value, en);
-            let kept = e.b.ins().band_not(old, en);
-            value = e.b.ins().bor(taken, kept);
+            value = e.hold(value, en_iv, q);
         }
         e.b.ins().store(flags, value, next, offset(v.flop));
     }
