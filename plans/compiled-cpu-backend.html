@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-30b1e032.js";
+            window.path_to_searchindex_js = "../searchindex-50487ee6.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-708c52e5.js"></script>
@@ -328,6 +328,38 @@ Rocket. The cost, in µs per edge on an idle M2, median of three runs:</p>
 </div>
 <p>The spike kept X in a second word, and needed several instructions for each gate. A run without <code>--xprop</code> is as fast as
 before.</p>
+<p><strong>Timing is done</strong> (2026-12-31). Violations match Metal’s, down to each one’s slack, on the two designs that
+<code>sim_backend_check.sh</code> checks. They also match on <code>fft</code> (200 edges), <code>sha256</code> (300) and Rocket (1,000), with and without
+X, at clocks short enough to give between 328 and 12,697 reports. The cost, in µs per edge on an idle M2, median of
+three runs of the whole input (20,000 to 50,000 edges):</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>Without timing</th><th>With timing, nothing fails</th></tr>
+</thead>
+<tbody>
+<tr><td>Rocket</td><td>1.86</td><td>1.88</td></tr>
+<tr><td><code>fft</code></td><td>31.9</td><td>32.1</td></tr>
+<tr><td><code>sha256</code></td><td>4.85</td><td>4.90</td></tr>
+</tbody>
+</table>
+</div>
+<p>A design with failures costs more, by the number of reports. Shorter runs, on the same machine:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>Edges</th><th>Failing flops</th><th>Reports kept</th><th>Nothing fails</th><th>With failures</th></tr>
+</thead>
+<tbody>
+<tr><td><code>fft</code>, 100 ps clock</td><td>3,000</td><td>6</td><td>1,635</td><td>33</td><td>313</td></tr>
+<tr><td><code>sha256</code>, 90 ps clock</td><td>6,000</td><td>3</td><td>4,548</td><td>5.7</td><td>81</td></tr>
+<tr><td>Rocket, 55 ps clock</td><td>4,000</td><td>1,543</td><td>253</td><td>3.3</td><td>22</td></tr>
+</tbody>
+</table>
+</div>
+<p>That time goes to checking and logging reports, in code that the GPU backends share. It hasn’t been profiled.</p>
+<p>The C64 runs only in <code>cosim</code>, which reports no violations on any backend
+(<a href="https://github.com/gpu-eda/Jacquard/issues/247">#247</a>), so its cost can’t be measured yet.</p>
 <p><strong>Exit:</strong> X-masks identical to <code>--xprop</code>; violations identical to the corrected kernel; the cost of
 each on the C64 recorded here.</p>
 <h3 id="phase-4--busy-designs"><a class="header" href="#phase-4--busy-designs">Phase 4 — busy designs</a></h3>

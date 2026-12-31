@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-30b1e032.js";
+            window.path_to_searchindex_js = "../searchindex-50487ee6.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-708c52e5.js"></script>
@@ -284,8 +284,8 @@ signal directly (<code>top/cpu/regs[7][bit 22]</code>); <code>--timing-report &l
 emits a schema-versioned, end-of-run document with per-DFF worst arrival and
 slack, a per-cycle violation list, and top-N worst-slack rankings even where
 no violation occurred; <code>--timing-summary</code> is the fast human-readable
-counterpart for scripts and quick inspection. All three ship for <code>sim</code> on
-Metal, CUDA, and HIP. <a href="decisions/0008-structured-timing-output.html">Decision 0008</a>.</p>
+counterpart for scripts and quick inspection. All three ship for every <code>sim</code>
+backend, and the last two need a source of delays. <a href="decisions/0008-structured-timing-output.html">Decision 0008</a>.</p>
 <h2 id="constraints"><a class="header" href="#constraints">Constraints</a></h2>
 <ul>
 <li><strong>OpenSTA is the only STA path.</strong> There is no in-process reference engine;
@@ -316,10 +316,10 @@ only sanctioned integration path. <a href="decisions/0006-sdf-preprocessing-mode
 FlatBuffers + JSON timing IR with multi-corner support and provenance
 tagging; the <code>opensta-to-ir</code> subprocess path (both pre-converted <code>--timing-ir</code>
 and live <code>sim --sdf</code>); the structural-Verilog wrapper filter; arrival times
-and slack per flop on the host; setup/hold violation reports on Metal, CUDA, and
-HIP for <code>sim</code>; and the
+and slack per flop on the host; setup/hold violation reports from every <code>sim</code>
+backend; and the
 structured output surface (symbolic violations, <code>--timing-report</code>,
-<code>--timing-summary</code>, worst-slack ranking) for those same three backends.
+<code>--timing-summary</code>, worst-slack ranking) for the same backends.
 Pillar B (clock-tree skew via a <code>ClockArrival</code> IR table, at both ends of a path)
 and wire delay per receiver, which is half of Pillar C Tier 1, have also landed.</p>
 <p>Decided but not yet built:</p>

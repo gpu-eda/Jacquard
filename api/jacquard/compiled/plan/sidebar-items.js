@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["NONE"],"struct":["Chunk","FlopRange","NextValue","OutputWord","Plan","Program","Ram","StoreGroup"],"type":["SlotIv"]};
+window.SIDEBAR_ITEMS = {"constant":["NONE"],"struct":["Chunk","FlopRange","NextValue","Plan","Program","Ram","StateWord","StoreGroup"],"type":["SlotIv"]};

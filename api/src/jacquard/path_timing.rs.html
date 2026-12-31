@@ -503,431 +503,454 @@
 <a href=#503 id=503 data-nosnippet>503</a>}
 <a href=#504 id=504 data-nosnippet>504</a>
 <a href=#505 id=505 data-nosnippet>505</a><span class="kw">impl </span>FlopTiming {
-<a href=#506 id=506 data-nosnippet>506</a>    <span class="doccomment">/// The name used in violation messages and reports.
-<a href=#507 id=507 data-nosnippet>507</a>    </span><span class="kw">pub fn </span>site(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; String {
-<a href=#508 id=508 data-nosnippet>508</a>        <span class="kw">let </span>(word, bit) = (<span class="self">self</span>.state_pos / <span class="number">32</span>, <span class="self">self</span>.state_pos % <span class="number">32</span>);
-<a href=#509 id=509 data-nosnippet>509</a>        <span class="macro">format!</span>(<span class="string">"{}[bit {bit}] [word={word}]"</span>, <span class="self">self</span>.name)
-<a href=#510 id=510 data-nosnippet>510</a>    }
-<a href=#511 id=511 data-nosnippet>511</a>}
-<a href=#512 id=512 data-nosnippet>512</a>
-<a href=#513 id=513 data-nosnippet>513</a><span class="kw">fn </span>fails(check: <span class="kw-2">&amp;</span><span class="prelude-ty">Option</span>&lt;EndpointCheck&gt;) -&gt; bool {
-<a href=#514 id=514 data-nosnippet>514</a>    check.is_some_and(|c| c.slack_ps &lt; <span class="number">0</span>)
+<a href=#506 id=506 data-nosnippet>506</a>    <span class="kw">fn </span>fails(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#507 id=507 data-nosnippet>507</a>        fails(<span class="kw-2">&amp;</span><span class="self">self</span>.setup) || fails(<span class="kw-2">&amp;</span><span class="self">self</span>.hold)
+<a href=#508 id=508 data-nosnippet>508</a>    }
+<a href=#509 id=509 data-nosnippet>509</a>
+<a href=#510 id=510 data-nosnippet>510</a>    <span class="doccomment">/// The name used in violation messages and reports.
+<a href=#511 id=511 data-nosnippet>511</a>    </span><span class="kw">pub fn </span>site(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; String {
+<a href=#512 id=512 data-nosnippet>512</a>        <span class="kw">let </span>(word, bit) = (<span class="self">self</span>.state_pos / <span class="number">32</span>, <span class="self">self</span>.state_pos % <span class="number">32</span>);
+<a href=#513 id=513 data-nosnippet>513</a>        <span class="macro">format!</span>(<span class="string">"{}[bit {bit}] [word={word}]"</span>, <span class="self">self</span>.name)
+<a href=#514 id=514 data-nosnippet>514</a>    }
 <a href=#515 id=515 data-nosnippet>515</a>}
 <a href=#516 id=516 data-nosnippet>516</a>
-<a href=#517 id=517 data-nosnippet>517</a><span class="doccomment">/// Every arrival and check of a design, for one clock period.
-<a href=#518 id=518 data-nosnippet>518</a></span><span class="attr">#[derive(Debug, Clone, Default)]
-<a href=#519 id=519 data-nosnippet>519</a></span><span class="kw">pub struct </span>PathTiming {
-<a href=#520 id=520 data-nosnippet>520</a>    <span class="kw">pub </span>clock_period_ps: u64,
-<a href=#521 id=521 data-nosnippet>521</a>    <span class="doccomment">/// Flops by state word, in bit order.
-<a href=#522 id=522 data-nosnippet>522</a>    </span>flops: BTreeMap&lt;u32, Vec&lt;FlopTiming&gt;&gt;,
-<a href=#523 id=523 data-nosnippet>523</a>    <span class="doccomment">/// Latest arrival at each netlist pin, 0 if no clocked path reaches it.
-<a href=#524 id=524 data-nosnippet>524</a>    </span>latest: Vec&lt;u64&gt;,
-<a href=#525 id=525 data-nosnippet>525</a>    <span class="doccomment">/// The logic in front of the failing flops, to check reports against.
-<a href=#526 id=526 data-nosnippet>526</a>    </span>cones: Cones,
-<a href=#527 id=527 data-nosnippet>527</a>}
-<a href=#528 id=528 data-nosnippet>528</a>
-<a href=#529 id=529 data-nosnippet>529</a><span class="kw">impl </span>PathTiming {
-<a href=#530 id=530 data-nosnippet>530</a>    <span class="doccomment">/// Timing from per-cell-type library delays, before layout.
-<a href=#531 id=531 data-nosnippet>531</a>    </span><span class="kw">pub fn </span>from_library(
-<a href=#532 id=532 data-nosnippet>532</a>        aig: <span class="kw-2">&amp;</span>AIG,
-<a href=#533 id=533 data-nosnippet>533</a>        netlistdb: <span class="kw-2">&amp;</span>NetlistDB,
-<a href=#534 id=534 data-nosnippet>534</a>        input_map: <span class="kw-2">&amp;</span>IndexMap&lt;usize, u32&gt;,
-<a href=#535 id=535 data-nosnippet>535</a>        library: <span class="kw-2">&amp;</span>TimingLibrary,
-<a href=#536 id=536 data-nosnippet>536</a>        clock_period_ps: u64,
-<a href=#537 id=537 data-nosnippet>537</a>    ) -&gt; <span class="self">Self </span>{
-<a href=#538 id=538 data-nosnippet>538</a>        <span class="kw">let </span><span class="kw-2">mut </span>tables = DelayTables::new(netlistdb);
-<a href=#539 id=539 data-nosnippet>539</a>        <span class="kw">for </span>cell <span class="kw">in </span><span class="number">1</span>..netlistdb.num_cells {
-<a href=#540 id=540 data-nosnippet>540</a>            tables.add_library_cell(netlistdb, cell, library, is_sequential(aig, cell));
-<a href=#541 id=541 data-nosnippet>541</a>        }
-<a href=#542 id=542 data-nosnippet>542</a>        handle_untimed(<span class="kw-2">&amp;mut </span>tables, netlistdb, aig);
-<a href=#543 id=543 data-nosnippet>543</a>        <span class="self">Self</span>::new(aig, netlistdb, input_map, <span class="kw-2">&amp;</span>tables, clock_period_ps)
-<a href=#544 id=544 data-nosnippet>544</a>    }
-<a href=#545 id=545 data-nosnippet>545</a>
-<a href=#546 id=546 data-nosnippet>546</a>    <span class="doccomment">/// Timing from a timing-IR document, at one corner. Cells that the document
-<a href=#547 id=547 data-nosnippet>547</a>    /// doesn't cover take their delays from `fallback`.
-<a href=#548 id=548 data-nosnippet>548</a>    </span><span class="attr">#[allow(clippy::too_many_arguments)]
-<a href=#549 id=549 data-nosnippet>549</a>    </span><span class="kw">pub fn </span>from_ir(
-<a href=#550 id=550 data-nosnippet>550</a>        aig: <span class="kw-2">&amp;</span>AIG,
-<a href=#551 id=551 data-nosnippet>551</a>        netlistdb: <span class="kw-2">&amp;</span>NetlistDB,
-<a href=#552 id=552 data-nosnippet>552</a>        input_map: <span class="kw-2">&amp;</span>IndexMap&lt;usize, u32&gt;,
-<a href=#553 id=553 data-nosnippet>553</a>        ir: <span class="kw-2">&amp;</span>timing_ir::TimingIR&lt;<span class="lifetime">'_</span>&gt;,
-<a href=#554 id=554 data-nosnippet>554</a>        clock_period_ps: u64,
-<a href=#555 id=555 data-nosnippet>555</a>        corner_index: u32,
-<a href=#556 id=556 data-nosnippet>556</a>        fallback: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>TimingLibrary&gt;,
-<a href=#557 id=557 data-nosnippet>557</a>        debug: bool,
-<a href=#558 id=558 data-nosnippet>558</a>    ) -&gt; <span class="self">Self </span>{
-<a href=#559 id=559 data-nosnippet>559</a>        <span class="kw">let </span><span class="kw-2">mut </span>tables = DelayTables::new(netlistdb);
-<a href=#560 id=560 data-nosnippet>560</a>        <span class="kw">let </span>cells = ir_cell_ids(netlistdb, ir);
-<a href=#561 id=561 data-nosnippet>561</a>        <span class="kw">let </span>span = |values| ir_corner(values, corner_index);
-<a href=#562 id=562 data-nosnippet>562</a>        <span class="kw">let </span><span class="kw-2">mut </span>covered = <span class="macro">vec!</span>[<span class="bool-val">false</span>; netlistdb.num_cells];
-<a href=#563 id=563 data-nosnippet>563</a>
-<a href=#564 id=564 data-nosnippet>564</a>        <span class="kw">let </span><span class="kw-2">mut </span>check_times: BTreeMap&lt;(usize, usize, usize), CheckTimes&gt; = BTreeMap::new();
-<a href=#565 id=565 data-nosnippet>565</a>        <span class="kw">for </span>check <span class="kw">in </span>ir.setup_hold_checks().iter().flatten() {
-<a href=#566 id=566 data-nosnippet>566</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>cell) = check.cell_instance().and_then(|c| cells.get(c)) <span class="kw">else </span>{
-<a href=#567 id=567 data-nosnippet>567</a>                <span class="kw">continue</span>;
-<a href=#568 id=568 data-nosnippet>568</a>            };
-<a href=#569 id=569 data-nosnippet>569</a>            <span class="kw">let </span>(<span class="prelude-val">Some</span>(data), <span class="prelude-val">Some</span>(clock)) = (check.d_pin(), check.clk_pin()) <span class="kw">else </span>{
-<a href=#570 id=570 data-nosnippet>570</a>                <span class="kw">continue</span>;
-<a href=#571 id=571 data-nosnippet>571</a>            };
-<a href=#572 id=572 data-nosnippet>572</a>            <span class="kw">let </span>worst = |values| span(values).map(|s: Span| s.latest);
-<a href=#573 id=573 data-nosnippet>573</a>            <span class="kw">let </span>(setup, hold) = (worst(check.setup()), worst(check.hold()));
-<a href=#574 id=574 data-nosnippet>574</a>            <span class="kw">for </span>data_pin <span class="kw">in </span>find_pins(netlistdb, cell, data) {
-<a href=#575 id=575 data-nosnippet>575</a>                <span class="kw">for </span>clock_pin <span class="kw">in </span>find_pins(netlistdb, cell, clock) {
-<a href=#576 id=576 data-nosnippet>576</a>                    <span class="kw">let </span>times = check_times.entry((cell, data_pin, clock_pin)).or_default();
-<a href=#577 id=577 data-nosnippet>577</a>                    <span class="comment">// The record's edge is the data edge.
-<a href=#578 id=578 data-nosnippet>578</a>                    </span><span class="kw">let </span>(on_setup, on_hold) = <span class="kw">match </span>check.edge() {
-<a href=#579 id=579 data-nosnippet>579</a>                        timing_ir::CheckEdge::Negedge =&gt; {
-<a href=#580 id=580 data-nosnippet>580</a>                            (<span class="kw-2">&amp;mut </span>times.setup.fall, <span class="kw-2">&amp;mut </span>times.hold.fall)
-<a href=#581 id=581 data-nosnippet>581</a>                        }
-<a href=#582 id=582 data-nosnippet>582</a>                        <span class="kw">_ </span>=&gt; (<span class="kw-2">&amp;mut </span>times.setup.rise, <span class="kw-2">&amp;mut </span>times.hold.rise),
-<a href=#583 id=583 data-nosnippet>583</a>                    };
-<a href=#584 id=584 data-nosnippet>584</a>                    <span class="kw-2">*</span>on_setup = (<span class="kw-2">*</span>on_setup).max(setup);
-<a href=#585 id=585 data-nosnippet>585</a>                    <span class="kw-2">*</span>on_hold = (<span class="kw-2">*</span>on_hold).max(hold);
-<a href=#586 id=586 data-nosnippet>586</a>                }
-<a href=#587 id=587 data-nosnippet>587</a>            }
-<a href=#588 id=588 data-nosnippet>588</a>        }
-<a href=#589 id=589 data-nosnippet>589</a>        <span class="kw">for </span>((cell, data_pin, clock_pin), times) <span class="kw">in </span>check_times {
-<a href=#590 id=590 data-nosnippet>590</a>            <span class="kw">let </span>checks = tables.checks.entry(cell).or_default();
-<a href=#591 id=591 data-nosnippet>591</a>            checks.push(times.build(data_pin, clock_pin));
+<a href=#517 id=517 data-nosnippet>517</a><span class="kw">fn </span>fails(check: <span class="kw-2">&amp;</span><span class="prelude-ty">Option</span>&lt;EndpointCheck&gt;) -&gt; bool {
+<a href=#518 id=518 data-nosnippet>518</a>    check.is_some_and(|c| c.slack_ps &lt; <span class="number">0</span>)
+<a href=#519 id=519 data-nosnippet>519</a>}
+<a href=#520 id=520 data-nosnippet>520</a>
+<a href=#521 id=521 data-nosnippet>521</a><span class="doccomment">/// Every arrival and check of a design, for one clock period.
+<a href=#522 id=522 data-nosnippet>522</a></span><span class="attr">#[derive(Debug, Clone, Default)]
+<a href=#523 id=523 data-nosnippet>523</a></span><span class="kw">pub struct </span>PathTiming {
+<a href=#524 id=524 data-nosnippet>524</a>    <span class="kw">pub </span>clock_period_ps: u64,
+<a href=#525 id=525 data-nosnippet>525</a>    <span class="doccomment">/// Flops by state word, in bit order.
+<a href=#526 id=526 data-nosnippet>526</a>    </span>flops: BTreeMap&lt;u32, Vec&lt;FlopTiming&gt;&gt;,
+<a href=#527 id=527 data-nosnippet>527</a>    <span class="doccomment">/// Latest arrival at each netlist pin, 0 if no clocked path reaches it.
+<a href=#528 id=528 data-nosnippet>528</a>    </span>latest: Vec&lt;u64&gt;,
+<a href=#529 id=529 data-nosnippet>529</a>    <span class="doccomment">/// The logic in front of the failing flops, to check reports against.
+<a href=#530 id=530 data-nosnippet>530</a>    </span>cones: Cones,
+<a href=#531 id=531 data-nosnippet>531</a>}
+<a href=#532 id=532 data-nosnippet>532</a>
+<a href=#533 id=533 data-nosnippet>533</a><span class="kw">impl </span>PathTiming {
+<a href=#534 id=534 data-nosnippet>534</a>    <span class="doccomment">/// Timing from per-cell-type library delays, before layout.
+<a href=#535 id=535 data-nosnippet>535</a>    </span><span class="kw">pub fn </span>from_library(
+<a href=#536 id=536 data-nosnippet>536</a>        aig: <span class="kw-2">&amp;</span>AIG,
+<a href=#537 id=537 data-nosnippet>537</a>        netlistdb: <span class="kw-2">&amp;</span>NetlistDB,
+<a href=#538 id=538 data-nosnippet>538</a>        input_map: <span class="kw-2">&amp;</span>IndexMap&lt;usize, u32&gt;,
+<a href=#539 id=539 data-nosnippet>539</a>        library: <span class="kw-2">&amp;</span>TimingLibrary,
+<a href=#540 id=540 data-nosnippet>540</a>        clock_period_ps: u64,
+<a href=#541 id=541 data-nosnippet>541</a>    ) -&gt; <span class="self">Self </span>{
+<a href=#542 id=542 data-nosnippet>542</a>        <span class="kw">let </span><span class="kw-2">mut </span>tables = DelayTables::new(netlistdb);
+<a href=#543 id=543 data-nosnippet>543</a>        <span class="kw">for </span>cell <span class="kw">in </span><span class="number">1</span>..netlistdb.num_cells {
+<a href=#544 id=544 data-nosnippet>544</a>            tables.add_library_cell(netlistdb, cell, library, is_sequential(aig, cell));
+<a href=#545 id=545 data-nosnippet>545</a>        }
+<a href=#546 id=546 data-nosnippet>546</a>        handle_untimed(<span class="kw-2">&amp;mut </span>tables, netlistdb, aig);
+<a href=#547 id=547 data-nosnippet>547</a>        <span class="self">Self</span>::new(aig, netlistdb, input_map, <span class="kw-2">&amp;</span>tables, clock_period_ps)
+<a href=#548 id=548 data-nosnippet>548</a>    }
+<a href=#549 id=549 data-nosnippet>549</a>
+<a href=#550 id=550 data-nosnippet>550</a>    <span class="doccomment">/// Timing from a timing-IR document, at one corner. Cells that the document
+<a href=#551 id=551 data-nosnippet>551</a>    /// doesn't cover take their delays from `fallback`.
+<a href=#552 id=552 data-nosnippet>552</a>    </span><span class="attr">#[allow(clippy::too_many_arguments)]
+<a href=#553 id=553 data-nosnippet>553</a>    </span><span class="kw">pub fn </span>from_ir(
+<a href=#554 id=554 data-nosnippet>554</a>        aig: <span class="kw-2">&amp;</span>AIG,
+<a href=#555 id=555 data-nosnippet>555</a>        netlistdb: <span class="kw-2">&amp;</span>NetlistDB,
+<a href=#556 id=556 data-nosnippet>556</a>        input_map: <span class="kw-2">&amp;</span>IndexMap&lt;usize, u32&gt;,
+<a href=#557 id=557 data-nosnippet>557</a>        ir: <span class="kw-2">&amp;</span>timing_ir::TimingIR&lt;<span class="lifetime">'_</span>&gt;,
+<a href=#558 id=558 data-nosnippet>558</a>        clock_period_ps: u64,
+<a href=#559 id=559 data-nosnippet>559</a>        corner_index: u32,
+<a href=#560 id=560 data-nosnippet>560</a>        fallback: <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>TimingLibrary&gt;,
+<a href=#561 id=561 data-nosnippet>561</a>        debug: bool,
+<a href=#562 id=562 data-nosnippet>562</a>    ) -&gt; <span class="self">Self </span>{
+<a href=#563 id=563 data-nosnippet>563</a>        <span class="kw">let </span><span class="kw-2">mut </span>tables = DelayTables::new(netlistdb);
+<a href=#564 id=564 data-nosnippet>564</a>        <span class="kw">let </span>cells = ir_cell_ids(netlistdb, ir);
+<a href=#565 id=565 data-nosnippet>565</a>        <span class="kw">let </span>span = |values| ir_corner(values, corner_index);
+<a href=#566 id=566 data-nosnippet>566</a>        <span class="kw">let </span><span class="kw-2">mut </span>covered = <span class="macro">vec!</span>[<span class="bool-val">false</span>; netlistdb.num_cells];
+<a href=#567 id=567 data-nosnippet>567</a>
+<a href=#568 id=568 data-nosnippet>568</a>        <span class="kw">let </span><span class="kw-2">mut </span>check_times: BTreeMap&lt;(usize, usize, usize), CheckTimes&gt; = BTreeMap::new();
+<a href=#569 id=569 data-nosnippet>569</a>        <span class="kw">for </span>check <span class="kw">in </span>ir.setup_hold_checks().iter().flatten() {
+<a href=#570 id=570 data-nosnippet>570</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>cell) = check.cell_instance().and_then(|c| cells.get(c)) <span class="kw">else </span>{
+<a href=#571 id=571 data-nosnippet>571</a>                <span class="kw">continue</span>;
+<a href=#572 id=572 data-nosnippet>572</a>            };
+<a href=#573 id=573 data-nosnippet>573</a>            <span class="kw">let </span>(<span class="prelude-val">Some</span>(data), <span class="prelude-val">Some</span>(clock)) = (check.d_pin(), check.clk_pin()) <span class="kw">else </span>{
+<a href=#574 id=574 data-nosnippet>574</a>                <span class="kw">continue</span>;
+<a href=#575 id=575 data-nosnippet>575</a>            };
+<a href=#576 id=576 data-nosnippet>576</a>            <span class="kw">let </span>worst = |values| span(values).map(|s: Span| s.latest);
+<a href=#577 id=577 data-nosnippet>577</a>            <span class="kw">let </span>(setup, hold) = (worst(check.setup()), worst(check.hold()));
+<a href=#578 id=578 data-nosnippet>578</a>            <span class="kw">for </span>data_pin <span class="kw">in </span>find_pins(netlistdb, cell, data) {
+<a href=#579 id=579 data-nosnippet>579</a>                <span class="kw">for </span>clock_pin <span class="kw">in </span>find_pins(netlistdb, cell, clock) {
+<a href=#580 id=580 data-nosnippet>580</a>                    <span class="kw">let </span>times = check_times.entry((cell, data_pin, clock_pin)).or_default();
+<a href=#581 id=581 data-nosnippet>581</a>                    <span class="comment">// The record's edge is the data edge.
+<a href=#582 id=582 data-nosnippet>582</a>                    </span><span class="kw">let </span>(on_setup, on_hold) = <span class="kw">match </span>check.edge() {
+<a href=#583 id=583 data-nosnippet>583</a>                        timing_ir::CheckEdge::Negedge =&gt; {
+<a href=#584 id=584 data-nosnippet>584</a>                            (<span class="kw-2">&amp;mut </span>times.setup.fall, <span class="kw-2">&amp;mut </span>times.hold.fall)
+<a href=#585 id=585 data-nosnippet>585</a>                        }
+<a href=#586 id=586 data-nosnippet>586</a>                        <span class="kw">_ </span>=&gt; (<span class="kw-2">&amp;mut </span>times.setup.rise, <span class="kw-2">&amp;mut </span>times.hold.rise),
+<a href=#587 id=587 data-nosnippet>587</a>                    };
+<a href=#588 id=588 data-nosnippet>588</a>                    <span class="kw-2">*</span>on_setup = (<span class="kw-2">*</span>on_setup).max(setup);
+<a href=#589 id=589 data-nosnippet>589</a>                    <span class="kw-2">*</span>on_hold = (<span class="kw-2">*</span>on_hold).max(hold);
+<a href=#590 id=590 data-nosnippet>590</a>                }
+<a href=#591 id=591 data-nosnippet>591</a>            }
 <a href=#592 id=592 data-nosnippet>592</a>        }
-<a href=#593 id=593 data-nosnippet>593</a>        <span class="kw">for </span>arc <span class="kw">in </span>ir.timing_arcs().iter().flatten() {
-<a href=#594 id=594 data-nosnippet>594</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>cell) = arc.cell_instance().and_then(|c| cells.get(c)) <span class="kw">else </span>{
-<a href=#595 id=595 data-nosnippet>595</a>                <span class="kw">continue</span>;
-<a href=#596 id=596 data-nosnippet>596</a>            };
-<a href=#597 id=597 data-nosnippet>597</a>            <span class="kw">let </span>(<span class="prelude-val">Some</span>(from), <span class="prelude-val">Some</span>(to)) = (arc.driver_pin(), arc.load_pin()) <span class="kw">else </span>{
-<a href=#598 id=598 data-nosnippet>598</a>                <span class="kw">continue</span>;
-<a href=#599 id=599 data-nosnippet>599</a>            };
-<a href=#600 id=600 data-nosnippet>600</a>            <span class="kw">let </span>delay = Edges::known(span(arc.rise_delay()), span(arc.fall_delay()));
-<a href=#601 id=601 data-nosnippet>601</a>            <span class="kw">let </span>sense = <span class="kw">match </span>arc.sense() {
-<a href=#602 id=602 data-nosnippet>602</a>                timing_ir::ArcSense::Positive =&gt; ArcSense::Positive,
-<a href=#603 id=603 data-nosnippet>603</a>                timing_ir::ArcSense::Negative =&gt; ArcSense::Negative,
-<a href=#604 id=604 data-nosnippet>604</a>                <span class="kw">_ </span>=&gt; ArcSense::Either,
-<a href=#605 id=605 data-nosnippet>605</a>            };
-<a href=#606 id=606 data-nosnippet>606</a>            <span class="kw">for </span>to_pin <span class="kw">in </span>find_pins(netlistdb, cell, to) {
-<a href=#607 id=607 data-nosnippet>607</a>                <span class="kw">for </span>from_pin <span class="kw">in </span>find_pins(netlistdb, cell, from) {
-<a href=#608 id=608 data-nosnippet>608</a>                    tables.arcs[to_pin].push(Arc {
-<a href=#609 id=609 data-nosnippet>609</a>                        from_pin,
-<a href=#610 id=610 data-nosnippet>610</a>                        delay,
-<a href=#611 id=611 data-nosnippet>611</a>                        sense,
-<a href=#612 id=612 data-nosnippet>612</a>                    });
-<a href=#613 id=613 data-nosnippet>613</a>                    covered[cell] = <span class="bool-val">true</span>;
-<a href=#614 id=614 data-nosnippet>614</a>                }
-<a href=#615 id=615 data-nosnippet>615</a>            }
-<a href=#616 id=616 data-nosnippet>616</a>        }
-<a href=#617 id=617 data-nosnippet>617</a>        <span class="kw">for </span>wire <span class="kw">in </span>ir.interconnect_delays().iter().flatten() {
-<a href=#618 id=618 data-nosnippet>618</a>            <span class="comment">// Wires to a top-level port have no '/', and belong to cell 0.
-<a href=#619 id=619 data-nosnippet>619</a>            </span><span class="kw">let </span><span class="prelude-val">Some</span>(to) = wire.to_pin() <span class="kw">else </span>{ <span class="kw">continue </span>};
-<a href=#620 id=620 data-nosnippet>620</a>            <span class="kw">let </span>(cell, name) = <span class="kw">match </span>to.rsplit_once(<span class="string">'/'</span>) {
-<a href=#621 id=621 data-nosnippet>621</a>                <span class="prelude-val">Some</span>((cell, name)) =&gt; (cells.get(cell).copied(), name),
-<a href=#622 id=622 data-nosnippet>622</a>                <span class="prelude-val">None </span>=&gt; (<span class="prelude-val">Some</span>(<span class="number">0</span>), to),
-<a href=#623 id=623 data-nosnippet>623</a>            };
-<a href=#624 id=624 data-nosnippet>624</a>            <span class="kw">let </span>(<span class="prelude-val">Some</span>(cell), <span class="prelude-val">Some</span>(delay)) = (cell, span(wire.delay())) <span class="kw">else </span>{
-<a href=#625 id=625 data-nosnippet>625</a>                <span class="kw">continue</span>;
-<a href=#626 id=626 data-nosnippet>626</a>            };
-<a href=#627 id=627 data-nosnippet>627</a>            <span class="kw">let </span>delay = Edges {
-<a href=#628 id=628 data-nosnippet>628</a>                rise: span(wire.rise_delay()).unwrap_or(delay),
-<a href=#629 id=629 data-nosnippet>629</a>                fall: span(wire.fall_delay()).unwrap_or(delay),
+<a href=#593 id=593 data-nosnippet>593</a>        <span class="kw">for </span>((cell, data_pin, clock_pin), times) <span class="kw">in </span>check_times {
+<a href=#594 id=594 data-nosnippet>594</a>            <span class="kw">let </span>checks = tables.checks.entry(cell).or_default();
+<a href=#595 id=595 data-nosnippet>595</a>            checks.push(times.build(data_pin, clock_pin));
+<a href=#596 id=596 data-nosnippet>596</a>        }
+<a href=#597 id=597 data-nosnippet>597</a>        <span class="kw">for </span>arc <span class="kw">in </span>ir.timing_arcs().iter().flatten() {
+<a href=#598 id=598 data-nosnippet>598</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>cell) = arc.cell_instance().and_then(|c| cells.get(c)) <span class="kw">else </span>{
+<a href=#599 id=599 data-nosnippet>599</a>                <span class="kw">continue</span>;
+<a href=#600 id=600 data-nosnippet>600</a>            };
+<a href=#601 id=601 data-nosnippet>601</a>            <span class="kw">let </span>(<span class="prelude-val">Some</span>(from), <span class="prelude-val">Some</span>(to)) = (arc.driver_pin(), arc.load_pin()) <span class="kw">else </span>{
+<a href=#602 id=602 data-nosnippet>602</a>                <span class="kw">continue</span>;
+<a href=#603 id=603 data-nosnippet>603</a>            };
+<a href=#604 id=604 data-nosnippet>604</a>            <span class="kw">let </span>delay = Edges::known(span(arc.rise_delay()), span(arc.fall_delay()));
+<a href=#605 id=605 data-nosnippet>605</a>            <span class="kw">let </span>sense = <span class="kw">match </span>arc.sense() {
+<a href=#606 id=606 data-nosnippet>606</a>                timing_ir::ArcSense::Positive =&gt; ArcSense::Positive,
+<a href=#607 id=607 data-nosnippet>607</a>                timing_ir::ArcSense::Negative =&gt; ArcSense::Negative,
+<a href=#608 id=608 data-nosnippet>608</a>                <span class="kw">_ </span>=&gt; ArcSense::Either,
+<a href=#609 id=609 data-nosnippet>609</a>            };
+<a href=#610 id=610 data-nosnippet>610</a>            <span class="kw">for </span>to_pin <span class="kw">in </span>find_pins(netlistdb, cell, to) {
+<a href=#611 id=611 data-nosnippet>611</a>                <span class="kw">for </span>from_pin <span class="kw">in </span>find_pins(netlistdb, cell, from) {
+<a href=#612 id=612 data-nosnippet>612</a>                    tables.arcs[to_pin].push(Arc {
+<a href=#613 id=613 data-nosnippet>613</a>                        from_pin,
+<a href=#614 id=614 data-nosnippet>614</a>                        delay,
+<a href=#615 id=615 data-nosnippet>615</a>                        sense,
+<a href=#616 id=616 data-nosnippet>616</a>                    });
+<a href=#617 id=617 data-nosnippet>617</a>                    covered[cell] = <span class="bool-val">true</span>;
+<a href=#618 id=618 data-nosnippet>618</a>                }
+<a href=#619 id=619 data-nosnippet>619</a>            }
+<a href=#620 id=620 data-nosnippet>620</a>        }
+<a href=#621 id=621 data-nosnippet>621</a>        <span class="kw">for </span>wire <span class="kw">in </span>ir.interconnect_delays().iter().flatten() {
+<a href=#622 id=622 data-nosnippet>622</a>            <span class="comment">// Wires to a top-level port have no '/', and belong to cell 0.
+<a href=#623 id=623 data-nosnippet>623</a>            </span><span class="kw">let </span><span class="prelude-val">Some</span>(to) = wire.to_pin() <span class="kw">else </span>{ <span class="kw">continue </span>};
+<a href=#624 id=624 data-nosnippet>624</a>            <span class="kw">let </span>(cell, name) = <span class="kw">match </span>to.rsplit_once(<span class="string">'/'</span>) {
+<a href=#625 id=625 data-nosnippet>625</a>                <span class="prelude-val">Some</span>((cell, name)) =&gt; (cells.get(cell).copied(), name),
+<a href=#626 id=626 data-nosnippet>626</a>                <span class="prelude-val">None </span>=&gt; (<span class="prelude-val">Some</span>(<span class="number">0</span>), to),
+<a href=#627 id=627 data-nosnippet>627</a>            };
+<a href=#628 id=628 data-nosnippet>628</a>            <span class="kw">let </span>(<span class="prelude-val">Some</span>(cell), <span class="prelude-val">Some</span>(delay)) = (cell, span(wire.delay())) <span class="kw">else </span>{
+<a href=#629 id=629 data-nosnippet>629</a>                <span class="kw">continue</span>;
 <a href=#630 id=630 data-nosnippet>630</a>            };
-<a href=#631 id=631 data-nosnippet>631</a>            <span class="kw">for </span>pin <span class="kw">in </span>find_pins(netlistdb, cell, name) {
-<a href=#632 id=632 data-nosnippet>632</a>                <span class="comment">// A net with several drivers has a record for each.
-<a href=#633 id=633 data-nosnippet>633</a>                </span><span class="kw">let </span>wire = <span class="kw-2">&amp;mut </span>tables.wires[pin];
-<a href=#634 id=634 data-nosnippet>634</a>                <span class="kw-2">*</span>wire = <span class="kw">if </span><span class="kw-2">*</span>wire == Edges::default() {
-<a href=#635 id=635 data-nosnippet>635</a>                    delay
-<a href=#636 id=636 data-nosnippet>636</a>                } <span class="kw">else </span>{
-<a href=#637 id=637 data-nosnippet>637</a>                    wire.zip(delay, Span::union)
-<a href=#638 id=638 data-nosnippet>638</a>                };
-<a href=#639 id=639 data-nosnippet>639</a>            }
-<a href=#640 id=640 data-nosnippet>640</a>        }
-<a href=#641 id=641 data-nosnippet>641</a>        <span class="kw">for </span>record <span class="kw">in </span>ir.clock_arrivals().iter().flatten() {
-<a href=#642 id=642 data-nosnippet>642</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>cell) = record.cell_instance().and_then(|c| cells.get(c)) <span class="kw">else </span>{
-<a href=#643 id=643 data-nosnippet>643</a>                <span class="kw">continue</span>;
-<a href=#644 id=644 data-nosnippet>644</a>            };
-<a href=#645 id=645 data-nosnippet>645</a>            <span class="kw">let </span>(<span class="prelude-val">Some</span>(clock), <span class="prelude-val">Some</span>(arrival)) = (record.clk_pin(), span(record.arrival())) <span class="kw">else </span>{
-<a href=#646 id=646 data-nosnippet>646</a>                <span class="kw">continue</span>;
-<a href=#647 id=647 data-nosnippet>647</a>            };
-<a href=#648 id=648 data-nosnippet>648</a>            <span class="kw">for </span>pin <span class="kw">in </span>find_pins(netlistdb, cell, clock) {
-<a href=#649 id=649 data-nosnippet>649</a>                tables.clock_arrivals.insert(pin, arrival);
-<a href=#650 id=650 data-nosnippet>650</a>            }
-<a href=#651 id=651 data-nosnippet>651</a>        }
-<a href=#652 id=652 data-nosnippet>652</a>
-<a href=#653 id=653 data-nosnippet>653</a>        <span class="comment">// Flops with delays but no checks take their checks from the library.
-<a href=#654 id=654 data-nosnippet>654</a>        </span><span class="kw">for </span><span class="kw-2">&amp;</span>cell <span class="kw">in </span>aig.dffs.keys().filter(|&amp;&amp;c| covered[c]) {
-<a href=#655 id=655 data-nosnippet>655</a>            <span class="kw">let </span>library = fallback.and_then(|l| l.get_cell(<span class="kw-2">&amp;</span>netlistdb.celltypes[cell]));
-<a href=#656 id=656 data-nosnippet>656</a>            <span class="kw">if let </span>(<span class="bool-val">false</span>, <span class="prelude-val">Some</span>(timing)) = (tables.checks.contains_key(<span class="kw-2">&amp;</span>cell), library) {
-<a href=#657 id=657 data-nosnippet>657</a>                <span class="kw">let </span>checks = library_checks(netlistdb, cell, timing);
-<a href=#658 id=658 data-nosnippet>658</a>                tables.checks.insert(cell, checks);
-<a href=#659 id=659 data-nosnippet>659</a>            }
-<a href=#660 id=660 data-nosnippet>660</a>        }
-<a href=#661 id=661 data-nosnippet>661</a>
-<a href=#662 id=662 data-nosnippet>662</a>        <span class="kw">let </span><span class="kw-2">mut </span>from_library = <span class="number">0usize</span>;
-<a href=#663 id=663 data-nosnippet>663</a>        <span class="kw">for </span>cell <span class="kw">in </span>(<span class="number">1</span>..netlistdb.num_cells).filter(|<span class="kw-2">&amp;</span>c| !covered[c]) {
-<a href=#664 id=664 data-nosnippet>664</a>            <span class="kw">if </span>debug {
-<a href=#665 id=665 data-nosnippet>665</a>                <span class="kw">let </span>name = netlistdb.cellnames[cell].dbg_fmt_hier();
-<a href=#666 id=666 data-nosnippet>666</a>                <span class="macro">clilog::debug!</span>(<span class="string">"No timing-IR delays for {name}"</span>);
-<a href=#667 id=667 data-nosnippet>667</a>            }
-<a href=#668 id=668 data-nosnippet>668</a>            <span class="kw">let </span>sequential = is_sequential(aig, cell);
-<a href=#669 id=669 data-nosnippet>669</a>            <span class="kw">if </span>fallback.is_some_and(|l| tables.add_library_cell(netlistdb, cell, l, sequential)) {
-<a href=#670 id=670 data-nosnippet>670</a>                from_library += <span class="number">1</span>;
+<a href=#631 id=631 data-nosnippet>631</a>            <span class="kw">let </span>delay = Edges {
+<a href=#632 id=632 data-nosnippet>632</a>                rise: span(wire.rise_delay()).unwrap_or(delay),
+<a href=#633 id=633 data-nosnippet>633</a>                fall: span(wire.fall_delay()).unwrap_or(delay),
+<a href=#634 id=634 data-nosnippet>634</a>            };
+<a href=#635 id=635 data-nosnippet>635</a>            <span class="kw">for </span>pin <span class="kw">in </span>find_pins(netlistdb, cell, name) {
+<a href=#636 id=636 data-nosnippet>636</a>                <span class="comment">// A net with several drivers has a record for each.
+<a href=#637 id=637 data-nosnippet>637</a>                </span><span class="kw">let </span>wire = <span class="kw-2">&amp;mut </span>tables.wires[pin];
+<a href=#638 id=638 data-nosnippet>638</a>                <span class="kw-2">*</span>wire = <span class="kw">if </span><span class="kw-2">*</span>wire == Edges::default() {
+<a href=#639 id=639 data-nosnippet>639</a>                    delay
+<a href=#640 id=640 data-nosnippet>640</a>                } <span class="kw">else </span>{
+<a href=#641 id=641 data-nosnippet>641</a>                    wire.zip(delay, Span::union)
+<a href=#642 id=642 data-nosnippet>642</a>                };
+<a href=#643 id=643 data-nosnippet>643</a>            }
+<a href=#644 id=644 data-nosnippet>644</a>        }
+<a href=#645 id=645 data-nosnippet>645</a>        <span class="kw">for </span>record <span class="kw">in </span>ir.clock_arrivals().iter().flatten() {
+<a href=#646 id=646 data-nosnippet>646</a>            <span class="kw">let </span><span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>cell) = record.cell_instance().and_then(|c| cells.get(c)) <span class="kw">else </span>{
+<a href=#647 id=647 data-nosnippet>647</a>                <span class="kw">continue</span>;
+<a href=#648 id=648 data-nosnippet>648</a>            };
+<a href=#649 id=649 data-nosnippet>649</a>            <span class="kw">let </span>(<span class="prelude-val">Some</span>(clock), <span class="prelude-val">Some</span>(arrival)) = (record.clk_pin(), span(record.arrival())) <span class="kw">else </span>{
+<a href=#650 id=650 data-nosnippet>650</a>                <span class="kw">continue</span>;
+<a href=#651 id=651 data-nosnippet>651</a>            };
+<a href=#652 id=652 data-nosnippet>652</a>            <span class="kw">for </span>pin <span class="kw">in </span>find_pins(netlistdb, cell, clock) {
+<a href=#653 id=653 data-nosnippet>653</a>                tables.clock_arrivals.insert(pin, arrival);
+<a href=#654 id=654 data-nosnippet>654</a>            }
+<a href=#655 id=655 data-nosnippet>655</a>        }
+<a href=#656 id=656 data-nosnippet>656</a>
+<a href=#657 id=657 data-nosnippet>657</a>        <span class="comment">// Flops with delays but no checks take their checks from the library.
+<a href=#658 id=658 data-nosnippet>658</a>        </span><span class="kw">for </span><span class="kw-2">&amp;</span>cell <span class="kw">in </span>aig.dffs.keys().filter(|&amp;&amp;c| covered[c]) {
+<a href=#659 id=659 data-nosnippet>659</a>            <span class="kw">let </span>library = fallback.and_then(|l| l.get_cell(<span class="kw-2">&amp;</span>netlistdb.celltypes[cell]));
+<a href=#660 id=660 data-nosnippet>660</a>            <span class="kw">if let </span>(<span class="bool-val">false</span>, <span class="prelude-val">Some</span>(timing)) = (tables.checks.contains_key(<span class="kw-2">&amp;</span>cell), library) {
+<a href=#661 id=661 data-nosnippet>661</a>                <span class="kw">let </span>checks = library_checks(netlistdb, cell, timing);
+<a href=#662 id=662 data-nosnippet>662</a>                tables.checks.insert(cell, checks);
+<a href=#663 id=663 data-nosnippet>663</a>            }
+<a href=#664 id=664 data-nosnippet>664</a>        }
+<a href=#665 id=665 data-nosnippet>665</a>
+<a href=#666 id=666 data-nosnippet>666</a>        <span class="kw">let </span><span class="kw-2">mut </span>from_library = <span class="number">0usize</span>;
+<a href=#667 id=667 data-nosnippet>667</a>        <span class="kw">for </span>cell <span class="kw">in </span>(<span class="number">1</span>..netlistdb.num_cells).filter(|<span class="kw-2">&amp;</span>c| !covered[c]) {
+<a href=#668 id=668 data-nosnippet>668</a>            <span class="kw">if </span>debug {
+<a href=#669 id=669 data-nosnippet>669</a>                <span class="kw">let </span>name = netlistdb.cellnames[cell].dbg_fmt_hier();
+<a href=#670 id=670 data-nosnippet>670</a>                <span class="macro">clilog::debug!</span>(<span class="string">"No timing-IR delays for {name}"</span>);
 <a href=#671 id=671 data-nosnippet>671</a>            }
-<a href=#672 id=672 data-nosnippet>672</a>        }
-<a href=#673 id=673 data-nosnippet>673</a>        <span class="macro">clilog::info!</span>(
-<a href=#674 id=674 data-nosnippet>674</a>            <span class="string">"Timing IR covers {} cells; {from_library} more use library delays"</span>,
-<a href=#675 id=675 data-nosnippet>675</a>            covered.iter().filter(|&amp;&amp;c| c).count()
-<a href=#676 id=676 data-nosnippet>676</a>        );
-<a href=#677 id=677 data-nosnippet>677</a>        handle_untimed(<span class="kw-2">&amp;mut </span>tables, netlistdb, aig);
-<a href=#678 id=678 data-nosnippet>678</a>        <span class="self">Self</span>::new(aig, netlistdb, input_map, <span class="kw-2">&amp;</span>tables, clock_period_ps)
-<a href=#679 id=679 data-nosnippet>679</a>    }
-<a href=#680 id=680 data-nosnippet>680</a>
-<a href=#681 id=681 data-nosnippet>681</a>    <span class="kw">fn </span>new(
-<a href=#682 id=682 data-nosnippet>682</a>        aig: <span class="kw-2">&amp;</span>AIG,
-<a href=#683 id=683 data-nosnippet>683</a>        netlistdb: <span class="kw-2">&amp;</span>NetlistDB,
-<a href=#684 id=684 data-nosnippet>684</a>        input_map: <span class="kw-2">&amp;</span>IndexMap&lt;usize, u32&gt;,
-<a href=#685 id=685 data-nosnippet>685</a>        tables: <span class="kw-2">&amp;</span>DelayTables,
-<a href=#686 id=686 data-nosnippet>686</a>        clock_period_ps: u64,
-<a href=#687 id=687 data-nosnippet>687</a>    ) -&gt; <span class="self">Self </span>{
-<a href=#688 id=688 data-nosnippet>688</a>        <span class="kw">let </span>sequential: Vec&lt;bool&gt; = (<span class="number">0</span>..netlistdb.num_cells)
-<a href=#689 id=689 data-nosnippet>689</a>            .map(|cell| is_sequential(aig, cell))
-<a href=#690 id=690 data-nosnippet>690</a>            .collect();
-<a href=#691 id=691 data-nosnippet>691</a>        <span class="kw">let </span>fanin = Fanin::new(netlistdb, tables, <span class="kw-2">&amp;</span>sequential);
-<a href=#692 id=692 data-nosnippet>692</a>        <span class="kw">let </span>walk = propagate(<span class="kw-2">&amp;</span>fanin);
-<a href=#693 id=693 data-nosnippet>693</a>        <span class="kw">let </span>arrival = <span class="kw-2">&amp;</span>walk.arrival;
-<a href=#694 id=694 data-nosnippet>694</a>
-<a href=#695 id=695 data-nosnippet>695</a>        <span class="kw">let </span><span class="kw-2">mut </span>flops = Vec::with_capacity(aig.dffs.len());
-<a href=#696 id=696 data-nosnippet>696</a>        <span class="kw">let </span>(<span class="kw-2">mut </span>unplaced, <span class="kw-2">mut </span>unskewed) = (<span class="number">0usize</span>, <span class="number">0usize</span>);
-<a href=#697 id=697 data-nosnippet>697</a>        <span class="kw">for </span>(<span class="kw-2">&amp;</span>cell, dff) <span class="kw">in </span><span class="kw-2">&amp;</span>aig.dffs {
-<a href=#698 id=698 data-nosnippet>698</a>            <span class="comment">// Look the flop up by its output. Flops with the same input but
-<a href=#699 id=699 data-nosnippet>699</a>            // different enables have a state bit each. One with a constant input
-<a href=#700 id=700 data-nosnippet>700</a>            // never changes, and has none.
-<a href=#701 id=701 data-nosnippet>701</a>            </span><span class="kw">let </span><span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>state_pos) = input_map.get(<span class="kw-2">&amp;</span>dff.q).filter(|<span class="kw">_</span>| dff.d_iv &gt; <span class="number">1</span>) <span class="kw">else </span>{
-<a href=#702 id=702 data-nosnippet>702</a>                unplaced += <span class="number">1</span>;
-<a href=#703 id=703 data-nosnippet>703</a>                <span class="kw">continue</span>;
-<a href=#704 id=704 data-nosnippet>704</a>            };
-<a href=#705 id=705 data-nosnippet>705</a>            <span class="kw">let </span><span class="kw-2">mut </span>flop = FlopTiming {
-<a href=#706 id=706 data-nosnippet>706</a>                cell,
-<a href=#707 id=707 data-nosnippet>707</a>                name: netlistdb.cellnames[cell].dbg_fmt_hier(),
-<a href=#708 id=708 data-nosnippet>708</a>                state_pos,
-<a href=#709 id=709 data-nosnippet>709</a>                setup: <span class="prelude-val">None</span>,
-<a href=#710 id=710 data-nosnippet>710</a>                hold: <span class="prelude-val">None</span>,
-<a href=#711 id=711 data-nosnippet>711</a>            };
-<a href=#712 id=712 data-nosnippet>712</a>            <span class="kw">for </span>check <span class="kw">in </span>tables.checks.get(<span class="kw-2">&amp;</span>cell).into_iter().flatten() {
-<a href=#713 id=713 data-nosnippet>713</a>                <span class="kw">let </span>data = arrival[check.data_pin];
-<a href=#714 id=714 data-nosnippet>714</a>                <span class="kw">if </span>data == Arrival::default() {
-<a href=#715 id=715 data-nosnippet>715</a>                    <span class="kw">continue</span>;
-<a href=#716 id=716 data-nosnippet>716</a>                }
-<a href=#717 id=717 data-nosnippet>717</a>                <span class="kw">let </span>clock = tables.clock_arrivals.get(<span class="kw-2">&amp;</span>check.clock_pin).copied();
-<a href=#718 id=718 data-nosnippet>718</a>                unskewed += usize::from(clock.is_none());
-<a href=#719 id=719 data-nosnippet>719</a>                <span class="kw">let </span>clock = clock.unwrap_or_default();
-<a href=#720 id=720 data-nosnippet>720</a>
-<a href=#721 id=721 data-nosnippet>721</a>                <span class="kw">let </span>(setup, hold) = check.check(data, clock, clock_period_ps);
-<a href=#722 id=722 data-nosnippet>722</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(setup) = setup {
-<a href=#723 id=723 data-nosnippet>723</a>                    keep_worst(<span class="kw-2">&amp;mut </span>flop.setup, setup);
-<a href=#724 id=724 data-nosnippet>724</a>                }
-<a href=#725 id=725 data-nosnippet>725</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(hold) = hold {
-<a href=#726 id=726 data-nosnippet>726</a>                    keep_worst(<span class="kw-2">&amp;mut </span>flop.hold, hold);
-<a href=#727 id=727 data-nosnippet>727</a>                }
-<a href=#728 id=728 data-nosnippet>728</a>            }
-<a href=#729 id=729 data-nosnippet>729</a>            flops.push(flop);
-<a href=#730 id=730 data-nosnippet>730</a>        }
-<a href=#731 id=731 data-nosnippet>731</a>        <span class="kw">if </span>unplaced &gt; <span class="number">0 </span>{
-<a href=#732 id=732 data-nosnippet>732</a>            <span class="macro">clilog::debug!</span>(<span class="string">"Path timing: {unplaced} flops aren't in the simulation state"</span>);
-<a href=#733 id=733 data-nosnippet>733</a>        }
-<a href=#734 id=734 data-nosnippet>734</a>        <span class="kw">if </span>unskewed &gt; <span class="number">0 </span>&amp;&amp; !tables.clock_arrivals.is_empty() {
-<a href=#735 id=735 data-nosnippet>735</a>            <span class="macro">clilog::warn!</span>(
-<a href=#736 id=736 data-nosnippet>736</a>                <span class="string">"Path timing: {unskewed} checks have no clock arrival and assume 0 ps, \
-<a href=#737 id=737 data-nosnippet>737</a>                 although others have one"
-<a href=#738 id=738 data-nosnippet>738</a>            </span>);
-<a href=#739 id=739 data-nosnippet>739</a>        }
-<a href=#740 id=740 data-nosnippet>740</a>
-<a href=#741 id=741 data-nosnippet>741</a>        <span class="kw">let </span>latest = arrival
-<a href=#742 id=742 data-nosnippet>742</a>            .iter()
-<a href=#743 id=743 data-nosnippet>743</a>            .map(|a| either(a.rise, a.fall).map_or(<span class="number">0</span>, |s| to_ps(s.latest).max(<span class="number">0</span>) <span class="kw">as </span>u64))
-<a href=#744 id=744 data-nosnippet>744</a>            .collect();
-<a href=#745 id=745 data-nosnippet>745</a>        <span class="kw">let </span>failing = flops.iter().filter(|f| fails(<span class="kw-2">&amp;</span>f.setup) || fails(<span class="kw-2">&amp;</span>f.hold));
-<a href=#746 id=746 data-nosnippet>746</a>        <span class="kw">let </span>cones = Cones::new(aig, input_map, <span class="kw-2">&amp;</span>fanin, <span class="kw-2">&amp;</span>walk, failing, clock_period_ps);
-<a href=#747 id=747 data-nosnippet>747</a>        <span class="kw">let </span>timing = <span class="self">Self </span>{
-<a href=#748 id=748 data-nosnippet>748</a>            clock_period_ps,
-<a href=#749 id=749 data-nosnippet>749</a>            flops: by_state_word(flops),
-<a href=#750 id=750 data-nosnippet>750</a>            latest,
-<a href=#751 id=751 data-nosnippet>751</a>            cones,
-<a href=#752 id=752 data-nosnippet>752</a>        };
-<a href=#753 id=753 data-nosnippet>753</a>        <span class="kw">let </span>count = |f: <span class="kw">fn</span>(<span class="kw-2">&amp;</span>FlopTiming) -&gt; bool| timing.flops().filter(|flop| f(flop)).count();
-<a href=#754 id=754 data-nosnippet>754</a>        <span class="macro">clilog::info!</span>(
-<a href=#755 id=755 data-nosnippet>755</a>            <span class="string">"Path timing at a {clock_period_ps} ps clock: {} flops, {} with clocked paths, \
-<a href=#756 id=756 data-nosnippet>756</a>             {} fail setup, {} fail hold"</span>,
-<a href=#757 id=757 data-nosnippet>757</a>            timing.flops().count(),
-<a href=#758 id=758 data-nosnippet>758</a>            count(|f| f.setup.is_some()),
-<a href=#759 id=759 data-nosnippet>759</a>            count(|f| fails(<span class="kw-2">&amp;</span>f.setup)),
-<a href=#760 id=760 data-nosnippet>760</a>            count(|f| fails(<span class="kw-2">&amp;</span>f.hold))
-<a href=#761 id=761 data-nosnippet>761</a>        );
-<a href=#762 id=762 data-nosnippet>762</a>        timing
-<a href=#763 id=763 data-nosnippet>763</a>    }
-<a href=#764 id=764 data-nosnippet>764</a>
-<a href=#765 id=765 data-nosnippet>765</a>    <span class="attr">#[cfg(test)]
-<a href=#766 id=766 data-nosnippet>766</a>    </span><span class="kw">pub fn </span>from_flops(clock_period_ps: u64, flops: Vec&lt;FlopTiming&gt;) -&gt; <span class="self">Self </span>{
-<a href=#767 id=767 data-nosnippet>767</a>        <span class="self">Self </span>{
-<a href=#768 id=768 data-nosnippet>768</a>            clock_period_ps,
-<a href=#769 id=769 data-nosnippet>769</a>            flops: by_state_word(flops),
-<a href=#770 id=770 data-nosnippet>770</a>            ..Default::default()
-<a href=#771 id=771 data-nosnippet>771</a>        }
-<a href=#772 id=772 data-nosnippet>772</a>    }
-<a href=#773 id=773 data-nosnippet>773</a>
-<a href=#774 id=774 data-nosnippet>774</a>    <span class="doccomment">/// Every flop in the simulation state, in state order.
-<a href=#775 id=775 data-nosnippet>775</a>    </span><span class="kw">pub fn </span>flops(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw">impl </span>Iterator&lt;Item = <span class="kw-2">&amp;</span>FlopTiming&gt; {
-<a href=#776 id=776 data-nosnippet>776</a>        <span class="self">self</span>.flops.values().flatten()
-<a href=#777 id=777 data-nosnippet>777</a>    }
-<a href=#778 id=778 data-nosnippet>778</a>
-<a href=#779 id=779 data-nosnippet>779</a>    <span class="doccomment">/// A check of this timing's reports against the values of their cycle.
-<a href=#780 id=780 data-nosnippet>780</a>    </span><span class="kw">pub fn </span>value_check(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; ValueCheck&lt;<span class="lifetime">'_</span>&gt; {
-<a href=#781 id=781 data-nosnippet>781</a>        ValueCheck::new(<span class="kw-2">&amp;</span><span class="self">self</span>.cones)
-<a href=#782 id=782 data-nosnippet>782</a>    }
-<a href=#783 id=783 data-nosnippet>783</a>
-<a href=#784 id=784 data-nosnippet>784</a>    <span class="doccomment">/// Latest arrival at a netlist pin, or 0 if no clocked path reaches it.
-<a href=#785 id=785 data-nosnippet>785</a>    </span><span class="kw">pub fn </span>latest_at(<span class="kw-2">&amp;</span><span class="self">self</span>, pin: usize) -&gt; u64 {
-<a href=#786 id=786 data-nosnippet>786</a>        <span class="self">self</span>.latest[pin]
-<a href=#787 id=787 data-nosnippet>787</a>    }
-<a href=#788 id=788 data-nosnippet>788</a>
-<a href=#789 id=789 data-nosnippet>789</a>    <span class="doccomment">/// Two words per state word: the flops that fail setup, then those that
-<a href=#790 id=790 data-nosnippet>790</a>    /// fail hold. The kernels report one of these when its value changes.
-<a href=#791 id=791 data-nosnippet>791</a>    </span><span class="kw">pub fn </span>violation_masks(<span class="kw-2">&amp;</span><span class="self">self</span>, num_state_words: usize) -&gt; Vec&lt;u32&gt; {
-<a href=#792 id=792 data-nosnippet>792</a>        <span class="kw">let </span><span class="kw-2">mut </span>masks = <span class="macro">vec!</span>[<span class="number">0u32</span>; num_state_words * <span class="number">2</span>];
-<a href=#793 id=793 data-nosnippet>793</a>        <span class="kw">for </span>flop <span class="kw">in </span><span class="self">self</span>.flops() {
-<a href=#794 id=794 data-nosnippet>794</a>            <span class="kw">let </span>(word, bit) = (flop.state_pos <span class="kw">as </span>usize / <span class="number">32</span>, flop.state_pos % <span class="number">32</span>);
-<a href=#795 id=795 data-nosnippet>795</a>            masks[word * <span class="number">2</span>] |= u32::from(fails(<span class="kw-2">&amp;</span>flop.setup)) &lt;&lt; bit;
-<a href=#796 id=796 data-nosnippet>796</a>            masks[word * <span class="number">2 </span>+ <span class="number">1</span>] |= u32::from(fails(<span class="kw-2">&amp;</span>flop.hold)) &lt;&lt; bit;
-<a href=#797 id=797 data-nosnippet>797</a>        }
-<a href=#798 id=798 data-nosnippet>798</a>        masks
-<a href=#799 id=799 data-nosnippet>799</a>    }
-<a href=#800 id=800 data-nosnippet>800</a>
-<a href=#801 id=801 data-nosnippet>801</a>    <span class="doccomment">/// The flops that fail `kind` among the given bits of a state word.
-<a href=#802 id=802 data-nosnippet>802</a>    </span><span class="kw">pub fn </span>failures(
-<a href=#803 id=803 data-nosnippet>803</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
-<a href=#804 id=804 data-nosnippet>804</a>        kind: ViolationKind,
-<a href=#805 id=805 data-nosnippet>805</a>        word: u32,
-<a href=#806 id=806 data-nosnippet>806</a>        bits: u32,
-<a href=#807 id=807 data-nosnippet>807</a>    ) -&gt; <span class="kw">impl </span>Iterator&lt;Item = (<span class="kw-2">&amp;</span>FlopTiming, EndpointCheck)&gt; {
-<a href=#808 id=808 data-nosnippet>808</a>        <span class="kw">let </span>flops = <span class="self">self</span>.flops.get(<span class="kw-2">&amp;</span>word).into_iter().flatten();
-<a href=#809 id=809 data-nosnippet>809</a>        flops
-<a href=#810 id=810 data-nosnippet>810</a>            .filter(<span class="kw">move </span>|flop| bits &gt;&gt; (flop.state_pos % <span class="number">32</span>) &amp; <span class="number">1 </span>!= <span class="number">0</span>)
-<a href=#811 id=811 data-nosnippet>811</a>            .filter_map(<span class="kw">move </span>|flop| {
-<a href=#812 id=812 data-nosnippet>812</a>                <span class="kw">let </span>check = <span class="kw">match </span>kind {
-<a href=#813 id=813 data-nosnippet>813</a>                    ViolationKind::Setup =&gt; flop.setup,
-<a href=#814 id=814 data-nosnippet>814</a>                    ViolationKind::Hold =&gt; flop.hold,
-<a href=#815 id=815 data-nosnippet>815</a>                };
-<a href=#816 id=816 data-nosnippet>816</a>                <span class="prelude-val">Some</span>((flop, check.filter(|c| c.slack_ps &lt; <span class="number">0</span>)<span class="question-mark">?</span>))
-<a href=#817 id=817 data-nosnippet>817</a>            })
-<a href=#818 id=818 data-nosnippet>818</a>    }
-<a href=#819 id=819 data-nosnippet>819</a>}
-<a href=#820 id=820 data-nosnippet>820</a>
-<a href=#821 id=821 data-nosnippet>821</a><span class="kw">fn </span>by_state_word(<span class="kw-2">mut </span>flops: Vec&lt;FlopTiming&gt;) -&gt; BTreeMap&lt;u32, Vec&lt;FlopTiming&gt;&gt; {
-<a href=#822 id=822 data-nosnippet>822</a>    flops.sort_by(|a, b| (a.state_pos, <span class="kw-2">&amp;</span>a.name).cmp(<span class="kw-2">&amp;</span>(b.state_pos, <span class="kw-2">&amp;</span>b.name)));
-<a href=#823 id=823 data-nosnippet>823</a>    <span class="kw">let </span><span class="kw-2">mut </span>words: BTreeMap&lt;u32, Vec&lt;FlopTiming&gt;&gt; = BTreeMap::new();
-<a href=#824 id=824 data-nosnippet>824</a>    <span class="kw">for </span>flop <span class="kw">in </span>flops {
-<a href=#825 id=825 data-nosnippet>825</a>        words.entry(flop.state_pos / <span class="number">32</span>).or_default().push(flop);
-<a href=#826 id=826 data-nosnippet>826</a>    }
-<a href=#827 id=827 data-nosnippet>827</a>    words
-<a href=#828 id=828 data-nosnippet>828</a>}
-<a href=#829 id=829 data-nosnippet>829</a>
-<a href=#830 id=830 data-nosnippet>830</a><span class="kw">fn </span>keep_worst(worst: <span class="kw-2">&amp;mut </span><span class="prelude-ty">Option</span>&lt;EndpointCheck&gt;, check: EndpointCheck) {
-<a href=#831 id=831 data-nosnippet>831</a>    <span class="kw">if </span>worst.is_none_or(|w| check.slack_ps &lt; w.slack_ps) {
-<a href=#832 id=832 data-nosnippet>832</a>        <span class="kw-2">*</span>worst = <span class="prelude-val">Some</span>(check);
-<a href=#833 id=833 data-nosnippet>833</a>    }
-<a href=#834 id=834 data-nosnippet>834</a>}
-<a href=#835 id=835 data-nosnippet>835</a>
-<a href=#836 id=836 data-nosnippet>836</a><span class="kw">fn </span>is_sequential(aig: <span class="kw-2">&amp;</span>AIG, cell: usize) -&gt; bool {
-<a href=#837 id=837 data-nosnippet>837</a>    aig.dffs.contains_key(<span class="kw-2">&amp;</span>cell) || aig.srams.contains_key(<span class="kw-2">&amp;</span>cell)
-<a href=#838 id=838 data-nosnippet>838</a>}
-<a href=#839 id=839 data-nosnippet>839</a>
-<a href=#840 id=840 data-nosnippet>840</a><span class="doccomment">/// Gate outputs with no delays pass either edge through in 0 ps, so that the
-<a href=#841 id=841 data-nosnippet>841</a>/// paths through them are still checked. Paths from a flop or RAM with none can't be.
-<a href=#842 id=842 data-nosnippet>842</a></span><span class="kw">fn </span>handle_untimed(tables: <span class="kw-2">&amp;mut </span>DelayTables, netlistdb: <span class="kw-2">&amp;</span>NetlistDB, aig: <span class="kw-2">&amp;</span>AIG) {
-<a href=#843 id=843 data-nosnippet>843</a>    <span class="kw">let </span>(<span class="kw-2">mut </span>gates, <span class="kw-2">mut </span>launches) = (BTreeSet::new(), BTreeSet::new());
-<a href=#844 id=844 data-nosnippet>844</a>    <span class="kw">for </span>to <span class="kw">in </span><span class="number">0</span>..netlistdb.num_pins {
-<a href=#845 id=845 data-nosnippet>845</a>        <span class="kw">let </span>cell = netlistdb.pin2cell[to];
-<a href=#846 id=846 data-nosnippet>846</a>        <span class="kw">let </span>is_output = netlistdb.pindirect[to] == Direction::O;
-<a href=#847 id=847 data-nosnippet>847</a>        <span class="kw">if </span>cell == <span class="number">0 </span>|| !is_output || !tables.arcs[to].is_empty() {
-<a href=#848 id=848 data-nosnippet>848</a>            <span class="kw">continue</span>;
-<a href=#849 id=849 data-nosnippet>849</a>        }
-<a href=#850 id=850 data-nosnippet>850</a>        <span class="kw">let </span>cell_type = netlistdb.celltypes[cell].as_str();
-<a href=#851 id=851 data-nosnippet>851</a>        <span class="kw">if </span>is_sequential(aig, cell) {
-<a href=#852 id=852 data-nosnippet>852</a>            launches.insert(cell_type);
-<a href=#853 id=853 data-nosnippet>853</a>            <span class="kw">continue</span>;
-<a href=#854 id=854 data-nosnippet>854</a>        }
-<a href=#855 id=855 data-nosnippet>855</a>        <span class="kw">let </span>pins = netlistdb.cell2pin.iter_set(cell);
-<a href=#856 id=856 data-nosnippet>856</a>        tables.arcs[to] = pins
-<a href=#857 id=857 data-nosnippet>857</a>            .filter(|<span class="kw-2">&amp;</span>pin| netlistdb.pindirect[pin] == Direction::I)
-<a href=#858 id=858 data-nosnippet>858</a>            .map(|from_pin| Arc {
-<a href=#859 id=859 data-nosnippet>859</a>                from_pin,
-<a href=#860 id=860 data-nosnippet>860</a>                delay: Edges::default(),
-<a href=#861 id=861 data-nosnippet>861</a>                sense: ArcSense::Either,
-<a href=#862 id=862 data-nosnippet>862</a>            })
-<a href=#863 id=863 data-nosnippet>863</a>            .collect();
-<a href=#864 id=864 data-nosnippet>864</a>        <span class="kw">if </span>!tables.arcs[to].is_empty() {
-<a href=#865 id=865 data-nosnippet>865</a>            gates.insert(cell_type);
-<a href=#866 id=866 data-nosnippet>866</a>        }
-<a href=#867 id=867 data-nosnippet>867</a>    }
-<a href=#868 id=868 data-nosnippet>868</a>    <span class="kw">if </span>!gates.is_empty() {
-<a href=#869 id=869 data-nosnippet>869</a>        <span class="macro">clilog::warn!</span>(<span class="string">"Path timing: no delays for these gates, using 0 ps: {gates:?}"</span>);
-<a href=#870 id=870 data-nosnippet>870</a>    }
-<a href=#871 id=871 data-nosnippet>871</a>    <span class="kw">if </span>!launches.is_empty() {
-<a href=#872 id=872 data-nosnippet>872</a>        <span class="macro">clilog::warn!</span>(
-<a href=#873 id=873 data-nosnippet>873</a>            <span class="string">"Path timing: no delays for these flops and RAMs, so paths from them \
-<a href=#874 id=874 data-nosnippet>874</a>             aren't checked: {launches:?}"
-<a href=#875 id=875 data-nosnippet>875</a>        </span>);
-<a href=#876 id=876 data-nosnippet>876</a>    }
-<a href=#877 id=877 data-nosnippet>877</a>}
-<a href=#878 id=878 data-nosnippet>878</a>
-<a href=#879 id=879 data-nosnippet>879</a><span class="doccomment">/// Netlist cells by the instance path that the IR uses, which separates levels
-<a href=#880 id=880 data-nosnippet>880</a>/// with '/'. If the netlist has one more level at the top, it's dropped.
-<a href=#881 id=881 data-nosnippet>881</a></span><span class="kw">fn </span>ir_cell_ids(netlistdb: <span class="kw-2">&amp;</span>NetlistDB, ir: <span class="kw-2">&amp;</span>timing_ir::TimingIR&lt;<span class="lifetime">'_</span>&gt;) -&gt; HashMap&lt;String, usize&gt; {
-<a href=#882 id=882 data-nosnippet>882</a>    <span class="kw">let </span><span class="kw-2">mut </span>paths: Vec&lt;(String, usize)&gt; = (<span class="number">1</span>..netlistdb.num_cells)
-<a href=#883 id=883 data-nosnippet>883</a>        .map(|cell| (netlistdb.cellnames[cell].dbg_fmt_hier(), cell))
-<a href=#884 id=884 data-nosnippet>884</a>        .collect();
-<a href=#885 id=885 data-nosnippet>885</a>
-<a href=#886 id=886 data-nosnippet>886</a>    <span class="kw">let </span>arcs = ir.timing_arcs().into_iter().flatten();
-<a href=#887 id=887 data-nosnippet>887</a>    <span class="kw">let </span>checks = ir.setup_hold_checks().into_iter().flatten();
-<a href=#888 id=888 data-nosnippet>888</a>    <span class="kw">let </span>named: HashSet&lt;<span class="kw-2">&amp;</span>str&gt; = arcs
-<a href=#889 id=889 data-nosnippet>889</a>        .filter_map(|a| a.cell_instance())
-<a href=#890 id=890 data-nosnippet>890</a>        .chain(checks.filter_map(|c| c.cell_instance()))
-<a href=#891 id=891 data-nosnippet>891</a>        .collect();
-<a href=#892 id=892 data-nosnippet>892</a>    <span class="kw">fn </span>below_top(path: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>str&gt; {
-<a href=#893 id=893 data-nosnippet>893</a>        path.split_once(<span class="string">'/'</span>).map(|(<span class="kw">_</span>, rest)| rest)
-<a href=#894 id=894 data-nosnippet>894</a>    }
-<a href=#895 id=895 data-nosnippet>895</a>    <span class="kw">let </span>as_is = paths
-<a href=#896 id=896 data-nosnippet>896</a>        .iter()
-<a href=#897 id=897 data-nosnippet>897</a>        .filter(|(p, <span class="kw">_</span>)| named.contains(p.as_str()))
-<a href=#898 id=898 data-nosnippet>898</a>        .count();
-<a href=#899 id=899 data-nosnippet>899</a>    <span class="kw">let </span>stripped = paths
-<a href=#900 id=900 data-nosnippet>900</a>        .iter()
-<a href=#901 id=901 data-nosnippet>901</a>        .filter(|(p, <span class="kw">_</span>)| below_top(p).is_some_and(|p| named.contains(p)))
-<a href=#902 id=902 data-nosnippet>902</a>        .count();
-<a href=#903 id=903 data-nosnippet>903</a>    <span class="kw">if </span>stripped &gt; as_is {
-<a href=#904 id=904 data-nosnippet>904</a>        <span class="macro">clilog::info!</span>(<span class="string">"The timing IR leaves out the netlist's top level of hierarchy"</span>);
-<a href=#905 id=905 data-nosnippet>905</a>        <span class="kw">for </span>(path, <span class="kw">_</span>) <span class="kw">in </span><span class="kw-2">&amp;mut </span>paths {
-<a href=#906 id=906 data-nosnippet>906</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(rest) = below_top(path) {
-<a href=#907 id=907 data-nosnippet>907</a>                <span class="kw-2">*</span>path = rest.to_string();
-<a href=#908 id=908 data-nosnippet>908</a>            }
-<a href=#909 id=909 data-nosnippet>909</a>        }
-<a href=#910 id=910 data-nosnippet>910</a>    }
-<a href=#911 id=911 data-nosnippet>911</a>    paths.into_iter().collect()
-<a href=#912 id=912 data-nosnippet>912</a>}
-<a href=#913 id=913 data-nosnippet>913</a>
-<a href=#914 id=914 data-nosnippet>914</a><span class="doccomment">/// The value at a corner. A record that lacks the corner uses its
-<a href=#915 id=915 data-nosnippet>915</a>/// first one, so that single-corner records work with any corner choice.
-<a href=#916 id=916 data-nosnippet>916</a></span><span class="kw">fn </span>ir_corner(
-<a href=#917 id=917 data-nosnippet>917</a>    values: <span class="prelude-ty">Option</span>&lt;timing_ir::Vector&lt;<span class="lifetime">'_</span>, timing_ir::TimingValue&gt;&gt;,
-<a href=#918 id=918 data-nosnippet>918</a>    corner_index: u32,
-<a href=#919 id=919 data-nosnippet>919</a>) -&gt; <span class="prelude-ty">Option</span>&lt;Span&gt; {
-<a href=#920 id=920 data-nosnippet>920</a>    <span class="kw">let </span>values = values<span class="question-mark">?</span>;
-<a href=#921 id=921 data-nosnippet>921</a>    <span class="kw">let </span>at = |index| values.iter().find(|v| v.corner_index() == index);
-<a href=#922 id=922 data-nosnippet>922</a>    <span class="kw">let </span>value = at(corner_index)
-<a href=#923 id=923 data-nosnippet>923</a>        .or_else(|| at(<span class="number">0</span>))
-<a href=#924 id=924 data-nosnippet>924</a>        .or_else(|| values.iter().next())<span class="question-mark">?</span>;
-<a href=#925 id=925 data-nosnippet>925</a>    <span class="comment">// `min` and `max` are the fast and slow conditions, not the sizes of the
-<a href=#926 id=926 data-nosnippet>926</a>    // values. A hold time is often larger in the fast one.
-<a href=#927 id=927 data-nosnippet>927</a>    </span><span class="kw">let </span>(fast, slow) = (fs(value.min()), fs(value.max()));
-<a href=#928 id=928 data-nosnippet>928</a>    <span class="prelude-val">Some</span>(Span::new(fast.min(slow), fast.max(slow)))
-<a href=#929 id=929 data-nosnippet>929</a>}
-<a href=#930 id=930 data-nosnippet>930</a>
-<a href=#931 id=931 data-nosnippet>931</a><span class="attr">#[cfg(test)]
-<a href=#932 id=932 data-nosnippet>932</a></span><span class="kw">mod </span>tests;
+<a href=#672 id=672 data-nosnippet>672</a>            <span class="kw">let </span>sequential = is_sequential(aig, cell);
+<a href=#673 id=673 data-nosnippet>673</a>            <span class="kw">if </span>fallback.is_some_and(|l| tables.add_library_cell(netlistdb, cell, l, sequential)) {
+<a href=#674 id=674 data-nosnippet>674</a>                from_library += <span class="number">1</span>;
+<a href=#675 id=675 data-nosnippet>675</a>            }
+<a href=#676 id=676 data-nosnippet>676</a>        }
+<a href=#677 id=677 data-nosnippet>677</a>        <span class="macro">clilog::info!</span>(
+<a href=#678 id=678 data-nosnippet>678</a>            <span class="string">"Timing IR covers {} cells; {from_library} more use library delays"</span>,
+<a href=#679 id=679 data-nosnippet>679</a>            covered.iter().filter(|&amp;&amp;c| c).count()
+<a href=#680 id=680 data-nosnippet>680</a>        );
+<a href=#681 id=681 data-nosnippet>681</a>        handle_untimed(<span class="kw-2">&amp;mut </span>tables, netlistdb, aig);
+<a href=#682 id=682 data-nosnippet>682</a>        <span class="self">Self</span>::new(aig, netlistdb, input_map, <span class="kw-2">&amp;</span>tables, clock_period_ps)
+<a href=#683 id=683 data-nosnippet>683</a>    }
+<a href=#684 id=684 data-nosnippet>684</a>
+<a href=#685 id=685 data-nosnippet>685</a>    <span class="kw">fn </span>new(
+<a href=#686 id=686 data-nosnippet>686</a>        aig: <span class="kw-2">&amp;</span>AIG,
+<a href=#687 id=687 data-nosnippet>687</a>        netlistdb: <span class="kw-2">&amp;</span>NetlistDB,
+<a href=#688 id=688 data-nosnippet>688</a>        input_map: <span class="kw-2">&amp;</span>IndexMap&lt;usize, u32&gt;,
+<a href=#689 id=689 data-nosnippet>689</a>        tables: <span class="kw-2">&amp;</span>DelayTables,
+<a href=#690 id=690 data-nosnippet>690</a>        clock_period_ps: u64,
+<a href=#691 id=691 data-nosnippet>691</a>    ) -&gt; <span class="self">Self </span>{
+<a href=#692 id=692 data-nosnippet>692</a>        <span class="kw">let </span>sequential: Vec&lt;bool&gt; = (<span class="number">0</span>..netlistdb.num_cells)
+<a href=#693 id=693 data-nosnippet>693</a>            .map(|cell| is_sequential(aig, cell))
+<a href=#694 id=694 data-nosnippet>694</a>            .collect();
+<a href=#695 id=695 data-nosnippet>695</a>        <span class="kw">let </span>fanin = Fanin::new(netlistdb, tables, <span class="kw-2">&amp;</span>sequential);
+<a href=#696 id=696 data-nosnippet>696</a>        <span class="kw">let </span>walk = propagate(<span class="kw-2">&amp;</span>fanin);
+<a href=#697 id=697 data-nosnippet>697</a>        <span class="kw">let </span>arrival = <span class="kw-2">&amp;</span>walk.arrival;
+<a href=#698 id=698 data-nosnippet>698</a>
+<a href=#699 id=699 data-nosnippet>699</a>        <span class="kw">let </span><span class="kw-2">mut </span>flops = Vec::with_capacity(aig.dffs.len());
+<a href=#700 id=700 data-nosnippet>700</a>        <span class="kw">let </span>(<span class="kw-2">mut </span>unplaced, <span class="kw-2">mut </span>unskewed) = (<span class="number">0usize</span>, <span class="number">0usize</span>);
+<a href=#701 id=701 data-nosnippet>701</a>        <span class="kw">for </span>(<span class="kw-2">&amp;</span>cell, dff) <span class="kw">in </span><span class="kw-2">&amp;</span>aig.dffs {
+<a href=#702 id=702 data-nosnippet>702</a>            <span class="comment">// Look the flop up by its output. Flops with the same input but
+<a href=#703 id=703 data-nosnippet>703</a>            // different enables have a state bit each. One with a constant input
+<a href=#704 id=704 data-nosnippet>704</a>            // never changes, and has none.
+<a href=#705 id=705 data-nosnippet>705</a>            </span><span class="kw">let </span><span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>state_pos) = input_map.get(<span class="kw-2">&amp;</span>dff.q).filter(|<span class="kw">_</span>| dff.d_iv &gt; <span class="number">1</span>) <span class="kw">else </span>{
+<a href=#706 id=706 data-nosnippet>706</a>                unplaced += <span class="number">1</span>;
+<a href=#707 id=707 data-nosnippet>707</a>                <span class="kw">continue</span>;
+<a href=#708 id=708 data-nosnippet>708</a>            };
+<a href=#709 id=709 data-nosnippet>709</a>            <span class="kw">let </span><span class="kw-2">mut </span>flop = FlopTiming {
+<a href=#710 id=710 data-nosnippet>710</a>                cell,
+<a href=#711 id=711 data-nosnippet>711</a>                name: netlistdb.cellnames[cell].dbg_fmt_hier(),
+<a href=#712 id=712 data-nosnippet>712</a>                state_pos,
+<a href=#713 id=713 data-nosnippet>713</a>                setup: <span class="prelude-val">None</span>,
+<a href=#714 id=714 data-nosnippet>714</a>                hold: <span class="prelude-val">None</span>,
+<a href=#715 id=715 data-nosnippet>715</a>            };
+<a href=#716 id=716 data-nosnippet>716</a>            <span class="kw">for </span>check <span class="kw">in </span>tables.checks.get(<span class="kw-2">&amp;</span>cell).into_iter().flatten() {
+<a href=#717 id=717 data-nosnippet>717</a>                <span class="kw">let </span>data = arrival[check.data_pin];
+<a href=#718 id=718 data-nosnippet>718</a>                <span class="kw">if </span>data == Arrival::default() {
+<a href=#719 id=719 data-nosnippet>719</a>                    <span class="kw">continue</span>;
+<a href=#720 id=720 data-nosnippet>720</a>                }
+<a href=#721 id=721 data-nosnippet>721</a>                <span class="kw">let </span>clock = tables.clock_arrivals.get(<span class="kw-2">&amp;</span>check.clock_pin).copied();
+<a href=#722 id=722 data-nosnippet>722</a>                unskewed += usize::from(clock.is_none());
+<a href=#723 id=723 data-nosnippet>723</a>                <span class="kw">let </span>clock = clock.unwrap_or_default();
+<a href=#724 id=724 data-nosnippet>724</a>
+<a href=#725 id=725 data-nosnippet>725</a>                <span class="kw">let </span>(setup, hold) = check.check(data, clock, clock_period_ps);
+<a href=#726 id=726 data-nosnippet>726</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(setup) = setup {
+<a href=#727 id=727 data-nosnippet>727</a>                    keep_worst(<span class="kw-2">&amp;mut </span>flop.setup, setup);
+<a href=#728 id=728 data-nosnippet>728</a>                }
+<a href=#729 id=729 data-nosnippet>729</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(hold) = hold {
+<a href=#730 id=730 data-nosnippet>730</a>                    keep_worst(<span class="kw-2">&amp;mut </span>flop.hold, hold);
+<a href=#731 id=731 data-nosnippet>731</a>                }
+<a href=#732 id=732 data-nosnippet>732</a>            }
+<a href=#733 id=733 data-nosnippet>733</a>            flops.push(flop);
+<a href=#734 id=734 data-nosnippet>734</a>        }
+<a href=#735 id=735 data-nosnippet>735</a>        <span class="kw">if </span>unplaced &gt; <span class="number">0 </span>{
+<a href=#736 id=736 data-nosnippet>736</a>            <span class="macro">clilog::debug!</span>(<span class="string">"Path timing: {unplaced} flops aren't in the simulation state"</span>);
+<a href=#737 id=737 data-nosnippet>737</a>        }
+<a href=#738 id=738 data-nosnippet>738</a>        <span class="kw">if </span>unskewed &gt; <span class="number">0 </span>&amp;&amp; !tables.clock_arrivals.is_empty() {
+<a href=#739 id=739 data-nosnippet>739</a>            <span class="macro">clilog::warn!</span>(
+<a href=#740 id=740 data-nosnippet>740</a>                <span class="string">"Path timing: {unskewed} checks have no clock arrival and assume 0 ps, \
+<a href=#741 id=741 data-nosnippet>741</a>                 although others have one"
+<a href=#742 id=742 data-nosnippet>742</a>            </span>);
+<a href=#743 id=743 data-nosnippet>743</a>        }
+<a href=#744 id=744 data-nosnippet>744</a>
+<a href=#745 id=745 data-nosnippet>745</a>        <span class="kw">let </span>latest = arrival
+<a href=#746 id=746 data-nosnippet>746</a>            .iter()
+<a href=#747 id=747 data-nosnippet>747</a>            .map(|a| either(a.rise, a.fall).map_or(<span class="number">0</span>, |s| to_ps(s.latest).max(<span class="number">0</span>) <span class="kw">as </span>u64))
+<a href=#748 id=748 data-nosnippet>748</a>            .collect();
+<a href=#749 id=749 data-nosnippet>749</a>        <span class="kw">let </span>failing = flops.iter().filter(|f| f.fails());
+<a href=#750 id=750 data-nosnippet>750</a>        <span class="kw">let </span>cones = Cones::new(aig, input_map, <span class="kw-2">&amp;</span>fanin, <span class="kw-2">&amp;</span>walk, failing, clock_period_ps);
+<a href=#751 id=751 data-nosnippet>751</a>        <span class="kw">let </span>timing = <span class="self">Self </span>{
+<a href=#752 id=752 data-nosnippet>752</a>            clock_period_ps,
+<a href=#753 id=753 data-nosnippet>753</a>            flops: by_state_word(flops),
+<a href=#754 id=754 data-nosnippet>754</a>            latest,
+<a href=#755 id=755 data-nosnippet>755</a>            cones,
+<a href=#756 id=756 data-nosnippet>756</a>        };
+<a href=#757 id=757 data-nosnippet>757</a>        <span class="kw">let </span>count = |f: <span class="kw">fn</span>(<span class="kw-2">&amp;</span>FlopTiming) -&gt; bool| timing.flops().filter(|flop| f(flop)).count();
+<a href=#758 id=758 data-nosnippet>758</a>        <span class="macro">clilog::info!</span>(
+<a href=#759 id=759 data-nosnippet>759</a>            <span class="string">"Path timing at a {clock_period_ps} ps clock: {} flops, {} with clocked paths, \
+<a href=#760 id=760 data-nosnippet>760</a>             {} fail setup, {} fail hold"</span>,
+<a href=#761 id=761 data-nosnippet>761</a>            timing.flops().count(),
+<a href=#762 id=762 data-nosnippet>762</a>            count(|f| f.setup.is_some()),
+<a href=#763 id=763 data-nosnippet>763</a>            count(|f| fails(<span class="kw-2">&amp;</span>f.setup)),
+<a href=#764 id=764 data-nosnippet>764</a>            count(|f| fails(<span class="kw-2">&amp;</span>f.hold))
+<a href=#765 id=765 data-nosnippet>765</a>        );
+<a href=#766 id=766 data-nosnippet>766</a>        timing
+<a href=#767 id=767 data-nosnippet>767</a>    }
+<a href=#768 id=768 data-nosnippet>768</a>
+<a href=#769 id=769 data-nosnippet>769</a>    <span class="attr">#[cfg(test)]
+<a href=#770 id=770 data-nosnippet>770</a>    </span><span class="kw">pub fn </span>from_flops(clock_period_ps: u64, flops: Vec&lt;FlopTiming&gt;) -&gt; <span class="self">Self </span>{
+<a href=#771 id=771 data-nosnippet>771</a>        <span class="self">Self </span>{
+<a href=#772 id=772 data-nosnippet>772</a>            clock_period_ps,
+<a href=#773 id=773 data-nosnippet>773</a>            flops: by_state_word(flops),
+<a href=#774 id=774 data-nosnippet>774</a>            ..Default::default()
+<a href=#775 id=775 data-nosnippet>775</a>        }
+<a href=#776 id=776 data-nosnippet>776</a>    }
+<a href=#777 id=777 data-nosnippet>777</a>
+<a href=#778 id=778 data-nosnippet>778</a>    <span class="doccomment">/// Every flop in the simulation state, in state order.
+<a href=#779 id=779 data-nosnippet>779</a>    </span><span class="kw">pub fn </span>flops(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw">impl </span>Iterator&lt;Item = <span class="kw-2">&amp;</span>FlopTiming&gt; {
+<a href=#780 id=780 data-nosnippet>780</a>        <span class="self">self</span>.flops.values().flatten()
+<a href=#781 id=781 data-nosnippet>781</a>    }
+<a href=#782 id=782 data-nosnippet>782</a>
+<a href=#783 id=783 data-nosnippet>783</a>    <span class="doccomment">/// The state bits that reports read: the failing flops, and what decides whether
+<a href=#784 id=784 data-nosnippet>784</a>    /// their reports hold.
+<a href=#785 id=785 data-nosnippet>785</a>    </span><span class="kw">pub fn </span>report_bits(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; BTreeSet&lt;u32&gt; {
+<a href=#786 id=786 data-nosnippet>786</a>        <span class="kw">let </span>failing = <span class="self">self</span>.flops().filter(|f| f.fails()).map(|f| f.state_pos);
+<a href=#787 id=787 data-nosnippet>787</a>        failing.chain(<span class="self">self</span>.cones.state_bits()).collect()
+<a href=#788 id=788 data-nosnippet>788</a>    }
+<a href=#789 id=789 data-nosnippet>789</a>
+<a href=#790 id=790 data-nosnippet>790</a>    <span class="doccomment">/// Move the state bits to `place`, which has to know all of
+<a href=#791 id=791 data-nosnippet>791</a>    /// [`report_bits`](Self::report_bits). Drops the flops that pass.
+<a href=#792 id=792 data-nosnippet>792</a>    </span><span class="kw">pub fn </span>move_report_bits(<span class="kw-2">&amp;mut </span><span class="self">self</span>, place: <span class="kw-2">&amp;</span>HashMap&lt;u32, u32&gt;) {
+<a href=#793 id=793 data-nosnippet>793</a>        <span class="kw">let </span>flops = std::mem::take(<span class="kw-2">&amp;mut </span><span class="self">self</span>.flops).into_values().flatten();
+<a href=#794 id=794 data-nosnippet>794</a>        <span class="kw">let </span>failing = flops.filter(|f| f.fails()).map(|flop| FlopTiming {
+<a href=#795 id=795 data-nosnippet>795</a>            state_pos: place[<span class="kw-2">&amp;</span>flop.state_pos],
+<a href=#796 id=796 data-nosnippet>796</a>            ..flop
+<a href=#797 id=797 data-nosnippet>797</a>        });
+<a href=#798 id=798 data-nosnippet>798</a>        <span class="self">self</span>.flops = by_state_word(failing.collect());
+<a href=#799 id=799 data-nosnippet>799</a>        <span class="self">self</span>.cones.move_state_bits(place);
+<a href=#800 id=800 data-nosnippet>800</a>    }
+<a href=#801 id=801 data-nosnippet>801</a>
+<a href=#802 id=802 data-nosnippet>802</a>    <span class="doccomment">/// A check of this timing's reports against the values of their cycle.
+<a href=#803 id=803 data-nosnippet>803</a>    </span><span class="kw">pub fn </span>value_check(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; ValueCheck&lt;<span class="lifetime">'_</span>&gt; {
+<a href=#804 id=804 data-nosnippet>804</a>        ValueCheck::new(<span class="kw-2">&amp;</span><span class="self">self</span>.cones)
+<a href=#805 id=805 data-nosnippet>805</a>    }
+<a href=#806 id=806 data-nosnippet>806</a>
+<a href=#807 id=807 data-nosnippet>807</a>    <span class="doccomment">/// Latest arrival at a netlist pin, or 0 if no clocked path reaches it.
+<a href=#808 id=808 data-nosnippet>808</a>    </span><span class="kw">pub fn </span>latest_at(<span class="kw-2">&amp;</span><span class="self">self</span>, pin: usize) -&gt; u64 {
+<a href=#809 id=809 data-nosnippet>809</a>        <span class="self">self</span>.latest[pin]
+<a href=#810 id=810 data-nosnippet>810</a>    }
+<a href=#811 id=811 data-nosnippet>811</a>
+<a href=#812 id=812 data-nosnippet>812</a>    <span class="doccomment">/// Two words per state word: the flops that fail setup, then those that
+<a href=#813 id=813 data-nosnippet>813</a>    /// fail hold. The kernels report one of these when its value changes.
+<a href=#814 id=814 data-nosnippet>814</a>    </span><span class="kw">pub fn </span>violation_masks(<span class="kw-2">&amp;</span><span class="self">self</span>, num_state_words: usize) -&gt; Vec&lt;u32&gt; {
+<a href=#815 id=815 data-nosnippet>815</a>        <span class="kw">let </span><span class="kw-2">mut </span>masks = <span class="macro">vec!</span>[<span class="number">0u32</span>; num_state_words * <span class="number">2</span>];
+<a href=#816 id=816 data-nosnippet>816</a>        <span class="kw">for </span>flop <span class="kw">in </span><span class="self">self</span>.flops() {
+<a href=#817 id=817 data-nosnippet>817</a>            <span class="kw">let </span>(word, bit) = (flop.state_pos <span class="kw">as </span>usize / <span class="number">32</span>, flop.state_pos % <span class="number">32</span>);
+<a href=#818 id=818 data-nosnippet>818</a>            masks[word * <span class="number">2</span>] |= u32::from(fails(<span class="kw-2">&amp;</span>flop.setup)) &lt;&lt; bit;
+<a href=#819 id=819 data-nosnippet>819</a>            masks[word * <span class="number">2 </span>+ <span class="number">1</span>] |= u32::from(fails(<span class="kw-2">&amp;</span>flop.hold)) &lt;&lt; bit;
+<a href=#820 id=820 data-nosnippet>820</a>        }
+<a href=#821 id=821 data-nosnippet>821</a>        masks
+<a href=#822 id=822 data-nosnippet>822</a>    }
+<a href=#823 id=823 data-nosnippet>823</a>
+<a href=#824 id=824 data-nosnippet>824</a>    <span class="doccomment">/// The flops that fail `kind` among the given bits of a state word.
+<a href=#825 id=825 data-nosnippet>825</a>    </span><span class="kw">pub fn </span>failures(
+<a href=#826 id=826 data-nosnippet>826</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#827 id=827 data-nosnippet>827</a>        kind: ViolationKind,
+<a href=#828 id=828 data-nosnippet>828</a>        word: u32,
+<a href=#829 id=829 data-nosnippet>829</a>        bits: u32,
+<a href=#830 id=830 data-nosnippet>830</a>    ) -&gt; <span class="kw">impl </span>Iterator&lt;Item = (<span class="kw-2">&amp;</span>FlopTiming, EndpointCheck)&gt; {
+<a href=#831 id=831 data-nosnippet>831</a>        <span class="kw">let </span>flops = <span class="self">self</span>.flops.get(<span class="kw-2">&amp;</span>word).into_iter().flatten();
+<a href=#832 id=832 data-nosnippet>832</a>        flops
+<a href=#833 id=833 data-nosnippet>833</a>            .filter(<span class="kw">move </span>|flop| bits &gt;&gt; (flop.state_pos % <span class="number">32</span>) &amp; <span class="number">1 </span>!= <span class="number">0</span>)
+<a href=#834 id=834 data-nosnippet>834</a>            .filter_map(<span class="kw">move </span>|flop| {
+<a href=#835 id=835 data-nosnippet>835</a>                <span class="kw">let </span>check = <span class="kw">match </span>kind {
+<a href=#836 id=836 data-nosnippet>836</a>                    ViolationKind::Setup =&gt; flop.setup,
+<a href=#837 id=837 data-nosnippet>837</a>                    ViolationKind::Hold =&gt; flop.hold,
+<a href=#838 id=838 data-nosnippet>838</a>                };
+<a href=#839 id=839 data-nosnippet>839</a>                <span class="prelude-val">Some</span>((flop, check.filter(|c| c.slack_ps &lt; <span class="number">0</span>)<span class="question-mark">?</span>))
+<a href=#840 id=840 data-nosnippet>840</a>            })
+<a href=#841 id=841 data-nosnippet>841</a>    }
+<a href=#842 id=842 data-nosnippet>842</a>}
+<a href=#843 id=843 data-nosnippet>843</a>
+<a href=#844 id=844 data-nosnippet>844</a><span class="kw">fn </span>by_state_word(<span class="kw-2">mut </span>flops: Vec&lt;FlopTiming&gt;) -&gt; BTreeMap&lt;u32, Vec&lt;FlopTiming&gt;&gt; {
+<a href=#845 id=845 data-nosnippet>845</a>    flops.sort_by(|a, b| (a.state_pos, <span class="kw-2">&amp;</span>a.name).cmp(<span class="kw-2">&amp;</span>(b.state_pos, <span class="kw-2">&amp;</span>b.name)));
+<a href=#846 id=846 data-nosnippet>846</a>    <span class="kw">let </span><span class="kw-2">mut </span>words: BTreeMap&lt;u32, Vec&lt;FlopTiming&gt;&gt; = BTreeMap::new();
+<a href=#847 id=847 data-nosnippet>847</a>    <span class="kw">for </span>flop <span class="kw">in </span>flops {
+<a href=#848 id=848 data-nosnippet>848</a>        words.entry(flop.state_pos / <span class="number">32</span>).or_default().push(flop);
+<a href=#849 id=849 data-nosnippet>849</a>    }
+<a href=#850 id=850 data-nosnippet>850</a>    words
+<a href=#851 id=851 data-nosnippet>851</a>}
+<a href=#852 id=852 data-nosnippet>852</a>
+<a href=#853 id=853 data-nosnippet>853</a><span class="kw">fn </span>keep_worst(worst: <span class="kw-2">&amp;mut </span><span class="prelude-ty">Option</span>&lt;EndpointCheck&gt;, check: EndpointCheck) {
+<a href=#854 id=854 data-nosnippet>854</a>    <span class="kw">if </span>worst.is_none_or(|w| check.slack_ps &lt; w.slack_ps) {
+<a href=#855 id=855 data-nosnippet>855</a>        <span class="kw-2">*</span>worst = <span class="prelude-val">Some</span>(check);
+<a href=#856 id=856 data-nosnippet>856</a>    }
+<a href=#857 id=857 data-nosnippet>857</a>}
+<a href=#858 id=858 data-nosnippet>858</a>
+<a href=#859 id=859 data-nosnippet>859</a><span class="kw">fn </span>is_sequential(aig: <span class="kw-2">&amp;</span>AIG, cell: usize) -&gt; bool {
+<a href=#860 id=860 data-nosnippet>860</a>    aig.dffs.contains_key(<span class="kw-2">&amp;</span>cell) || aig.srams.contains_key(<span class="kw-2">&amp;</span>cell)
+<a href=#861 id=861 data-nosnippet>861</a>}
+<a href=#862 id=862 data-nosnippet>862</a>
+<a href=#863 id=863 data-nosnippet>863</a><span class="doccomment">/// Gate outputs with no delays pass either edge through in 0 ps, so that the
+<a href=#864 id=864 data-nosnippet>864</a>/// paths through them are still checked. Paths from a flop or RAM with none can't be.
+<a href=#865 id=865 data-nosnippet>865</a></span><span class="kw">fn </span>handle_untimed(tables: <span class="kw-2">&amp;mut </span>DelayTables, netlistdb: <span class="kw-2">&amp;</span>NetlistDB, aig: <span class="kw-2">&amp;</span>AIG) {
+<a href=#866 id=866 data-nosnippet>866</a>    <span class="kw">let </span>(<span class="kw-2">mut </span>gates, <span class="kw-2">mut </span>launches) = (BTreeSet::new(), BTreeSet::new());
+<a href=#867 id=867 data-nosnippet>867</a>    <span class="kw">for </span>to <span class="kw">in </span><span class="number">0</span>..netlistdb.num_pins {
+<a href=#868 id=868 data-nosnippet>868</a>        <span class="kw">let </span>cell = netlistdb.pin2cell[to];
+<a href=#869 id=869 data-nosnippet>869</a>        <span class="kw">let </span>is_output = netlistdb.pindirect[to] == Direction::O;
+<a href=#870 id=870 data-nosnippet>870</a>        <span class="kw">if </span>cell == <span class="number">0 </span>|| !is_output || !tables.arcs[to].is_empty() {
+<a href=#871 id=871 data-nosnippet>871</a>            <span class="kw">continue</span>;
+<a href=#872 id=872 data-nosnippet>872</a>        }
+<a href=#873 id=873 data-nosnippet>873</a>        <span class="kw">let </span>cell_type = netlistdb.celltypes[cell].as_str();
+<a href=#874 id=874 data-nosnippet>874</a>        <span class="kw">if </span>is_sequential(aig, cell) {
+<a href=#875 id=875 data-nosnippet>875</a>            launches.insert(cell_type);
+<a href=#876 id=876 data-nosnippet>876</a>            <span class="kw">continue</span>;
+<a href=#877 id=877 data-nosnippet>877</a>        }
+<a href=#878 id=878 data-nosnippet>878</a>        <span class="kw">let </span>pins = netlistdb.cell2pin.iter_set(cell);
+<a href=#879 id=879 data-nosnippet>879</a>        tables.arcs[to] = pins
+<a href=#880 id=880 data-nosnippet>880</a>            .filter(|<span class="kw-2">&amp;</span>pin| netlistdb.pindirect[pin] == Direction::I)
+<a href=#881 id=881 data-nosnippet>881</a>            .map(|from_pin| Arc {
+<a href=#882 id=882 data-nosnippet>882</a>                from_pin,
+<a href=#883 id=883 data-nosnippet>883</a>                delay: Edges::default(),
+<a href=#884 id=884 data-nosnippet>884</a>                sense: ArcSense::Either,
+<a href=#885 id=885 data-nosnippet>885</a>            })
+<a href=#886 id=886 data-nosnippet>886</a>            .collect();
+<a href=#887 id=887 data-nosnippet>887</a>        <span class="kw">if </span>!tables.arcs[to].is_empty() {
+<a href=#888 id=888 data-nosnippet>888</a>            gates.insert(cell_type);
+<a href=#889 id=889 data-nosnippet>889</a>        }
+<a href=#890 id=890 data-nosnippet>890</a>    }
+<a href=#891 id=891 data-nosnippet>891</a>    <span class="kw">if </span>!gates.is_empty() {
+<a href=#892 id=892 data-nosnippet>892</a>        <span class="macro">clilog::warn!</span>(<span class="string">"Path timing: no delays for these gates, using 0 ps: {gates:?}"</span>);
+<a href=#893 id=893 data-nosnippet>893</a>    }
+<a href=#894 id=894 data-nosnippet>894</a>    <span class="kw">if </span>!launches.is_empty() {
+<a href=#895 id=895 data-nosnippet>895</a>        <span class="macro">clilog::warn!</span>(
+<a href=#896 id=896 data-nosnippet>896</a>            <span class="string">"Path timing: no delays for these flops and RAMs, so paths from them \
+<a href=#897 id=897 data-nosnippet>897</a>             aren't checked: {launches:?}"
+<a href=#898 id=898 data-nosnippet>898</a>        </span>);
+<a href=#899 id=899 data-nosnippet>899</a>    }
+<a href=#900 id=900 data-nosnippet>900</a>}
+<a href=#901 id=901 data-nosnippet>901</a>
+<a href=#902 id=902 data-nosnippet>902</a><span class="doccomment">/// Netlist cells by the instance path that the IR uses, which separates levels
+<a href=#903 id=903 data-nosnippet>903</a>/// with '/'. If the netlist has one more level at the top, it's dropped.
+<a href=#904 id=904 data-nosnippet>904</a></span><span class="kw">fn </span>ir_cell_ids(netlistdb: <span class="kw-2">&amp;</span>NetlistDB, ir: <span class="kw-2">&amp;</span>timing_ir::TimingIR&lt;<span class="lifetime">'_</span>&gt;) -&gt; HashMap&lt;String, usize&gt; {
+<a href=#905 id=905 data-nosnippet>905</a>    <span class="kw">let </span><span class="kw-2">mut </span>paths: Vec&lt;(String, usize)&gt; = (<span class="number">1</span>..netlistdb.num_cells)
+<a href=#906 id=906 data-nosnippet>906</a>        .map(|cell| (netlistdb.cellnames[cell].dbg_fmt_hier(), cell))
+<a href=#907 id=907 data-nosnippet>907</a>        .collect();
+<a href=#908 id=908 data-nosnippet>908</a>
+<a href=#909 id=909 data-nosnippet>909</a>    <span class="kw">let </span>arcs = ir.timing_arcs().into_iter().flatten();
+<a href=#910 id=910 data-nosnippet>910</a>    <span class="kw">let </span>checks = ir.setup_hold_checks().into_iter().flatten();
+<a href=#911 id=911 data-nosnippet>911</a>    <span class="kw">let </span>named: HashSet&lt;<span class="kw-2">&amp;</span>str&gt; = arcs
+<a href=#912 id=912 data-nosnippet>912</a>        .filter_map(|a| a.cell_instance())
+<a href=#913 id=913 data-nosnippet>913</a>        .chain(checks.filter_map(|c| c.cell_instance()))
+<a href=#914 id=914 data-nosnippet>914</a>        .collect();
+<a href=#915 id=915 data-nosnippet>915</a>    <span class="kw">fn </span>below_top(path: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>str&gt; {
+<a href=#916 id=916 data-nosnippet>916</a>        path.split_once(<span class="string">'/'</span>).map(|(<span class="kw">_</span>, rest)| rest)
+<a href=#917 id=917 data-nosnippet>917</a>    }
+<a href=#918 id=918 data-nosnippet>918</a>    <span class="kw">let </span>as_is = paths
+<a href=#919 id=919 data-nosnippet>919</a>        .iter()
+<a href=#920 id=920 data-nosnippet>920</a>        .filter(|(p, <span class="kw">_</span>)| named.contains(p.as_str()))
+<a href=#921 id=921 data-nosnippet>921</a>        .count();
+<a href=#922 id=922 data-nosnippet>922</a>    <span class="kw">let </span>stripped = paths
+<a href=#923 id=923 data-nosnippet>923</a>        .iter()
+<a href=#924 id=924 data-nosnippet>924</a>        .filter(|(p, <span class="kw">_</span>)| below_top(p).is_some_and(|p| named.contains(p)))
+<a href=#925 id=925 data-nosnippet>925</a>        .count();
+<a href=#926 id=926 data-nosnippet>926</a>    <span class="kw">if </span>stripped &gt; as_is {
+<a href=#927 id=927 data-nosnippet>927</a>        <span class="macro">clilog::info!</span>(<span class="string">"The timing IR leaves out the netlist's top level of hierarchy"</span>);
+<a href=#928 id=928 data-nosnippet>928</a>        <span class="kw">for </span>(path, <span class="kw">_</span>) <span class="kw">in </span><span class="kw-2">&amp;mut </span>paths {
+<a href=#929 id=929 data-nosnippet>929</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(rest) = below_top(path) {
+<a href=#930 id=930 data-nosnippet>930</a>                <span class="kw-2">*</span>path = rest.to_string();
+<a href=#931 id=931 data-nosnippet>931</a>            }
+<a href=#932 id=932 data-nosnippet>932</a>        }
+<a href=#933 id=933 data-nosnippet>933</a>    }
+<a href=#934 id=934 data-nosnippet>934</a>    paths.into_iter().collect()
+<a href=#935 id=935 data-nosnippet>935</a>}
+<a href=#936 id=936 data-nosnippet>936</a>
+<a href=#937 id=937 data-nosnippet>937</a><span class="doccomment">/// The value at a corner. A record that lacks the corner uses its
+<a href=#938 id=938 data-nosnippet>938</a>/// first one, so that single-corner records work with any corner choice.
+<a href=#939 id=939 data-nosnippet>939</a></span><span class="kw">fn </span>ir_corner(
+<a href=#940 id=940 data-nosnippet>940</a>    values: <span class="prelude-ty">Option</span>&lt;timing_ir::Vector&lt;<span class="lifetime">'_</span>, timing_ir::TimingValue&gt;&gt;,
+<a href=#941 id=941 data-nosnippet>941</a>    corner_index: u32,
+<a href=#942 id=942 data-nosnippet>942</a>) -&gt; <span class="prelude-ty">Option</span>&lt;Span&gt; {
+<a href=#943 id=943 data-nosnippet>943</a>    <span class="kw">let </span>values = values<span class="question-mark">?</span>;
+<a href=#944 id=944 data-nosnippet>944</a>    <span class="kw">let </span>at = |index| values.iter().find(|v| v.corner_index() == index);
+<a href=#945 id=945 data-nosnippet>945</a>    <span class="kw">let </span>value = at(corner_index)
+<a href=#946 id=946 data-nosnippet>946</a>        .or_else(|| at(<span class="number">0</span>))
+<a href=#947 id=947 data-nosnippet>947</a>        .or_else(|| values.iter().next())<span class="question-mark">?</span>;
+<a href=#948 id=948 data-nosnippet>948</a>    <span class="comment">// `min` and `max` are the fast and slow conditions, not the sizes of the
+<a href=#949 id=949 data-nosnippet>949</a>    // values. A hold time is often larger in the fast one.
+<a href=#950 id=950 data-nosnippet>950</a>    </span><span class="kw">let </span>(fast, slow) = (fs(value.min()), fs(value.max()));
+<a href=#951 id=951 data-nosnippet>951</a>    <span class="prelude-val">Some</span>(Span::new(fast.min(slow), fast.max(slow)))
+<a href=#952 id=952 data-nosnippet>952</a>}
+<a href=#953 id=953 data-nosnippet>953</a>
+<a href=#954 id=954 data-nosnippet>954</a><span class="attr">#[cfg(test)]
+<a href=#955 id=955 data-nosnippet>955</a></span><span class="kw">mod </span>tests;
 </code></pre></div></section></main></body></html>

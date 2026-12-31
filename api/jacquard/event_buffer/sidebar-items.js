@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["MAX_EVENTS"],"enum":["AssertAction","EventType","SimControl","TimingAction"],"fn":["process_events"],"struct":["AssertConfig","Event","EventBuffer","ReportingCtx","SimStats","TimingChecks","TimingConfig"]};
+window.SIDEBAR_ITEMS = {"constant":["MAX_EVENTS"],"enum":["AssertAction","EventType","SimControl","TimingAction"],"fn":["process_events","report_violations"],"struct":["AssertConfig","Event","EventBuffer","ReportingCtx","SimStats","TimingChecks","TimingConfig"]};
