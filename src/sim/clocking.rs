@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Which clocks a design's paths are timed against, from the testbench's config.
 
-use crate::aig::{ClockEdge, AIG};
+use crate::aig::{ClockEdge, DividerFlop, AIG};
 use crate::path_timing::{ClockTree, Clocking};
 use crate::sim::trace_signals::resolve_net_id;
 use crate::sim::x_sources::input_gpio_index;
 use crate::testbench::{ClockConfig, TestbenchConfig};
-use netlistdb::{GeneralPinName, NetlistDB};
+use netlistdb::{GeneralHierName, GeneralPinName, NetlistDB};
 use std::collections::BTreeSet;
 
 /// One period if every flop and RAM uses the same edge of the same clock. Otherwise the
@@ -25,6 +25,7 @@ pub fn from_config(aig: &AIG, netlistdb: &NetlistDB, config: &TestbenchConfig) -
     let missing: Vec<&ClockConfig> = (clocks.list.iter())
         .filter(|clock| clocks.add(&mut tree, clock).is_none())
         .collect();
+    clocks.add_divided(&mut tree);
     match edges.first() {
         Some(&edge) if edges.len() == 1 => {
             let own = tree.relation(edge, edge).map(|own| own.setup_ps);
@@ -54,22 +55,69 @@ struct Clocks<'a> {
 
 impl Clocks<'_> {
     fn add(&self, tree: &mut ClockTree, clock: &ClockConfig) -> Option<()> {
-        let (source, period_ps) = (self.source(clock)?, self.period_ps(clock, 0)?);
-        if !clock.is_derived() {
-            tree.add_input(source, period_ps);
+        if (self.net(clock)).is_some_and(|net| self.aig.declared_divider_nets.contains_key(&net)) {
+            // `add_divided` adds it.
             return Some(());
         }
-        match self.aig.derived_clocks.get(&self.net(clock)?)? {
-            Some(divider) => {
-                let edge = self
-                    .aig
-                    .clock_edge_of_cell(self.netlistdb, divider.cellid)?;
-                tree.add_divided(source, period_ps, [edge; 2]);
+        // If it's divided, the scheduler does that, and its phase may not match the design's
+        // (Decision 0027). So nothing is known about paths to other clocks.
+        tree.add_input(self.source(clock)?, self.period_ps(clock, 0)?);
+        Some(())
+    }
+
+    /// Add the clocks that flops make, each after its parent.
+    fn add_divided(&self, tree: &mut ClockTree) {
+        let dividers = self.aig.derived_clocks.iter();
+        let mut left: Vec<(usize, DividerFlop)> = dividers
+            .filter_map(|(&net, &flop)| Some((net, flop?)))
+            .collect();
+        loop {
+            let before = left.len();
+            left.retain(|&(net, flop)| self.add_divider(tree, net, flop).is_none());
+            if left.is_empty() || left.len() == before {
+                break;
             }
-            // The scheduler divides it, and its phase may not match the design's (Decision
-            // 0027). So nothing is known about paths to other clocks.
-            None => tree.add_input(source, period_ps),
         }
+        for (net, _) in left {
+            clilog::warn!(
+                "Divided clock {} comes from a clock that isn't in the config. Paths on it \
+                 aren't checked for timing",
+                self.netlistdb.netnames[net].dbg_fmt_pin()
+            );
+        }
+    }
+
+    /// `None` if its parent isn't in the tree.
+    fn add_divider(&self, tree: &mut ClockTree, net: usize, flop: DividerFlop) -> Option<()> {
+        let source = AIG::net_driver_pin(self.netlistdb, net)?;
+        let edge = (self.aig).clock_edge_of_cell(self.netlistdb, flop.cellid)?;
+        let parent_ps = tree.period_ps(edge.source)?;
+        let is_declared = |clock: &&ClockConfig| {
+            let declared = self
+                .net(clock)
+                .map(|net| self.aig.declared_divider_nets.get(&net));
+            declared == Some(Some(&net))
+        };
+        let declared = self.list.iter().find(is_declared);
+        let declared_ps = declared.and_then(|clock| self.period_ps(clock, 0));
+        // It changes at most once for each edge of its parent.
+        let period_ps = declared_ps.unwrap_or(2 * parent_ps);
+        let origin = match (declared_ps, flop.toggles) {
+            (Some(_), _) => "from the config",
+            (None, true) => "twice its parent's, because the flop only inverts itself",
+            (None, false) => {
+                "the least it can be. If it's longer, give its `divide_by` in the config, or \
+                 timing reports may be false"
+            }
+        };
+        clilog::info!(
+            "Divided clock {} from flop {}: period {} ps, {}",
+            self.netlistdb.netnames[net].dbg_fmt_pin(),
+            self.netlistdb.cellnames[flop.cellid].dbg_fmt_hier(),
+            period_ps,
+            origin
+        );
+        tree.add_divided(source, period_ps, [edge; 2]);
         Some(())
     }
 

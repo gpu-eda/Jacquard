@@ -296,13 +296,25 @@ not cycles — conflating the two is a real bug class, not a pedantic distinctio
 The schedule length is capped at one million ticks, which rejects
 non-commensurable clock ratios rather than building an unbounded schedule.
 
-The scheduler drives clocks that come from outside the design. A clock divided on the
-die, declared by its `net` in `clocks[]`, takes its edges from the flop that drives it:
-rising when that flop is updating from 0 to 1, falling from 1 to 0. Its flops are then
-gated by those edges on the parent's tick. A declared net that no flop drives falls back
-to a scheduler domain, and cosim warns that its phase may be wrong.
+The scheduler drives clocks that come from outside the design.
 
 A clock that the config leaves out never ticks, and cosim warns about it.
+
+### Divided clocks
+
+A clock that a flop makes, directly or through buffers and inverters, needs no entry in the config. The netlist shows it. It rises when
+that flop updates from 0 to 1, and falls when it updates from 1 to 0, so its flops are gated by those edges on the parent's tick ([Decision 0027](decisions/0027-internal-clocks-from-design-state.md),
+[Decision 0037](decisions/0037-clocks-from-the-design-and-sdc.md)). The log lists each one with its flop and period.
+
+The period only matters for timing reports. A flop that only inverts itself divides by 2. For any other, reports use 2 parent
+periods, the least it can be, unless the config gives the ratio:
+
+```json
+{ "net": "core.clkdiv", "derived_from": "clk", "divide_by": 4, "name": "clkdiv" }
+```
+
+A clock that other logic makes, such as a mux or a ÷3 from two flops, has to have such an entry, or the design doesn't load. The
+scheduler then drives it, and cosim warns that its phase may not match the design's.
 
 ## Constraints
 

@@ -119,6 +119,11 @@ impl ClockTree {
         self.clocks.insert(source, clock);
     }
 
+    /// The period of the clock that a pin drives, if it has been added.
+    pub fn period_ps(&self, source: usize) -> Option<u64> {
+        self.clocks.get(&source).map(|clock| clock.period_ps)
+    }
+
     /// An edge, the edge of the parent clock that causes it, and so on up to the root.
     fn causes(&self, edge: ClockEdge) -> Vec<ClockEdge> {
         let mut chain = vec![edge];
@@ -141,7 +146,7 @@ impl ClockTree {
 
     /// `None` if the clocks have no known relation, or if either isn't declared.
     pub fn relation(&self, launch: ClockEdge, capture: ClockEdge) -> Option<Relation> {
-        let period = |edge: ClockEdge| self.clocks.get(&edge.source).map(|c| c.period_ps);
+        let period = |edge: ClockEdge| self.period_ps(edge.source);
         period(launch).and(period(capture))?;
         let (from, to) = (self.causes(launch), self.causes(capture));
         // Both only come on the nearest edge that causes both. A divider's state

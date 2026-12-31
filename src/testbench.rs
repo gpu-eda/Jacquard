@@ -302,7 +302,8 @@ pub struct ClockConfig {
 
     // ── Derived (on-die divided) clock (gpu-eda/Jacquard#185) ────────────────
     /// Internal net name of an on-die divided clock (e.g. a ÷2 toggle-DFF
-    /// divider's `Q`). When set, this is a *derived* clock, like STA's
+    /// divider's `Q`). It's optional for a clock that a flop drives, which the netlist
+    /// shows (Decision 0037). When set, this is a *derived* clock, like STA's
     /// `create_generated_clock`. If a flop drives the net, directly or through
     /// clock buffers, the clock's edges come from that flop, and `phase_offset_ps`
     /// and `jitter_ps` can't be set (Decision 0027). Otherwise the scheduler drives

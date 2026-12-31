@@ -71,7 +71,8 @@ report are the same as `sim`'s, on every backend, with these differences:
   Without clock arrivals the hold slacks are wrong.
 - **It allows for several clocks.** A path has the time between the edge that launches it and the one that captures it, from the
   config's `clocks`. Paths between clocks that aren't derived from each other, or from a common one, aren't checked, and the
-  log says how many flops have one. The SDC file has to define the divided clocks too, with `create_generated_clock`.
+  log says how many flops have one. The SDC file has to define the divided clocks, with `create_generated_clock`. The config only
+  needs one if it [divides by more than 2](architecture/cosim-runtime.md#divided-clocks).
 - **`cycle` counts every scheduler edge,** falling ones too. In `sim` it counts the edges that a flop uses.
 - **It can rule out a few more reports than `sim`,** because it also sees inputs that change at a falling edge.
 - **After `--restore`** the first reports on each clock are kept, because the edges before the checkpoint aren't there to
