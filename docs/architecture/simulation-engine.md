@@ -11,7 +11,8 @@ the start of a run, into an and-inverter graph; the graph is partitioned to fit 
 fixed GPU block geometry, and each partition becomes a stream of `u32`
 instructions the kernel executes with no per-gate dispatch. This is the path
 behind `jacquard sim` (static-input replay) and the substrate the
-[cosim runtime](cosim-runtime.md) drives reactively.
+[cosim runtime](cosim-runtime.md) drives reactively. The two keep
+[state differently](cosim-runtime.md#state-two-copies-not-a-history).
 
 ## The pipeline
 
