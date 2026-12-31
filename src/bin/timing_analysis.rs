@@ -25,8 +25,8 @@ struct Args {
     #[clap(long)]
     top_module: Option<String>,
 
-    /// Clock period in picoseconds (default: 1000 = 1ns).
-    #[clap(long, default_value = "1000")]
+    /// Clock period in picoseconds.
+    #[clap(long)]
     clock_period: u64,
 
     /// Path to Liberty library file.

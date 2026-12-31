@@ -6,7 +6,8 @@
 
 use indexmap::IndexMap;
 use jacquard::path_timing::{Clocking, EndpointCheck, PathTiming};
-use jacquard::sim::{clocking, setup::build_netlist_and_aig, timing_ir_loader::TimingIrFile};
+use jacquard::sim::clocking::{self, SdcClocks};
+use jacquard::sim::{setup::build_netlist_and_aig, timing_ir_loader::TimingIrFile};
 use jacquard::testbench::TestbenchConfig;
 use std::path::PathBuf;
 
@@ -19,7 +20,7 @@ fn main() {
         std::process::exit(2);
     };
     let libraries: Vec<PathBuf> = libraries.iter().map(PathBuf::from).collect();
-    let config: Option<TestbenchConfig> = clocks.ends_with(".json").then(|| {
+    let mut config: Option<TestbenchConfig> = clocks.ends_with(".json").then(|| {
         let json = std::fs::read_to_string(clocks).expect("cosim config");
         serde_json::from_str(&json).expect("cosim config")
     });
@@ -32,11 +33,15 @@ fn main() {
         None,
         &derived,
     );
-    let clocking = match &config {
-        Some(config) => clocking::from_config(&aig, &netlistdb, config),
+    let ir = TimingIrFile::from_path(ir.as_ref()).expect("timing IR");
+    let clocking = match &mut config {
+        Some(config) => {
+            let sdc = SdcClocks::from_ir(&aig, &netlistdb, &ir.view());
+            let settled = clocking::settle(&aig, &netlistdb, config, sdc.as_ref());
+            settled.unwrap_or_else(|e| panic!("{e}")).clocking
+        }
         None => Clocking::One(clocks.parse().expect("clock period in ps")),
     };
-    let ir = TimingIrFile::from_path(ir.as_ref()).expect("timing IR");
 
     // Any distinct position does, because nothing here runs.
     let mut positions = IndexMap::new();

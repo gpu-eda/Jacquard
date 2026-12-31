@@ -49,7 +49,7 @@ check() {
     fi
   }
 
-  local timing=(--timing-ir "$KV/$design.jtir" --timing-report)
+  local timing=(--timing-ir "$KV/$design.jtir" --clock-period 25000 --timing-report)
   run plain false
   run x true --xprop
   run timing false "${timing[@]}" "$OUT/timing.json"

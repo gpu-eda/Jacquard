@@ -68,7 +68,7 @@ echo 'c[15]' > "$TRACE"
   "$IC/inv_chain.v" "$IC/inv_chain_stimulus.vcd" \
   "$IC/jacquard_timed_output_${PREFIX}.vcd" 1 \
   --trace-signals "$TRACE" \
-  --timing-ir "$IC/inv_chain.jtir" \
+  --timing-ir "$IC/inv_chain.jtir" --clock-period 25000 \
   --timed \
   --timing-report "$IC/timing_report_${PREFIX}.json" \
   --timing-summary 2>&1 | tee "${PREFIX}_timed.txt"

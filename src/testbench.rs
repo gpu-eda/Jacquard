@@ -319,14 +319,28 @@ pub struct ClockConfig {
     /// `net` is set.
     #[serde(default)]
     pub divide_by: Option<u32>,
+    /// What the timing file's SDC says about this clock, if this entry differs from it on
+    /// purpose (Decision 0037). The run stops if the SDC no longer says it.
+    #[serde(default)]
+    pub overrides_sdc: Option<OverridesSdc>,
 }
 
-/// The period of a clock whose config has none.
-const DEFAULT_CLOCK_PERIOD_PS: u64 = 40_000;
+/// The part of an SDC that a clock of the config overrides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverridesSdc {
+    /// `"missing"`: the SDC doesn't define the clock.
+    Missing,
+    /// `{ "period_ps": N }`: the SDC gives it this period.
+    #[serde(untagged)]
+    Period { period_ps: u64 },
+}
 
 impl ClockConfig {
+    /// The period of a clock that isn't derived. `clocking::settle` makes sure that it has one.
     pub fn period_ps(&self) -> u64 {
-        self.period_ps.unwrap_or(DEFAULT_CLOCK_PERIOD_PS)
+        self.period_ps
+            .expect("`clocking::settle` finds each clock's period")
     }
 
     /// True if this is a derived (on-die divided) clock declared by net name.
@@ -349,6 +363,9 @@ pub struct TestbenchConfig {
     pub num_cycles: usize,
     /// Clock period in picoseconds (e.g. 40000 for 25MHz). Used for UART baud rate calculation.
     pub clock_period_ps: Option<u64>,
+    /// From `--override-sdc-period`, for a config without a `clocks` list.
+    #[serde(skip)]
+    pub overrides_sdc: Option<OverridesSdc>,
     /// Legacy singular QSPI flash peripheral. Superseded by [`Self::qspi_memory`]
     /// (ADR 0013 plural-peripheral convention). Kept so existing
     /// `sim_config.json` files with a single `"flash": { … }` object still parse;
@@ -423,46 +440,86 @@ pub struct TestbenchConfig {
 impl TestbenchConfig {
     /// The period of the design's main clock, which times the reset, the UARTs and, without a
     /// `clocks` list, the clock itself.
+    ///
+    /// Panics if nothing gives it, which `clocking::settle` rules out.
     pub fn system_clock_period_ps(&self) -> u64 {
-        let first_clock = || self.clocks.as_ref()?.first().map(ClockConfig::period_ps);
-        self.clock_period_ps
-            .or_else(|| self.timing.as_ref().map(|t| t.clock_period_ps))
-            .or_else(first_clock)
-            .unwrap_or(DEFAULT_CLOCK_PERIOD_PS)
+        self.given_clock_period_ps()
+            .expect("`clocking::settle` finds the main clock's period")
     }
 
-    /// Use `period_ps` as the main clock's period. A `clocks` list has its own periods, so
-    /// one of them has to be the same.
-    pub fn set_clock_period(&mut self, period_ps: u64) -> Result<(), String> {
-        if let Some(clocks) = &self.clocks {
-            if clocks.iter().all(|c| c.period_ps() != period_ps) {
-                return Err(format!(
-                    "no clock in `clocks` has a period of {period_ps} ps"
-                ));
-            }
+    /// As [`Self::system_clock_period_ps`], or `None` if the config doesn't say.
+    fn given_clock_period_ps(&self) -> Option<u64> {
+        let first_clock = || self.clocks.as_ref()?[self.first_input_clock()?].period_ps;
+        self.top_level_clock_period_ps().or_else(first_clock)
+    }
+
+    fn top_level_clock_period_ps(&self) -> Option<u64> {
+        self.clock_period_ps
+            .or_else(|| self.timing.as_ref().map(|t| t.clock_period_ps))
+    }
+
+    /// The first clock of the `clocks` list that comes from outside.
+    fn first_input_clock(&self) -> Option<usize> {
+        self.clocks.as_ref()?.iter().position(|c| !c.is_derived())
+    }
+
+    /// Use `period_ps` as the main clock's period, instead of the SDC's `overrides_ps` if
+    /// that's given. A `clocks` list has its own periods, so one of them has to be the same,
+    /// or the first clock mustn't have one.
+    pub fn set_clock_period(
+        &mut self,
+        period_ps: u64,
+        overrides_ps: Option<u64>,
+    ) -> Result<(), String> {
+        let overrides_sdc = overrides_ps.map(|period_ps| OverridesSdc::Period { period_ps });
+        let first_input = self.first_input_clock();
+        if let Some(clocks) = &mut self.clocks {
+            let same = clocks.iter().position(|c| c.period_ps == Some(period_ps));
+            let index = same
+                .or(first_input.filter(|&i| clocks[i].period_ps.is_none()))
+                .ok_or_else(|| format!("no clock in `clocks` has a period of {period_ps} ps"))?;
+            let clock = &mut clocks[index];
+            clock.period_ps = Some(period_ps);
+            clock.overrides_sdc = overrides_sdc.or(clock.overrides_sdc);
         }
+        self.overrides_sdc = overrides_sdc;
         self.clock_period_ps = Some(period_ps);
         Ok(())
     }
 
+    /// Fill in the period of clock `index` of [`Self::effective_clocks`].
+    pub fn fill_clock_period(&mut self, index: usize, period_ps: u64) {
+        match &mut self.clocks {
+            Some(clocks) => clocks[index].period_ps = Some(period_ps),
+            None => self.clock_period_ps = Some(period_ps),
+        }
+    }
+
     /// Return the effective clock configurations.
     ///
-    /// If `clocks` is set, returns it directly. Otherwise synthesizes a
+    /// If `clocks` is set, returns it. Its first clock from outside takes the top-level
+    /// period if it has none of its own. Otherwise synthesizes a
     /// single-clock entry from the legacy `clock_gpio` + `clock_period_ps` fields.
     /// This ensures full backward compatibility with existing single-clock configs.
     pub fn effective_clocks(&self) -> Vec<ClockConfig> {
         if let Some(ref clocks) = self.clocks {
-            clocks.clone()
+            let mut clocks = clocks.clone();
+            if let Some(first) = self.first_input_clock() {
+                let period_ps = &mut clocks[first].period_ps;
+                *period_ps = period_ps.or(self.top_level_clock_period_ps());
+            }
+            clocks
         } else {
             vec![ClockConfig {
                 gpio: Some(self.clock_gpio),
-                period_ps: Some(self.system_clock_period_ps()),
+                period_ps: self.given_clock_period_ps(),
                 phase_offset_ps: 0,
                 name: Some("sys_clk".to_string()),
                 jitter_ps: 0,
                 net: None,
                 derived_from: None,
                 divide_by: None,
+                overrides_sdc: self.overrides_sdc,
             }]
         }
     }
@@ -1077,18 +1134,41 @@ mod tests {
 
     #[test]
     fn the_main_clock_period_has_one_rule() {
-        let period = |json| config(json).system_clock_period_ps();
-        assert_eq!(period(""), 40_000);
-        assert_eq!(period(r#", "clock_period_ps": 9"#), 9);
-        assert_eq!(period(r#", "clocks": [{"gpio": 0, "period_ps": 7}]"#), 7);
-        assert_eq!(period(r#", "clocks": [{"gpio": 0}]"#), 40_000);
+        let period = |json| config(json).given_clock_period_ps();
+        assert_eq!(period(""), None);
+        assert_eq!(period(r#", "clock_period_ps": 9"#), Some(9));
+        assert_eq!(
+            period(r#", "clocks": [{"gpio": 0, "period_ps": 7}]"#),
+            Some(7)
+        );
+        assert_eq!(period(r#", "clocks": [{"gpio": 0}]"#), None);
 
         let mut one = config("");
-        one.set_clock_period(5).unwrap();
+        one.set_clock_period(5, None).unwrap();
         assert_eq!(one.effective_clocks()[0].period_ps(), 5);
         let mut list = config(r#", "clocks": [{"gpio": 0, "period_ps": 7}]"#);
-        assert!(list.set_clock_period(5).is_err());
-        assert!(list.set_clock_period(7).is_ok());
+        assert!(list.set_clock_period(5, None).is_err());
+        assert!(list.set_clock_period(7, None).is_ok());
+        let mut open = config(r#", "clocks": [{"gpio": 0}, {"gpio": 2, "period_ps": 7}]"#);
+        open.set_clock_period(5, Some(6)).unwrap();
+        let clocks = open.effective_clocks();
+        assert_eq!(clocks[0].period_ps(), 5);
+        let sdc = Some(OverridesSdc::Period { period_ps: 6 });
+        assert_eq!(
+            (clocks[0].overrides_sdc, clocks[1].overrides_sdc),
+            (sdc, None)
+        );
+    }
+
+    #[test]
+    fn an_override_names_what_the_sdc_says() {
+        let of = |value: &str| {
+            let json = format!(r#", "clocks": [{{"gpio": 0, "overrides_sdc": {value}}}]"#);
+            config(&json).effective_clocks()[0].overrides_sdc
+        };
+        assert_eq!(of(r#""missing""#), Some(OverridesSdc::Missing));
+        let period = Some(OverridesSdc::Period { period_ps: 9 });
+        assert_eq!(of(r#"{"period_ps": 9}"#), period);
     }
 
     fn uart(name: Option<&str>, tx: usize) -> UartConfig {

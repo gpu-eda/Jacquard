@@ -57,7 +57,7 @@ check_report() {
   local design="$1" xprop backend
   shift
   for xprop in "" --xprop; do
-    run_both "$@" --timing-ir "tests/kernel_variants/$design.jtir" --timed $xprop \
+    run_both "$@" --timing-ir "tests/kernel_variants/$design.jtir" --clock-period 25000 --timed $xprop \
       --timing-report "$OUT/BACKEND.json" --timing-report-max-violations 0 --max-clock-edges 50
     for backend in gpu cpu; do
       jq -S '{stats, violations: (.violations

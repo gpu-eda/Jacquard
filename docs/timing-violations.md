@@ -40,7 +40,7 @@ if the flop fails setup. [Timing simulation](timing-simulation.md) describes the
    ```bash
    cargo run -r --features metal --bin jacquard -- sim \
        design.gv input.vcd output.vcd 1 \
-       --sdf design.sdf \
+       --sdf design.sdf --liberty cells.lib \
        --clock-period 1200 \
        --timing-summary
    ```
@@ -52,11 +52,12 @@ if the flop fails setup. [Timing simulation](timing-simulation.md) describes the
 
 | Flag | Binary | Description |
 |------|--------|-------------|
-| `--sdf <path>` | `jacquard sim`, `cosim` | Path to SDF file with back-annotated delays |
+| `--sdf <path>` | `jacquard sim` | Path to SDF file with back-annotated delays |
 | `--sdf-corner <min\|typ\|max>` | all | Which SDF corner to use (default: `typ`) |
 | `--sdf-debug` | all | Print unmatched SDF instances for debugging |
-| `--clock-period <ps>` | `jacquard sim`, `cosim` | Clock period that setup is checked against. Without it, `sim` uses 25,000 ps and warns, and `cosim` uses the config's. In `cosim` it also sets the speed of the clock. With a `clocks` list, one of those has to have this period. |
-| `--enable-timing` | `jacquard sim` | Print a separate critical-path summary after the run, from library delays only. It doesn't affect violation checks. `--timing-clock-period <ps>` and `--timing-report-violations` belong to it. |
+| `--clock-period <ps>` | `jacquard sim`, `cosim` | Clock period that setup is checked against. It can be left out if the `--timing-ir` file has the SDC's clocks, and for `sim` if they share one period. Otherwise `sim` needs it for timing checks. In `cosim` it replaces the config's period, and also sets the speed of the clock. With a `clocks` list, one of those has to have this period, or the first has to have none. There is no default. |
+| `--override-sdc-period <ps>` | `cosim` | Allow `--clock-period` to [differ from the SDC](#clocks-that-differ-from-the-sdc). Takes the SDC's period. |
+| `--enable-timing` | `jacquard sim` | Print a separate critical-path summary after the run, from library delays only. It doesn't affect violation checks. `--timing-clock-period <ps>` gives it another period than `--clock-period`, and `--timing-report-violations` belongs to it. |
 | `--timing-report <path.json>` | `jacquard sim`, `cosim` | Write a structured end-of-run JSON report (schema in `src/timing_report.rs`, Decision 0008). |
 | `--timing-summary` | `jacquard sim`, `cosim` | Print a human-readable text summary at end of run. Independent of `--timing-report`; both can be combined. |
 | `--timing-report-max-violations <N>` | `jacquard sim`, `cosim` | Cap on the per-cycle violations list in `--timing-report`. Default 100k. `0` = unbounded. Totals + worst-slack always reflect every event. |
@@ -68,16 +69,43 @@ if the flop fails setup. [Timing simulation](timing-simulation.md) describes the
 report are the same as `sim`'s, on every backend, with these differences:
 
 - **It needs `--timing-ir`.** Convert an SDF file with `opensta-to-ir` first, with an SDC file that propagates the clock.
-  Without clock arrivals the hold slacks are wrong.
+  Without it, hold isn't checked.
 - **It allows for several clocks.** A path has the time between the edge that launches it and the one that captures it, from the
   config's `clocks`. Paths between clocks that aren't derived from each other, or from a common one, aren't checked, and the
-  log says how many flops have one. The SDC file has to define the divided clocks, with `create_generated_clock`. The config only
-  needs one if it [divides by more than 2](architecture/cosim-runtime.md#divided-clocks).
+  log says how many flops have one. The SDC file has to define the divided clocks, with `create_generated_clock`. The config doesn't
+  need the ones that [a flop makes](architecture/cosim-runtime.md#divided-clocks).
 - **`cycle` counts every scheduler edge,** falling ones too. In `sim` it counts the edges that a flop uses.
 - **It can rule out a few more reports than `sim`,** because it also sees inputs that change at a falling edge.
 - **After `--restore`** the first reports on each clock are kept, because the edges before the checkpoint aren't there to
   check them against.
 - **Edges aren't skipped** while it's on, so a design that's mostly idle runs slower on a GPU.
+
+### Clocks that differ from the SDC
+
+The delays in a timing file belong to the clocks of the SDC that it was made with, and `opensta-to-ir` records those clocks. `cosim`
+compares them with the ones it runs, by the pin that drives them, not by name. It stops if:
+
+- a clock has another period than in the SDC
+- flops use a clock that the SDC doesn't define
+- a divided clock has another ratio
+
+If the config gives a clock no period, `cosim` takes the SDC's.
+
+To differ on purpose, say what the SDC has, in the clock's entry in `clocks`:
+
+```json
+{ "gpio": 0, "name": "clk_pad", "period_ps": 12500, "overrides_sdc": { "period_ps": 15625 } }
+```
+
+With `--clock-period 12500`, add `--override-sdc-period 15625`. For a clock that the SDC leaves out, use `"overrides_sdc": "missing"`. The
+run stops again if the SDC changes, or if the override is no longer needed. The log and the timing report (`metadata.clock_overrides`)
+list every override.
+
+**Hold isn't checked** on a clock that the SDC doesn't define or doesn't propagate (`set_propagated_clock`), because the delays of its
+clock tree aren't known. The log names each one.
+
+`sim` doesn't stop. It warns if `--clock-period` matches none of the SDC's clocks. Files from before version 0.4.0 don't record clocks, so
+`cosim` warns that it can't compare them. `opensta-to-ir --refresh <file>` converts them again.
 
 ### Example: inv_chain_pnr Test Case
 
@@ -87,7 +115,7 @@ cargo run -r --features metal --bin jacquard -- sim \
     tests/timing_test/inv_chain_pnr/6_final.v \
     tests/timing_test/inv_chain_pnr/input.vcd \
     tests/timing_test/inv_chain_pnr/output.vcd 1 \
-    --sdf tests/timing_test/inv_chain_pnr/6_final.sdf
+    --sdf tests/timing_test/inv_chain_pnr/6_final.sdf --liberty cells.lib --clock-period 25000
 ```
 
 ## Reading Violation Reports
@@ -181,7 +209,7 @@ Top-level shape:
 
 ```json
 {
-  "schema_version": "1.4.0",
+  "schema_version": "1.5.0",
   "metadata": { "design": "...", "cycles_run": 1000, "clock_period_ps": 1000, "...": "..." },
   "stats": { "setup_violations": 5, "hold_violations": 0,
              "setup_ruled_out": 120, "hold_ruled_out": 0, "events_dropped": 0 },

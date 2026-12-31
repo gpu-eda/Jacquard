@@ -252,7 +252,9 @@ hold slack  = earliest arrival - capture clock (latest) - hold time
 Rising and falling data each have their own arrival, setup time and hold time. The flop's slack is the
 worse of the two, rounded down to a picosecond.
 
-`--clock-period <ps>` sets the period. Without it, Jacquard checks against 25,000 ps and warns.
+`--clock-period <ps>` sets the period. Without it, `sim` uses the period that all clocks of the `--timing-ir` file's SDC share, and stops if
+there isn't one. `cosim` gets its periods from the config or the SDC, and
+[stops if they differ](timing-violations.md#clocks-that-differ-from-the-sdc).
 
 ### Violations
 

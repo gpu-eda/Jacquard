@@ -284,7 +284,7 @@ fn library_checks(netlistdb: &NetlistDB, cell: usize, timing: &CellTiming) -> Ve
 
 /// The pins of `cell` called `name`: one for `D` or `A[3]`, or every bit of a
 /// bus given by its bare name.
-fn find_pins<'a>(
+pub(crate) fn find_pins<'a>(
     netlistdb: &'a NetlistDB,
     cell: usize,
     name: &'a str,
@@ -982,7 +982,10 @@ fn handle_untimed(tables: &mut DelayTables, netlistdb: &NetlistDB, aig: &AIG) {
 
 /// Netlist cells by the instance path that the IR uses, which separates levels
 /// with '/'. If the netlist has one more level at the top, it's dropped.
-fn ir_cell_ids(netlistdb: &NetlistDB, ir: &timing_ir::TimingIR<'_>) -> HashMap<String, usize> {
+pub(crate) fn ir_cell_ids(
+    netlistdb: &NetlistDB,
+    ir: &timing_ir::TimingIR<'_>,
+) -> HashMap<String, usize> {
     let mut paths: Vec<(String, usize)> = (1..netlistdb.num_cells)
         .map(|cell| (netlistdb.cellnames[cell].dbg_fmt_hier(), cell))
         .collect();

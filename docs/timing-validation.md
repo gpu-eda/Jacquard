@@ -72,7 +72,7 @@ cvc64 +maxdelays tb_cvc.v inv_chain.v 2>&1 | tee cvc.log
 # Generate GEM output
 cargo run -r --features metal --bin jacquard -- sim \
     6_final.v stimulus.vcd output.vcd 1 \
-    --sdf 6_final.sdf \
+    --sdf 6_final.sdf --liberty cells.lib --clock-period 10000 \
     --timed
 ```
 
@@ -103,7 +103,8 @@ cargo run -r --features metal --bin jacquard -- sim \
     tests/mcu_soc/stimulus.vcd \
     tests/mcu_soc/jacquard_timed_mcu.vcd 1 \
     --sdf tests/mcu_soc/data/6_final_stripped.sdf \
-    --sdf-corner typ \
+    --liberty sky130_fd_sc_hd__tt_025C_1v80.lib \
+    --sdf-corner typ --clock-period 40000 \
     --timed \
     --max-clock-edges 10000
 
@@ -156,7 +157,7 @@ cvc64 +typdelays tb_inv_chain.v inv_chain.v 2>&1 | tee cvc.log
 # Run Jacquard GPU simulation
 cargo run -r --features metal --bin jacquard -- sim \
     inv_chain.v stimulus.vcd jacquard_output.vcd 1 \
-    --sdf inv_chain.sdf \
+    --sdf inv_chain.sdf --liberty cells.lib --clock-period 10000 \
     --timed
 
 # Compare outputs

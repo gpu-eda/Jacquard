@@ -4,6 +4,7 @@
 //!
 //! Shared between all simulation binaries.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::aig::{DriverType, AIG};
@@ -15,8 +16,12 @@ use crate::path_timing::{Clocking, PathTiming};
 use crate::pdk::{detect_library_from_file, CellLibrary};
 use crate::pe::{process_partitions, Partition};
 use crate::repcut::RCHyperGraph;
+use crate::sim::clocking::{self, SdcClocks};
+use crate::sim::timing_ir_loader::TimingIrFile;
 use crate::sky130::SKY130LeafPins;
 use crate::staging::{build_staged_aigs, StagedAIG};
+use crate::testbench::TestbenchConfig;
+use crate::timing_report::ClockOverride;
 use netlistdb::NetlistDB;
 use rayon::prelude::*;
 
@@ -101,7 +106,7 @@ pub struct DesignArgs {
     pub derived_clock_nets: Vec<String>,
     /// Says which clocks the slacks from `timing_ir` are for. Without it they're all for
     /// `clock_period_ps`.
-    pub testbench: Option<crate::testbench::TestbenchConfig>,
+    pub testbench: Option<TestbenchConfig>,
 }
 
 /// Result of loading a design: everything needed for simulation.
@@ -111,6 +116,10 @@ pub struct LoadedDesign {
     pub script: FlattenedScriptV1,
     /// Path to JSON file with display format strings.
     pub json_path: PathBuf,
+    /// The `cosim` config to run, with every clock's period.
+    pub testbench: Option<TestbenchConfig>,
+    /// Where its clocks differ from the timing file's SDC on purpose.
+    pub clock_overrides: Vec<ClockOverride>,
 }
 
 /// Build just the `NetlistDB` and `AIG` from a netlist — the feature-
@@ -328,7 +337,6 @@ pub fn resolve_netlist_input(design: &Path, d: &InputDispatch) -> anyhow::Result
 /// Submodule instantiations (types that are themselves defined modules in the
 /// same file) are excluded — only leaf cells are classified.
 fn unrecognized_cells(sv: &sverilogparse::SVerilog) -> Vec<String> {
-    use std::collections::BTreeSet;
     let defined: BTreeSet<&str> = sv.modules.iter().map(|(name, _)| name.as_str()).collect();
     let mut out: BTreeSet<String> = BTreeSet::new();
     for (_, m) in &sv.modules {
@@ -485,10 +493,11 @@ fn input_layout(aig: &AIG) -> Vec<usize> {
 /// script holds only the layout of the inputs and outputs, and of what timing reports read.
 pub fn load_design_io_only(args: &DesignArgs) -> LoadedDesign {
     let (netlistdb, aig, json_path) = load_aig(args);
+    let clocks = settle_clocks(&aig, &netlistdb, args);
     let mut script = FlattenedScriptV1::io_only(&aig, input_layout(&aig), args.xprop);
     if args.has_timing_source() {
         let first_flop = script.place_flops(&aig);
-        load_timing(&mut script, &aig, &netlistdb, args);
+        load_timing(&mut script, &aig, &netlistdb, args, &clocks);
         script.keep_report_bits(first_flop);
     }
     LoadedDesign {
@@ -496,6 +505,8 @@ pub fn load_design_io_only(args: &DesignArgs) -> LoadedDesign {
         aig,
         script,
         json_path,
+        testbench: clocks.testbench,
+        clock_overrides: clocks.overrides,
     }
 }
 
@@ -506,6 +517,7 @@ pub fn load_design_io_only(args: &DesignArgs) -> LoadedDesign {
 /// data.
 pub fn load_design(args: &DesignArgs) -> LoadedDesign {
     let (netlistdb, aig, json_path) = load_aig(args);
+    let clocks = settle_clocks(&aig, &netlistdb, args);
 
     let stageds = build_staged_aigs(&aig, &args.level_split);
 
@@ -565,7 +577,7 @@ pub fn load_design(args: &DesignArgs) -> LoadedDesign {
     }
 
     if args.has_timing_source() {
-        load_timing(&mut script, &aig, &netlistdb, args);
+        load_timing(&mut script, &aig, &netlistdb, args, &clocks);
     }
 
     // Print script hash
@@ -580,7 +592,74 @@ pub fn load_design(args: &DesignArgs) -> LoadedDesign {
         aig,
         script,
         json_path,
+        testbench: clocks.testbench,
+        clock_overrides: clocks.overrides,
     }
+}
+
+/// The timing file and the clocks of a run.
+#[derive(Default)]
+struct RunClocks {
+    timing_ir: Option<TimingIrFile>,
+    /// `None` if there's no timing file, or if it's too old to say.
+    sdc: Option<SdcClocks>,
+    /// `None` for `sim`, which has one period.
+    clocking: Option<Clocking>,
+    testbench: Option<TestbenchConfig>,
+    overrides: Vec<ClockOverride>,
+}
+
+/// Load the timing file, and settle the clocks of `cosim` with it. Exits if that fails, before
+/// the slow part of loading a design.
+fn settle_clocks(aig: &AIG, netlistdb: &NetlistDB, args: &DesignArgs) -> RunClocks {
+    let timing_ir = args.timing_ir.as_deref().and_then(read_timing_ir);
+    let sdc =
+        (timing_ir.as_ref()).and_then(|file| SdcClocks::from_ir(aig, netlistdb, &file.view()));
+    let mut clocks = RunClocks {
+        timing_ir,
+        sdc,
+        testbench: args.testbench.clone(),
+        ..Default::default()
+    };
+    let Some(config) = &mut clocks.testbench else {
+        return clocks;
+    };
+    let (Some(file), Some(path)) = (&clocks.timing_ir, &args.timing_ir) else {
+        or_exit(clocking::require_periods(config));
+        return clocks;
+    };
+    if clocks.sdc.is_none() {
+        clilog::warn!(
+            "{} doesn't say which clocks its SDC has, so they aren't compared with the config's. \
+             {}",
+            path.display(),
+            how_to_convert_again(&file.view(), path)
+        );
+    }
+    let settled = or_exit(clocking::settle(
+        aig,
+        netlistdb,
+        config,
+        clocks.sdc.as_ref(),
+    ));
+    clocks.clocking = Some(settled.clocking);
+    clocks.overrides = settled.overrides;
+    clocks
+}
+
+fn or_exit<T>(result: Result<T, String>) -> T {
+    result.unwrap_or_else(|why| {
+        eprintln!("Error: {why}");
+        std::process::exit(1);
+    })
+}
+
+fn read_timing_ir(path: &Path) -> Option<TimingIrFile> {
+    let file = TimingIrFile::from_path(path)
+        .map_err(|e| clilog::warn!("Failed to load timing IR: {e}"))
+        .ok()?;
+    warn_if_outdated(&file.view(), path);
+    Some(file)
 }
 
 /// Work out the design's path timing, from the first source of delays that `args` have.
@@ -589,18 +668,28 @@ fn load_timing(
     aig: &AIG,
     netlistdb: &NetlistDB,
     args: &DesignArgs,
+    clocks: &RunClocks,
 ) {
     // Load timing IR if provided (preferred path, per docs/architecture/decisions/0006-sdf-preprocessing-model.md).
     if let Some(ref ir_path) = args.timing_ir {
-        let clocking = match &args.testbench {
-            Some(config) => super::clocking::from_config(aig, netlistdb, config),
-            None => one_period(aig, args.clock_period_ps).into(),
+        // `settle_clocks` has warned that it didn't load.
+        let Some(ir_file) = &clocks.timing_ir else {
+            return;
         };
-        load_timing_ir(
+        let clocking = clocks
+            .clocking
+            .clone()
+            .unwrap_or_else(|| one_period(aig, args.clock_period_ps, clocks.sdc.as_ref()).into());
+        clilog::info!(
+            "Loading timing IR: {:?} (clock_period={}ps)",
+            ir_path,
+            clocking.main_period_ps()
+        );
+        apply_timing_ir(
             script,
             aig,
             netlistdb,
-            ir_path,
+            ir_file,
             clocking,
             args.liberty.as_deref(),
             args.timing_corner.as_deref(),
@@ -645,7 +734,7 @@ fn load_timing(
             args.corner.as_deref(),
             args.liberty.as_deref(),
         );
-        let clock_ps = one_period(aig, args.clock_period_ps);
+        let clock_ps = one_period(aig, args.clock_period_ps, None);
         clilog::info!(
             "Loading pre-layout timing '{}' (clock_period={}ps)",
             lib.name,
@@ -661,27 +750,40 @@ fn load_timing(
     }
 }
 
-/// The clock period for timing checks, if the user didn't give one.
-const DEFAULT_CLOCK_PERIOD_PS: u64 = 25_000;
-
-/// The period that `sim` checks every path against.
-fn one_period(aig: &AIG, clock_period_ps: Option<u64>) -> u64 {
+/// The period that `sim` checks every path against: the user's, or else the one that all
+/// clocks of the timing file's SDC share. Exits if there is none.
+fn one_period(aig: &AIG, clock_period_ps: Option<u64>, sdc: Option<&SdcClocks>) -> u64 {
     if !aig.derived_clocks.is_empty() {
         clilog::warn!(
             "The design divides its own clocks, but `sim` checks every path against one period, \
              so timing reports can be false or missing. `cosim` gives each clock its own"
         );
     }
-    clock_period_or_default(clock_period_ps)
-}
-
-fn clock_period_or_default(clock_period_ps: Option<u64>) -> u64 {
-    clock_period_ps.unwrap_or_else(|| {
-        clilog::warn!(
-            "No --clock-period given: checking setup against {DEFAULT_CLOCK_PERIOD_PS} ps"
-        );
-        DEFAULT_CLOCK_PERIOD_PS
-    })
+    let in_sdc = sdc.map(|sdc| sdc.periods().clone()).unwrap_or_default();
+    match (clock_period_ps, in_sdc.first()) {
+        (Some(given), first) => {
+            if first.is_some() && !in_sdc.contains(&given) {
+                clilog::warn!(
+                    "--clock-period is {given} ps, but the clocks of the timing file's SDC have \
+                     {in_sdc:?}"
+                );
+            }
+            given
+        }
+        (None, Some(&period_ps)) if in_sdc.len() == 1 => {
+            clilog::info!("Clock period: {period_ps} ps, from the timing file's SDC");
+            period_ps
+        }
+        (None, first) => {
+            let why = match first {
+                Some(_) => format!("the timing file's clocks have several periods: {in_sdc:?} ps"),
+                None => "nothing else gives it".to_string(),
+            };
+            or_exit(Err(format!(
+                "timing checks need --clock-period <ps>, because {why}"
+            )))
+        }
+    }
 }
 
 /// Convert SDF → IR via `opensta-to-ir` (subprocesses OpenSTA), then
@@ -715,7 +817,7 @@ pub fn load_sdf_via_opensta_to_ir(
         );
     });
 
-    let clock_ps = clock_period_or_default(clock_period_ps);
+    let clock_ps = one_period(aig, clock_period_ps, None);
 
     let located = opensta_to_ir::opensta::locate_and_check(None).unwrap_or_else(|e| {
         panic!("--sdf requires OpenSTA: {e}");
@@ -761,7 +863,7 @@ pub fn load_sdf_via_opensta_to_ir(
         .unwrap_or_else(|e| panic!("opensta-to-ir failed processing {sdf_path:?}: {e}"));
 
     let (ir_buf, _stats) = opensta_to_ir::builder::build_ir(&doc, env!("CARGO_PKG_VERSION"), None);
-    let ir_file = crate::sim::timing_ir_loader::TimingIrFile::from_bytes(ir_buf)
+    let ir_file = TimingIrFile::from_bytes(ir_buf)
         .unwrap_or_else(|e| panic!("opensta-to-ir produced invalid IR: {e}"));
 
     // OpenSTA needed the Liberty file, so it's always the override here.
@@ -772,55 +874,6 @@ pub fn load_sdf_via_opensta_to_ir(
         &ir_file,
         clock_ps,
         Some(liberty_path),
-        corner_name,
-        cell_descriptor,
-        bundled_descriptor,
-        l4_corner,
-        debug,
-    );
-}
-
-/// Load a Jacquard timing-IR (.jtir) file into a script.
-///
-/// Mirrors `load_sdf` but consumes the IR via `TimingIrFile`. Optionally
-/// uses a Liberty library as fallback for cells absent from the IR.
-#[allow(clippy::too_many_arguments)]
-pub fn load_timing_ir(
-    script: &mut FlattenedScriptV1,
-    aig: &AIG,
-    netlistdb: &NetlistDB,
-    ir_path: &Path,
-    clocking: Clocking,
-    liberty_fallback_path: Option<&Path>,
-    corner_name: Option<&str>,
-    cell_descriptor: Option<&Path>,
-    bundled_descriptor: Option<&str>,
-    l4_corner: Option<&str>,
-    debug: bool,
-) {
-    clilog::info!(
-        "Loading timing IR: {:?} (clock_period={}ps)",
-        ir_path,
-        clocking.main_period_ps()
-    );
-
-    let ir_file = match crate::sim::timing_ir_loader::TimingIrFile::from_path(ir_path) {
-        Ok(f) => f,
-        Err(e) => {
-            clilog::warn!("Failed to load timing IR: {}", e);
-            return;
-        }
-    };
-
-    warn_if_outdated(&ir_file.view(), ir_path);
-
-    apply_timing_ir(
-        script,
-        aig,
-        netlistdb,
-        &ir_file,
-        clocking,
-        liberty_fallback_path,
         corner_name,
         cell_descriptor,
         bundled_descriptor,
@@ -842,15 +895,20 @@ fn warn_if_outdated(ir: &timing_ir::TimingIR<'_>, path: &Path) {
         }
         _ => "can have wrong minimum delays and clock arrivals",
     };
-    let remedy = if ir.conversion().is_some() {
+    clilog::warn!(
+        "{} comes from an older opensta-to-ir and {problem}, so expect false or missing \
+         violations. {}",
+        path.display(),
+        how_to_convert_again(ir, path)
+    );
+}
+
+fn how_to_convert_again(ir: &timing_ir::TimingIR<'_>, path: &Path) -> String {
+    if ir.conversion().is_some() {
         format!("Run `opensta-to-ir --refresh {}`", path.display())
     } else {
         "Convert the SDF again with `opensta-to-ir`".to_string()
-    };
-    clilog::warn!(
-        "{} comes from an older opensta-to-ir and {problem}. {remedy}, or expect false or missing violations.",
-        path.display()
-    );
+    }
 }
 
 /// Compute the design's path timing from a timing IR.
@@ -859,7 +917,7 @@ fn apply_timing_ir(
     script: &mut FlattenedScriptV1,
     aig: &AIG,
     netlistdb: &NetlistDB,
-    ir_file: &crate::sim::timing_ir_loader::TimingIrFile,
+    ir_file: &TimingIrFile,
     clocking: impl Into<Clocking>,
     liberty_fallback_path: Option<&Path>,
     corner_name: Option<&str>,

@@ -89,6 +89,8 @@ struct Clock {
     period_ps: u64,
     /// For a divided clock, the edge of its parent on which it rises, and on which it falls.
     moves_on: Option<[ClockEdge; 2]>,
+    /// Whether the delays of its tree are known, which hold checks need.
+    hold: bool,
 }
 
 impl ClockTree {
@@ -115,13 +117,37 @@ impl ClockTree {
         let clock = Clock {
             period_ps,
             moves_on,
+            hold: true,
         };
         self.clocks.insert(source, clock);
+    }
+
+    /// Don't check hold on paths from or to a clock.
+    pub fn leave_out_hold(&mut self, source: usize) {
+        if let Some(clock) = self.clocks.get_mut(&source) {
+            clock.hold = false;
+        }
     }
 
     /// The period of the clock that a pin drives, if it has been added.
     pub fn period_ps(&self, source: usize) -> Option<u64> {
         self.clocks.get(&source).map(|clock| clock.period_ps)
+    }
+
+    #[cfg(test)]
+    pub fn periods(&self) -> Vec<u64> {
+        self.clocks.values().map(|clock| clock.period_ps).collect()
+    }
+
+    /// The relation of each clock's rising edge to itself.
+    #[cfg(test)]
+    pub fn own_relations(&self) -> Vec<Relation> {
+        let falling = false;
+        let edges = self
+            .clocks
+            .keys()
+            .map(|&source| ClockEdge { source, falling });
+        edges.filter_map(|edge| self.relation(edge, edge)).collect()
     }
 
     /// An edge, the edge of the parent clock that causes it, and so on up to the root.
@@ -148,6 +174,7 @@ impl ClockTree {
     pub fn relation(&self, launch: ClockEdge, capture: ClockEdge) -> Option<Relation> {
         let period = |edge: ClockEdge| self.period_ps(edge.source);
         period(launch).and(period(capture))?;
+        let hold = self.clocks[&launch.source].hold && self.clocks[&capture.source].hold;
         let (from, to) = (self.causes(launch), self.causes(capture));
         // Both only come on the nearest edge that causes both. A divider's state
         // decides on which of them, so they can be one apart.
@@ -159,7 +186,7 @@ impl ClockTree {
             let opposite = i > 0 && j > 0 && from[i - 1].source == to[j - 1].source;
             return Some(Relation {
                 setup_ps: period(edge)?,
-                hold: !opposite,
+                hold: hold && !opposite,
             });
         }
         let (from, to) = (from[from.len() - 1], to[to.len() - 1]);

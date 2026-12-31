@@ -22,25 +22,16 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 1. #315, slack for several clocks, is merged, and #247 is closed.
 2. **[Clocks from the design and its SDC](../plans/clocks-from-sdc.md)**, Decision 0037, approved on 2026-12-31:
-   - **Phase 1** is [#317](https://github.com/gpu-eda/Jacquard/pull/317), reviewed. Merge it once CI is green.
-   - **Phase 2** is started on `feat/sdc-clocks`, on top of Phase 1. The converter writes the SDC's clocks (`clocks` in the timing file, version 0.4.0),
-     tested with OpenSTA 3.1.0. **Still to do, all in Jacquard:**
-     - Compare them with the config's clocks in `src/sim/clocking.rs`, and stop on a difference. An SDC source such as `clk_pad/Y` has to be traced
-       back to the input or divider flop that `ClockEdge::source` names.
-     - `overrides_sdc` in `ClockConfig`, `--override-sdc-period`, and overrides in the log and the timing report.
-     - Periods from the timing file, where the config has none. No hold checks on a clock that isn't propagated.
-     - `warn_if_outdated` for files older than 0.4.0: clocks can't be compared.
-     - **No default clock periods** (Rob, 2026-12-31). If the flag, config and timing file give none, stop with an error. Today `sim` uses 25,000 ps,
-       `cosim` 40,000 (`src/testbench.rs`), and `dump-paths` and `--timing-clock-period` 1,000. `sim` without timing needs none. Of the 19 configs in
-       the repo, only `tests/dff_edge_test/sim_config.json` has no period. This departs from the plan, so record it there.
-     - The `--help` of `--timing-report` still says that `cosim` needs clocks with the same period, and the flags table in
-       `docs/timing-violations.md` says that `cosim` takes `--sdf`. Both are wrong.
-   - CI scripts and tests that pass `--clock-period` with a timing file may need `--override-sdc-period`.
+   - **Phase 1** is [#317](https://github.com/gpu-eda/Jacquard/pull/317), green and in the merge queue.
+   - **Phase 2** is done on `feat/sdc-clocks`, on top of Phase 1: reviewed twice, and all local checks pass. It also removes every default clock period
+     (Rob, 2026-12-31). After #317 merges, rebase it onto `main` (`git rebase --onto origin/main ea8d2f46`), open the pull request, and merge it when
+     CI is green.
+   - **Known gap:** a clock on an inout port that only divides other clocks, with no flop of its own, doesn't get its period from the SDC. The run
+     stops and asks for it.
    - **Tidying the timing flags:** Rob says they're a mess. Proposed in chat, waiting for an answer: one `--clock-period`, one `--corner`, the same timing
      flags for `sim` and `cosim`, and `dump-paths` instead of `--enable-timing`. It changes the CLI, so it needs a plan first. A reference page
      generated from `--help`, with a CI check, was offered too.
-3. **[#314](https://github.com/gpu-eda/Jacquard/pull/314)**, Rocket running Dhrystone in CI's speed job. Rob approved it, and it's in the merge
-   queue. Check the benchmarks page afterwards, and that the speed job stays under its 30 minutes.
+3. #314, Rocket running Dhrystone in CI's speed job, is merged. Check the benchmarks page, and that the speed job stays under its 30 minutes.
 4. Phase 4 of the CPU backend plan profiles Rocket running Dhrystone before `sha256` (Rob, 2026-12-31).
 5. Watch whether HIP jobs still fail now that #310 is in. If they do, #287 isn't solved.
 6. #312, the same reports for `sim`. The cost is small.
