@@ -31,6 +31,18 @@ This phase doesn't need the timing file to change.
 - A ÷4 made in one step, without a ratio in the config, gets less slack than with it, never more.
 - A clock from a mux still stops with an error, which now says how to declare it.
 
+**Measured (2026-12-31):**
+
+- **C64,** 200,000 edges on the CPU backend at the slowest corner: the output VCD and all 1,162 reports are the same without the 32 MHz clock in the
+  config.
+- **`tests/derived_clock_crossing`** matches its Icarus reference without its three divided clocks in the config, on Metal and the CPU backend. CI
+  checks this too.
+- **`tests/clock_edge_slack`** gives the same slacks either way.
+- **A two-flop ÷4** gets 2 parent periods without a ratio, and 4 with it. A clock from a gate stops with the new error.
+
+**Where it departed from the plan:** `sim` finds divided clocks too, because the clock trace is shared. It used to refuse these designs. It
+matches the Icarus reference, but its timing reports still use one period, so it warns.
+
 ## Phase 2 — record the SDC's clocks
 
 1. Add the clocks to the timing file, as schema 0.4, and write them from `opensta-to-ir`.
