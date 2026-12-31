@@ -46,6 +46,17 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
   `scripts/ci/opensta_slack_check.sh` makes. CI's `mcu-soc-jtir` has none, and gives thousands of false hold reports.
 - Reviewed, and in a PR on top of #311. It can merge after #311 once CI is green, since the plan is approved.
 
+**Starting Phase 2 of #247** (branch `feat/clock-pair-slack`, on top of #313). From reading the code, nothing is written yet:
+
+- `propagate` in `src/path_timing.rs` keeps one `Arrival` per pin. It needs one per launching clock and edge.
+- `SetupHold::check` takes one period. It needs the setup distance for a pair of clocks, and whether they share an edge for hold.
+- `Clocks::rising` in `value_check.rs` finds a flop's clock from the clock flag in its enable, and gives up on falling edges and on
+  several flags. A flop behind an on-die divider has the parent's flag in its enable (`derived_clocks` in `aig.rs`), so the flag alone can't tell the
+  C64's 32 MHz flops from its 64 MHz ones. Check that first.
+- Periods and phases are only known in `cosim/mod.rs`, after the timing is loaded. `PathTiming` has to get them earlier, or
+  work out slacks later.
+- `applies` and `Endpoint` use the one period too, and the value check's window goes by the capturing clock's edges only.
+
 **Timing on the CPU backend** is described in `docs/architecture/simulation-engine.md`, with its results in the plan. It can
 still differ from the GPU in three ways:
 
