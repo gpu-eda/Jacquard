@@ -2,10 +2,12 @@
 //! The state of a compiled design, and its evaluation.
 
 use super::codegen::{self, Code};
+use super::merge::{self, Profile};
 use super::plan::{OutputWord, Plan, Ram, SlotIv, NONE};
 use crate::aig::AIG;
 use crate::aigpdk::AIGPDK_SRAM_SIZE;
 use crate::flatten::FlattenedScriptV1;
+use std::ops::Range;
 
 /// Every bit of a slot holds the same value, so a change test is a comparison.
 fn splat(bit: bool) -> u64 {
@@ -32,6 +34,8 @@ pub struct Model {
     commits: Vec<bool>,
     /// RAMs read on this edge, with their data.
     reads: Vec<(usize, u32)>,
+    /// Counts what runs, until busy neighbours are merged.
+    profile: Option<Box<Profile>>,
 }
 
 impl Model {
@@ -52,6 +56,7 @@ impl Model {
             pending: vec![false; plan.ranges.len()],
             commits: vec![false; plan.domains.len()],
             reads: Vec::new(),
+            profile: Some(Box::new(Profile::new(program))),
             plan,
             code,
         }
@@ -84,6 +89,31 @@ impl Model {
         self.read_outputs();
         self.run_rams();
         self.commit_flops();
+        if let Some(groups) = self.profile.as_mut().and_then(|p| p.end_step()) {
+            self.merge_chunks(&groups);
+        }
+    }
+
+    /// Make each of `groups` one chunk. Call this once, between two steps.
+    pub(super) fn merge_chunks(&mut self, groups: &[Range<usize>]) {
+        let start = std::time::Instant::now();
+        let profile = self.profile.take().expect("chunks merge only once");
+        let (steps, mut program) = (profile.steps(), profile.program);
+        let old_chunks = program.chunks.len();
+        merge::merge(&mut self.plan, &mut program, groups);
+        // Run everything in the next step, as at power-up. That computes every flop's
+        // next value again, including those that wait for their domain's enable.
+        self.wake = vec![u64::MAX; self.plan.num_wakes.div_ceil(8)];
+        self.waiting.iter_mut().for_each(Vec::clear);
+        self.pending = vec![false; self.plan.ranges.len()];
+        self.code = codegen::compile(&program);
+        clilog::info!(
+            "Merged {} chunks into {} after {} steps, in {:.2} s",
+            old_chunks,
+            groups.len(),
+            steps,
+            start.elapsed().as_secs_f64()
+        );
     }
 
     /// Copy the outputs into their words of a state-buffer snapshot.
@@ -128,6 +158,9 @@ impl Model {
                 let Some(run) = functions.get(chunk) else {
                     continue; // padding after the last chunk, set at power-up
                 };
+                if let Some(profile) = &mut self.profile {
+                    profile.count(chunk);
+                }
                 // SAFETY: the code indexes only slots, flops and wake flags of the
                 // plan that these arrays were sized from.
                 unsafe { run(state, next, self.wake.as_mut_ptr().cast()) };

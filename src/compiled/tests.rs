@@ -7,6 +7,7 @@ use crate::aigpdk::{AIGPDK_SRAM_ADDR_WIDTH, AIGPDK_SRAM_SIZE};
 use crate::flatten::FlattenedScriptV1;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
+use std::ops::Range;
 
 /// Evaluates every gate on every step, in the simplest way that can be right.
 struct Interpreter {
@@ -173,6 +174,25 @@ fn random_design(rng: &mut ChaCha8Rng, gates: usize) -> (AIG, Vec<usize>) {
 
 #[test]
 fn matches_an_interpreter_on_random_designs() {
+    // Merge in a busy spell, a quiet one, and before the first step.
+    for merge_at in [None, Some(0), Some(110), Some(140)] {
+        compare_with_interpreter(merge_at);
+    }
+}
+
+/// Neighbouring chunks in groups of one to five.
+fn random_groups(rng: &mut ChaCha8Rng, chunks: usize) -> Vec<Range<usize>> {
+    let mut groups = Vec::new();
+    let mut start = 0;
+    while start < chunks {
+        let end = chunks.min(start + rng.gen_range(1..=5));
+        groups.push(start..end);
+        start = end;
+    }
+    groups
+}
+
+fn compare_with_interpreter(merge_at: Option<usize>) {
     for (seed, gates) in [(1, 0), (2, 150), (3, 3000), (4, 3000), (5, 10_000)] {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
         let (aig, layout) = random_design(&mut rng, gates);
@@ -188,6 +208,11 @@ fn matches_an_interpreter_on_random_designs() {
         let mut toggles = 0;
         let mut before = Vec::new();
         for cycle in 0..300 {
+            if merge_at == Some(cycle) {
+                let groups = random_groups(&mut rng, model.plan().chunk_ranges.len());
+                model.merge_chunks(&groups);
+                assert_eq!(model.plan().chunk_ranges.len(), groups.len());
+            }
             // Quiet spells test that idle logic is skipped safely.
             if cycle % 50 < 25 {
                 for _ in 0..rng.gen_range(1..8) {
@@ -201,7 +226,7 @@ fn matches_an_interpreter_on_random_designs() {
                 assert_eq!(
                     snapshot[pos as usize >> 5] >> (pos & 31) & 1 != 0,
                     value,
-                    "seed {seed}, cycle {cycle}, output {pos}"
+                    "seed {seed}, cycle {cycle}, output {pos}, merged at {merge_at:?}"
                 );
             }
             toggles += (before != expected) as usize;
@@ -209,6 +234,30 @@ fn matches_an_interpreter_on_random_designs() {
         }
         assert!(toggles > 30, "seed {seed} hardly changed: {toggles}");
     }
+}
+
+#[test]
+fn a_busy_design_merges_its_chunks() {
+    let mut rng = ChaCha8Rng::seed_from_u64(6);
+    let (aig, layout) = random_design(&mut rng, 3000);
+    let script = FlattenedScriptV1::io_only(&aig, layout);
+    let mut model = Model::new(&aig, &script);
+    let chunks = model.plan().chunk_ranges.len();
+    let mut reference = Interpreter::new(&aig);
+    let mut snapshot = vec![0u32; script.reg_io_state_size as usize];
+    for cycle in 0..2000 {
+        snapshot[0] = rng.gen();
+        snapshot[1] = rng.gen();
+        model.step(&snapshot);
+        let expected = reference.step(&aig, &script, &snapshot);
+        model.write_outputs(&mut snapshot);
+        for (pos, value) in expected {
+            let ours = snapshot[pos as usize >> 5] >> (pos & 31) & 1 != 0;
+            assert_eq!(ours, value, "cycle {cycle}, output {pos}");
+        }
+    }
+    let merged = model.plan().chunk_ranges.len();
+    assert!(merged < chunks, "{chunks} chunks stayed apart");
 }
 
 /// A RAM wired straight to another's read data takes the value from before the edge,
