@@ -57,6 +57,7 @@ fn main() {
         clocking,
         0,
         None,
+        0,
         false,
     );
     for flop in timing.flops() {

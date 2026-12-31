@@ -103,7 +103,7 @@ fn chain_timing(gate: &str, senses: &[ArcSense], depth: usize) -> FlopTiming {
     let netlistdb = NetlistDB::from_sverilog_source(&source, None, &AIGPDKLeafPins()).unwrap();
     let aig = AIG::from_netlistdb(&netlistdb);
     let map = place_flops(&aig);
-    let timing = PathTiming::from_library(&aig, &netlistdb, &map, &library, 25_000);
+    let timing = PathTiming::from_library(&aig, &netlistdb, &map, &library, 25_000, 0);
     flop(&timing, "capture").clone()
 }
 
@@ -183,7 +183,8 @@ endmodule
     let netlistdb = NetlistDB::from_sverilog_source(&source, None, &AIGPDKLeafPins()).unwrap();
     let aig = AIG::from_netlistdb(&netlistdb);
     let map = place_flops(&aig);
-    let timing = PathTiming::from_library(&aig, &netlistdb, &map, &test_library(), clock_period_ps);
+    let timing =
+        PathTiming::from_library(&aig, &netlistdb, &map, &test_library(), clock_period_ps, 0);
     (aig, timing)
 }
 
@@ -248,7 +249,17 @@ fn ir_chain(
     let buffer = build_inv_chain_ir(clock_arrivals, per_edge);
     let ir = root_as_timing_ir(&buffer).unwrap();
     let map = place_flops(&aig);
-    PathTiming::from_ir(&aig, netlistdb, &map, &ir, clock_period_ps, 0, None, false)
+    PathTiming::from_ir(
+        &aig,
+        netlistdb,
+        &map,
+        &ir,
+        clock_period_ps,
+        0,
+        None,
+        0,
+        false,
+    )
 }
 
 /// Two registers on one data bus, written by different gated clocks.
@@ -268,7 +279,7 @@ endmodule
     let netlistdb = NetlistDB::from_sverilog_source(source, None, &AIGPDKLeafPins()).unwrap();
     let aig = AIG::from_netlistdb(&netlistdb);
     let map = place_flops(&aig);
-    let timing = PathTiming::from_library(&aig, &netlistdb, &map, &test_library(), 25_000);
+    let timing = PathTiming::from_library(&aig, &netlistdb, &map, &test_library(), 25_000, 0);
     let (r0, r1) = (flop(&timing, "r0"), flop(&timing, "r1"));
     assert_ne!(r0.state_pos, r1.state_pos);
     for reg in [r0, r1] {
@@ -295,7 +306,8 @@ endmodule
     let mut library = test_library();
     let gate = library.cells.get_mut("BUF").unwrap();
     gate.pins.get_mut("Y").unwrap().timing_arcs.clear();
-    let timing = PathTiming::from_library(&aig, &netlistdb, &place_flops(&aig), &library, 25_000);
+    let timing =
+        PathTiming::from_library(&aig, &netlistdb, &place_flops(&aig), &library, 25_000, 0);
     let capture = flop(&timing, "capture");
     assert_eq!(capture.setup.unwrap().arrival_ps, 300);
     assert_eq!(capture.hold.unwrap().arrival_ps, 200);
@@ -643,6 +655,10 @@ fn slack_rounds_down() {
 /// Flops on `clk`, on its falling edge, on `div` (`clk` / 2) and on a separate `tck`. Each
 /// `<from>_to_<to>` flop gets its data through a buffer from the flop named `<from>`.
 fn clocks_timing(several: bool) -> PathTiming {
+    clocks_timing_with_paths(several, 0)
+}
+
+fn clocks_timing_with_paths(several: bool, paths: usize) -> PathTiming {
     let clocks = ["clk", "clk_n", "gck", "tck"];
     let mut source = "module top(clk, tck, d, o);
   input clk, tck, d;
@@ -701,7 +717,7 @@ endmodule
         Clocking::One(10_000)
     };
     let map = place_flops(&aig);
-    PathTiming::from_library(&aig, &netlistdb, &map, &test_library(), clocking)
+    PathTiming::from_library(&aig, &netlistdb, &map, &test_library(), clocking, paths)
 }
 
 #[test]
@@ -754,4 +770,82 @@ fn one_clock_gives_every_path_the_same_time() {
         .map(|name| flop(&timing, name).setup.unwrap().slack_ps)
         .into();
     assert_eq!(slacks.len(), 1);
+}
+
+/// Every slack has a path, whose delays add up to it.
+#[test]
+fn worst_paths_explain_the_slacks() {
+    for several in [true, false] {
+        let timing = clocks_timing_with_paths(several, usize::MAX);
+        let paths = timing.worst_paths();
+        for (kind, paths) in [
+            (ViolationKind::Setup, &paths.setup),
+            (ViolationKind::Hold, &paths.hold),
+        ] {
+            let checked = timing.flops().filter(|f| f.check(kind).is_some());
+            assert_eq!(paths.len(), checked.count());
+            assert!(paths.is_sorted_by_key(|path| path.slack_ps));
+            for path in paths {
+                let check = flop(&timing, &path.flop).check(kind).unwrap();
+                assert_eq!(path.slack_ps, check.slack_ps);
+                let (first, last) = (path.steps.first().unwrap(), path.steps.last().unwrap());
+                assert!(first.pin.ends_with(":CLK") && first.rising.is_none());
+                assert_eq!(last.pin, format!("{}:D", path.flop));
+                // This library has whole picoseconds.
+                let delays: i64 = path.steps.iter().map(|step| step.delay_ps).sum();
+                assert_eq!(first.arrival_ps + delays, last.arrival_ps);
+                let margin = path.time_ps as i64 + path.clock_arrival_ps - last.arrival_ps;
+                let slack = match kind {
+                    ViolationKind::Setup => margin - path.constraint_ps,
+                    ViolationKind::Hold => -margin - path.constraint_ps,
+                };
+                assert_eq!(slack, path.slack_ps, "{path:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_worst_path_starts_at_the_clock_that_decides_the_slack() {
+    let timing = clocks_timing_with_paths(true, usize::MAX);
+    let start = |name: &str| {
+        let mut paths = timing.worst_paths().setup.iter();
+        let path = paths.find(|path| path.flop == name).unwrap();
+        (path.steps[0].pin.clone(), path.time_ps)
+    };
+    // The path from `gck` is longer, but has twice the time.
+    assert_eq!(start("mixed"), ("clk:CLK".to_string(), 10_000));
+    // The other path comes from an unrelated clock.
+    assert_eq!(start("crossed"), ("tck:CLK".to_string(), 70_000));
+}
+
+#[test]
+fn a_worst_path_has_the_edges_of_its_gates() {
+    let timing = clocks_timing_with_paths(false, usize::MAX);
+    let mut paths = timing.worst_paths().setup.iter();
+    let path = paths.find(|path| path.flop == "clk_to_clk").unwrap();
+    let steps: Vec<_> = (path.steps.iter())
+        .map(|step| (step.pin.as_str(), step.rising, step.delay_ps))
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            ("clk:CLK", None, 0),
+            ("clk:Q", Some(true), 300),
+            ("b_clk:A", Some(true), 0),
+            ("b_clk:Y", Some(true), 1000),
+            ("clk_to_clk:D", Some(true), 0),
+        ]
+    );
+}
+
+#[test]
+fn only_the_paths_asked_for_are_kept() {
+    let paths = |count| clocks_timing_with_paths(true, count).worst_paths().clone();
+    assert!(paths(0).setup.is_empty() && paths(0).hold.is_empty());
+    let (two, all) = (paths(2), paths(usize::MAX));
+    assert_eq!(
+        (two.setup.as_slice(), two.hold.as_slice()),
+        (&all.setup[..2], &all.hold[..2])
+    );
 }
