@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-623968b1.js";
+            window.path_to_searchindex_js = "searchindex-ab1bdcfc.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-b1fd24c5.js"></script>
+        <script src="toc-5207092e.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -7775,6 +7775,7 @@ retired as the records are reframed to the immutable model.</em></p>
 <tr><td><a href="#decision-0034--cpu-threads-each-own-part-of-the-state">0034</a></td><td>CPU threads each own part of the state</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0035--cosim-finds-timing-violations-on-the-host">0035</a></td><td>Cosim finds timing violations on the host</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0036--slack-is-worked-out-for-each-pair-of-clocks">0036</a></td><td>Slack is worked out for each pair of clocks</td><td>Accepted</td></tr>
+<tr><td><a href="#decision-0037--clocks-come-from-the-design-and-its-sdc">0037</a></td><td>Clocks come from the design and its SDC</td><td>Accepted</td></tr>
 </tbody>
 </table>
 </div>
@@ -12637,9 +12638,87 @@ have such a path.</li>
 hardware doesn’t have, so the slack would mean nothing.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="decision-0037--clocks-come-from-the-design-and-its-sdc"><a class="header" href="#decision-0037--clocks-come-from-the-design-and-its-sdc">Decision 0037 — Clocks come from the design and its SDC</a></h1>
+<p><strong>Status:</strong> Accepted</p>
+<p><strong>Current architecture:</strong> <a href="#cosim-runtime">Cosim runtime</a>, <a href="#timing-correctness">Timing correctness</a>.</p>
+<p><strong>Relates to:</strong> <a href="#decision-0002--timing-intermediate-representation">Decision 0002</a> (the timing file), <a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027</a>
+(divided clocks), <a href="#decision-0036--slack-is-worked-out-for-each-pair-of-clocks">Decision 0036</a> (slack for each pair of clocks), and the
+<a href="#clocks-from-the-design-and-its-sdc">plan</a>.</p>
+<h2 id="context-34"><a class="header" href="#context-34">Context</a></h2>
+<p>A design’s clocks are described in two places, and nothing compares them:</p>
+<ul>
+<li><strong>The SDC</strong> goes to OpenSTA, which uses it to work out when each clock reaches each flop. The timing file keeps those times, but not the
+clocks themselves.</li>
+<li><strong>The <code>cosim</code> config</strong> gives periods and dividers. <code>cosim</code> uses them to run the clocks, and to work out how long each path has.</li>
+</ul>
+<p>If they disagree, slacks are wrong without a warning. If the SDC leaves out a divided clock or <code>set_propagated_clock</code>, clock tree delays are
+missing. On the MCU SoC, that gave about 60,000 false hold reports.</p>
+<p>A divided clock also has to be in the config for the design to load at all. Without the C64’s 32 MHz clock, Jacquard stops at the divider flop
+with “cell type … not supported on clock path”.</p>
+<h2 id="decision-33"><a class="header" href="#decision-33">Decision</a></h2>
+<p><strong>What the design shows isn’t configured. What only the SDC says is read from there. A difference stops the run, unless the user names it.</strong></p>
+<h3 id="divided-clocks-are-found-in-the-netlist"><a class="header" href="#divided-clocks-are-found-in-the-netlist">Divided clocks are found in the netlist</a></h3>
+<p>When the trace back from a clock pin reaches a flop’s output, that output is a divided clock. The trace stops there, as it does today for a net in the
+config. How sure we can be depends on the question:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Question</th><th>From the netlist</th></tr>
+</thead>
+<tbody>
+<tr><td>Which nets are divided clocks</td><td>Certain, if a flop drives the net directly or through buffers and inverters</td></tr>
+<tr><td>When their edges come</td><td>Certain. Decision 0027 already takes them from the flop’s state</td></tr>
+<tr><td>Their period</td><td>Certain for a flop that only inverts itself, which divides by 2. Otherwise at least 2 parent periods</td></tr>
+<tr><td>A clock made by other logic, such as a mux, a ÷3 from two flops, or a PLL</td><td>Not known. It still needs the config</td></tr>
+<tr><td>The period of a clock from outside</td><td>Not known. It comes from the SDC or the config</td></tr>
+</tbody>
+</table>
+</div>
+<p>The period only matters for timing reports, not for simulation. If neither the SDC nor the config gives it, slack uses 2 parent periods, and the log says
+so. That can give false reports, but can’t hide a violation. A flop can only change once for each edge that it captures on, so its output needs two
+of them for a cycle. An asynchronous reset can cut one short, which slack doesn’t cover today either.</p>
+<p>The log lists each clock found, its divider, and where its period came from.</p>
+<h3 id="the-timing-file-records-the-sdcs-clocks"><a class="header" href="#the-timing-file-records-the-sdcs-clocks">The timing file records the SDC’s clocks</a></h3>
+<p>Each has its name, source pins, period, rise and fall times, and whether it is generated and propagated. This is an addition to the timing file, so
+older files still load.</p>
+<h3 id="a-difference-is-an-error"><a class="header" href="#a-difference-is-an-error">A difference is an error</a></h3>
+<p><code>cosim</code> compares the clocks by their source in the netlist, not by name, because an SDC often defines a clock on a pad’s output instead of the
+port. These stop the run when it has a timing file:</p>
+<ul>
+<li>A clock with a different period in the config or in <code>--clock-period</code>.</li>
+<li>A clock that flops use and the SDC doesn’t define.</li>
+<li>A divider that the SDC and the config give different ratios.</li>
+</ul>
+<p>If the SDC doesn’t propagate a clock, there is nothing to compare. Hold isn’t checked on that clock, and the log says why.</p>
+<h3 id="an-override-names-what-it-overrides"><a class="header" href="#an-override-names-what-it-overrides">An override names what it overrides</a></h3>
+<pre><code class="language-json">{ "gpio": 0, "name": "clk_pad", "period_ps": 12500, "overrides_sdc": { "period_ps": 15625 } }
+</code></pre>
+<p>This says “the SDC has 15,625 ps, and I want 12,500”. If the SDC changes later, the values no longer match and the run stops again, so an old
+override can’t hide a new mistake. An override that isn’t needed is an error too. For a clock that the SDC leaves out, it’s
+<code>"overrides_sdc": "missing"</code>, and hold isn’t checked on it.</p>
+<p><code>--clock-period</code> alone doesn’t override, because scripts keep flags for years. <code>--override-sdc-period &lt;ps&gt;</code> beside it has to give the SDC’s value.</p>
+<p>The log and the timing report list every override.</p>
+<h2 id="consequences-34"><a class="header" href="#consequences-34">Consequences</a></h2>
+<ul>
+<li>With a timing file, most configs need no divided clocks and no periods. Existing configs still work if they agree with the SDC.</li>
+<li>Some runs that work today will stop, and the error says what to change. Runs without a timing file aren’t affected.</li>
+<li>The timing report gets a new field for overrides, which is an addition to its schema.</li>
+<li>A design with a ripple counter by mistake now loads, where it used to stop. The list of clocks in the log shows it.</li>
+<li><code>sim</code> can use the same clocks later, to stop checking every path against one period.</li>
+<li>An override can correct a period. It can’t restore clock tree delays that OpenSTA never worked out, so correcting the SDC is the better remedy.</li>
+</ul>
+<h2 id="alternatives-rejected-14"><a class="header" href="#alternatives-rejected-14">Alternatives rejected</a></h2>
+<ul>
+<li><strong>Warn about a difference.</strong> Warnings get lost in a long log, and the slacks look normal.</li>
+<li><strong>Always trust the SDC.</strong> It’s sometimes wrong, or meant for another mode, and trying other clock speeds is a normal thing to do.</li>
+<li><strong>One flag that turns the comparison off.</strong> It would also hide later mistakes.</li>
+<li><strong>Read the SDC in Jacquard.</strong> It’s a Tcl script, and OpenSTA already runs it.</li>
+<li><strong>Work out every divide ratio from the logic.</strong> It can depend on registers that software writes. The SDC already has the answer.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0003--opentimer-as-in-process-reference-sta"><a class="header" href="#decision-0003--opentimer-as-in-process-reference-sta">Decision 0003 — OpenTimer as in-process reference STA</a></h1>
 <p><strong>Status:</strong> Superseded (2026-05-01). Spike (<code>../spikes/opentimer-sky130.md</code>) failed Q2 — OpenTimer’s input pipeline cannot handle real OpenROAD-flow <code>.v</code>/<code>.spef</code> for SKY130 designs with bus ports. Fallback is OpenSTA subprocess validation only (Decision 0001); a future ADR may revisit libreda-sta or an in-house walker if an in-process reference is wanted later.</p>
-<h2 id="context-34"><a class="header" href="#context-34">Context</a></h2>
+<h2 id="context-35"><a class="header" href="#context-35">Context</a></h2>
 <p>Jacquard needs an in-process reference STA path to:</p>
 <ul>
 <li>Validate SDF-derived timing against an independent computation at load time and on demand (requirement R2 in <code>timing-correctness.md</code>).</li>
@@ -12653,7 +12732,7 @@ hardware doesn’t have, so the slack would mean nothing.</li>
 <li><strong>Tatum</strong> (MIT, C++). Analysis engine only; does not parse Liberty/SDF/Verilog. Using Tatum would require supplying our own parsers, so it does not solve the problem directly.</li>
 <li><strong>In-house Rust walker.</strong> Author-shared blind spots with Jacquard’s main pipeline reduce the independence benefit.</li>
 </ul>
-<h2 id="decision-33"><a class="header" href="#decision-33">Decision</a></h2>
+<h2 id="decision-34"><a class="header" href="#decision-34">Decision</a></h2>
 <p><strong>Subject to the spike’s success</strong>, OpenTimer becomes Jacquard’s in-process reference STA, integrated via C++ FFI (<code>bindgen</code> or equivalent).</p>
 <ul>
 <li>Linked directly; MIT licence satisfies <code>project-scope.md</code>.</li>
@@ -12661,7 +12740,7 @@ hardware doesn’t have, so the slack would mean nothing.</li>
 <li>Emits timing IR (per Decision 0002) so its output is directly diffable against Jacquard’s SDF-derived IR.</li>
 </ul>
 <p>Spike criteria in <code>../spikes/opentimer-sky130.md</code>. On spike failure, fallback is to drop the in-process reference entirely and rely on OpenSTA subprocess validation (Decision 0001). This weakens per-PR feedback on timing correctness but is not fatal.</p>
-<h2 id="consequences-34"><a class="header" href="#consequences-34">Consequences</a></h2>
+<h2 id="consequences-35"><a class="header" href="#consequences-35">Consequences</a></h2>
 <ul>
 <li>C++ FFI dependency; <code>bindgen</code>-generated bindings; build complexity rises modestly.</li>
 <li>Direct linking preserves permissive licensing (MIT).</li>
@@ -12835,7 +12914,7 @@ it’s the surrounding ecosystem that doesn’t.</p>
 <p>Q3 (cross-check vs OpenSTA) and Q4 (correlation with Jacquard’s
 <code>timing-analysis</code>) both depend on OpenTimer producing arrivals. With Q2
 unable to produce a single path, they’re moot for this spike.</p>
-<h3 id="decision-34"><a class="header" href="#decision-34">Decision</a></h3>
+<h3 id="decision-35"><a class="header" href="#decision-35">Decision</a></h3>
 <p><strong>Decision 0003 → Superseded.</strong> Per the spike’s decision matrix
 (“Fail on any → Decision 0003 → Superseded. Fall back to OpenSTA-subprocess-only
 validation”), the right move is to retire the in-process-OpenTimer plan
@@ -15175,6 +15254,7 @@ persistent plans here.</p>
 <tr><td><a href="#small-design-cosim-throughput">Small-design cosim throughput</a></td><td>Active — C64 tapeout is the benchmark</td></tr>
 <tr><td><a href="#compiled-cpu-backend">Compiled CPU backend</a></td><td>Active — Phase 1</td></tr>
 <tr><td><a href="#timing-reports-in-cosim">Timing reports in cosim</a></td><td>Active — Phase 1</td></tr>
+<tr><td><a href="#clocks-from-the-design-and-its-sdc">Clocks from the design and its SDC</a></td><td>Active — Phase 1</td></tr>
 <tr><td><a href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></td><td>Active — Phase 1 built, Phase 2 next</td></tr>
 <tr><td><a href="#plan--python-engine-as-a-bundled-binary-wheel">Python engine as a bundled binary wheel</a></td><td>Deferred — packaging decision is <a href="https://github.com/gpu-eda/Jacquard/issues/161">#161</a></td></tr>
 </tbody>
@@ -16756,6 +16836,54 @@ twice, so they’re kept.</li>
 pays the same cost. It hasn’t been measured without the writing of the VCD.</li>
 <li><strong>Clock arrivals of derived clocks.</strong> They come from the timing IR, so the SDC given to <code>opensta-to-ir</code> has to define the
 derived clock. I haven’t checked what the IR holds if it doesn’t.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="clocks-from-the-design-and-its-sdc"><a class="header" href="#clocks-from-the-design-and-its-sdc">Clocks from the design and its SDC</a></h1>
+<p><strong>Status:</strong> Active. Approved on 2026-12-31, with <a href="#decision-0037--clocks-come-from-the-design-and-its-sdc">Decision 0037</a>.</p>
+<p><strong>Goal:</strong> describe each clock once. <code>cosim</code> finds divided clocks in the netlist, takes periods from the SDC, and stops if its config
+disagrees, unless the config names what it overrides.</p>
+<p>It follows <a href="#timing-reports-in-cosim">timing reports in cosim</a>, and needs its Phase 2 to be merged.</p>
+<h2 id="what-was-checked-first"><a class="header" href="#what-was-checked-first">What was checked first</a></h2>
+<p>With OpenSTA 3.1.0, on the C64 and a small SKY130 design:</p>
+<ul>
+<li><code>get_property</code> gives a clock’s period, source pins, and whether it is generated and propagated. The clock’s <code>waveform</code> gives its rise and fall times.</li>
+<li>A generated clock’s period is 0 until OpenSTA has updated its timing, so the converter has to read clocks after that.</li>
+<li>The SDC that LibreLane wrote for the C64 puts the clock on <code>clk_pad/Y</code>, not on the port. So comparing has to go through the netlist.</li>
+</ul>
+<h2 id="phase-1--find-divided-clocks"><a class="header" href="#phase-1--find-divided-clocks">Phase 1 — find divided clocks</a></h2>
+<ol>
+<li><code>trace_clock_pin</code> stops at a flop’s output and records it as a divided clock, whether or not the config lists it.</li>
+<li>The config’s <code>net</code>, <code>derived_from</code> and <code>divide_by</code> stay accepted. For a clock that a flop drives, they only give its name and period.</li>
+<li>Log each clock with its divider and the source of its period.</li>
+<li>Without a period, use 2 parent periods for slack.</li>
+</ol>
+<p>This phase doesn’t need the timing file to change.</p>
+<p><strong>Exit:</strong></p>
+<ul>
+<li>The C64 and <code>tests/derived_clock_crossing</code> give the same output with and without divided clocks in their configs.</li>
+<li>Slacks for <code>tests/clock_edge_slack</code> are the same too, because both of its dividers divide by 2.</li>
+<li>A ÷4 made in one step, without a ratio in the config, gets less slack than with it, never more.</li>
+<li>A clock from a mux still stops with an error, which now says how to declare it.</li>
+</ul>
+<h2 id="phase-2--record-the-sdcs-clocks"><a class="header" href="#phase-2--record-the-sdcs-clocks">Phase 2 — record the SDC’s clocks</a></h2>
+<ol>
+<li>Add the clocks to the timing file, as schema 0.4, and write them from <code>opensta-to-ir</code>.</li>
+<li>Compare them with the config in <code>cosim</code>, by source pin, and stop on a difference.</li>
+<li>Add <code>overrides_sdc</code> and <code>--override-sdc-period</code>. List overrides in the log and the timing report.</li>
+<li>Take periods from the timing file where the config has none.</li>
+<li>Leave out hold checks on a clock that isn’t propagated.</li>
+<li>For a file older than 0.4, warn that clocks can’t be compared, and give the <code>--refresh</code> command.</li>
+</ol>
+<p><strong>Exit:</strong></p>
+<ul>
+<li>The C64 runs with only its pad clock in the config, with no period, and gives the same report as now.</li>
+<li>A test for each difference in the decision shows that it stops the run. So do an override with an old SDC value, and one that isn’t needed.</li>
+<li>The MCU SoC with an SDC that doesn’t propagate its clock gives no false hold reports, and says why.</li>
+</ul>
+<h2 id="not-included-1"><a class="header" href="#not-included-1">Not included</a></h2>
+<ul>
+<li><strong><code>sim</code>.</strong> It could use the same clocks, by matching them to the VCD’s inputs. That’s worth its own plan.</li>
+<li><strong>Other SDC constraints,</strong> such as false paths, multicycle paths and clock groups. Reports ignore them today.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="rise-and-fall-timing-then-a-value-check"><a class="header" href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></h1>
