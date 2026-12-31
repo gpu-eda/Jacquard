@@ -109,6 +109,12 @@ impl ClockTree {
         chain
     }
 
+    /// The pin and period of the clock that an edge's clock comes from.
+    pub fn root(&self, edge: ClockEdge) -> Option<(usize, u64)> {
+        let source = self.causes(edge).last()?.source;
+        Some((source, self.clocks.get(&source)?.period_ps))
+    }
+
     /// `None` if the clocks have no known relation, or if either isn't declared.
     pub fn relation(&self, launch: ClockEdge, capture: ClockEdge) -> Option<Relation> {
         let period = |edge: ClockEdge| self.clocks.get(&edge.source).map(|c| c.period_ps);

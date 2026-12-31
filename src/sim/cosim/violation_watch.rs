@@ -6,7 +6,7 @@
 use crate::flatten::FlattenedScriptV1;
 use crate::path_timing::States;
 use crate::sim::violations::{changed_bits, TimingReportConfig, Violations};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 /// How many edges to keep for a clock that has stopped. After that, its next reports
 /// can't be checked against the values, so they're kept.
@@ -14,10 +14,11 @@ const MAX_HISTORY: usize = 65_536;
 /// Fewer, if the edges are large: 256 MB in all.
 const MAX_HISTORY_WORDS: usize = 64 << 20;
 
-/// The last two edges on which a clock rose.
+/// The last edges on which a clock ticked, as many as its checks need.
 struct Clock {
-    pos: u32,
-    rises: [Option<usize>; 2],
+    pos: Vec<u32>,
+    ticks: VecDeque<usize>,
+    needed: usize,
 }
 
 pub struct ViolationWatch<'a> {
@@ -75,9 +76,10 @@ impl<'a> ViolationWatch<'a> {
             history: Vec::new(),
             first_edge,
             clocks: clocks
-                .map(|pos| Clock {
-                    pos,
-                    rises: [None; 2],
+                .map(|ticks| Clock {
+                    needed: ticks.history(),
+                    ticks: VecDeque::new(),
+                    pos: ticks.pos,
                 })
                 .collect(),
             after: Vec::new(),
@@ -148,8 +150,11 @@ impl<'a> ViolationWatch<'a> {
             }
         }
         for clock in &mut self.clocks {
-            if states.bit(edge, clock.pos) {
-                clock.rises = [clock.rises[1], Some(edge)];
+            if clock.pos.iter().any(|&pos| states.bit(edge, pos)) {
+                clock.ticks.push_back(edge);
+                if clock.ticks.len() > clock.needed {
+                    clock.ticks.pop_front();
+                }
             }
         }
         self.violations.check(states, edge, &self.changes);
@@ -160,9 +165,12 @@ impl<'a> ViolationWatch<'a> {
     fn forget(&mut self) {
         let edges = self.edges();
         let last = self.first_edge + edges - 1;
-        let needed = self.clocks.iter().map(|clock| clock.rises[0]);
-        // Without two rises, a clock may need everything so far.
-        let needed = needed.map(|e| e.unwrap_or(self.first_edge)).min();
+        let needed = self.clocks.iter().map(|clock| match clock.ticks.front() {
+            Some(&edge) if clock.ticks.len() == clock.needed => edge,
+            // Until it has ticked that often, it may need everything so far.
+            _ => self.first_edge,
+        });
+        let needed = needed.min();
         let mut keep = needed.unwrap_or(last).max(self.first_edge);
         if edges >= self.max_history {
             keep = keep.max((last + 1 - self.max_history / 2).min(last));

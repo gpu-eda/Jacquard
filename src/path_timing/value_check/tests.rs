@@ -340,6 +340,7 @@ fn a_gate_moves_if_some_order_of_changes_moves_it() {
             after,
             moves: glitch || before != after,
             unsure: false,
+            ..Default::default()
         })
         .collect();
     // A moving input is 0 and 1 at some time, and nothing says when.

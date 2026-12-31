@@ -29,7 +29,7 @@ mod clocks;
 mod value_check;
 pub use clocks::{ClockTree, Clocking, Relation};
 use value_check::Cones;
-pub use value_check::{States, ValueCheck};
+pub use value_check::{States, Ticks, ValueCheck};
 
 /// Femtoseconds per picosecond. The walk adds up femtoseconds, because rounding
 /// every delay on a long path to a picosecond could hide a failure.
@@ -760,6 +760,8 @@ impl PathTiming {
         };
 
         let mut flops = Vec::with_capacity(aig.dffs.len());
+        // The most time that a path to each flop has.
+        let mut longest_ps: HashMap<usize, u64> = HashMap::new();
         let (mut unplaced, mut unskewed, mut unrelated) = (0usize, 0usize, 0usize);
         for (&cell, dff) in &aig.dffs {
             // Look the flop up by its output. Flops with the same input but
@@ -793,6 +795,8 @@ impl PathTiming {
                         is_unrelated = true;
                         continue;
                     };
+                    let longest = longest_ps.entry(cell).or_default();
+                    *longest = relation.setup_ps.max(*longest);
                     let (setup, hold) = check.check(data, clock, relation);
                     if let Some(setup) = setup {
                         keep_worst(&mut flop.setup, setup);
@@ -826,10 +830,8 @@ impl PathTiming {
             .iter()
             .map(|a| either(a.rise, a.fall).map_or(0, |s| to_ps(s.latest).max(0) as u64))
             .collect();
-        // The value check only follows one clock so far. Without a cone, a report is kept.
-        let one_clock = matches!(clocking, Clocking::One(_));
-        let failing = flops.iter().filter(|f| one_clock && f.fails());
-        let cones = Cones::new(aig, input_map, &fanin, &walk, failing, clock_period_ps);
+        let failing = (flops.iter().filter(|f| f.fails())).map(|f| (f, longest_ps[&f.cell]));
+        let cones = Cones::new(aig, input_map, &fanin, &walk, failing, clocking);
         let timing = Self {
             clock_period_ps,
             flops: by_state_word(flops),
@@ -869,9 +871,9 @@ impl PathTiming {
         failing.chain(self.cones.state_bits()).collect()
     }
 
-    /// The state bits that say when each clock of a checked flop rises.
-    pub fn report_clocks(&self) -> BTreeSet<u32> {
-        self.cones.clocks().collect()
+    /// The clock ticks that the check of each flop's reports looks back over.
+    pub fn report_clocks(&self) -> BTreeSet<Ticks> {
+        self.cones.ticks().cloned().collect()
     }
 
     /// Move the state bits to `place`, which has to know all of
