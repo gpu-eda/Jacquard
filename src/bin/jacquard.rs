@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unified CLI for the Jacquard GPU-accelerated RTL simulator.
 
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
@@ -92,6 +93,13 @@ impl SimArgs {
     /// Ignoring one would make a run look checked when it wasn't.
     fn refuse_unsupported_on_cpu(&self) {
         refuse_on_cpu(&[(self.check_with_cpu, "--check-with-cpu")]);
+    }
+
+    fn threads(&self) -> jacquard::compiled::threads::Threads {
+        jacquard::compiled::threads::Threads {
+            max: self.threads.unwrap_or(NonZeroUsize::MIN).get(),
+            divide_at: self.divide_at_edge.map(NonZeroUsize::get),
+        }
     }
 }
 
@@ -286,11 +294,21 @@ struct SimArgs {
     /// Not needed with `--backend cpu`.
     num_blocks: Option<usize>,
 
-    /// Where to simulate. `cpu` compiles the design to machine code and runs on one
-    /// thread, which suits small or mostly idle designs. It doesn't support
-    /// `--check-with-cpu`.
+    /// Where to simulate. `cpu` compiles the design to machine code, which suits small or
+    /// mostly idle designs. It doesn't support `--check-with-cpu`.
     #[clap(long, value_enum, default_value_t = SimBackend::Gpu)]
     backend: SimBackend,
+
+    /// The most threads that `--backend cpu` may use. The default is 1. It uses fewer if
+    /// a step of the design is too short, if there are fewer performance cores, or if
+    /// they turn out slower than one. The results are the same for any number.
+    #[clap(long, value_name = "N")]
+    threads: Option<NonZeroUsize>,
+
+    /// For tests: divide the design for exactly `--threads` threads after this many
+    /// edges, even if that is slower.
+    #[clap(long, value_name = "EDGE", requires = "threads", hide = true)]
+    divide_at_edge: Option<NonZeroUsize>,
 
     /// Top module name in the netlist.
     #[clap(long)]
@@ -740,6 +758,8 @@ fn cmd_sim(args: SimArgs) {
     let on_cpu = args.backend == SimBackend::Cpu;
     if on_cpu {
         args.refuse_unsupported_on_cpu();
+    } else if args.threads.is_some() {
+        usage_error(format_args!("--threads needs --backend cpu"));
     } else if !cfg!(any(feature = "metal", feature = "cuda", feature = "hip")) {
         usage_error(format_args!(
             "this binary was built without GPU support. Use --backend cpu, or build with:\n\
@@ -930,7 +950,13 @@ fn cmd_sim(args: SimArgs) {
     };
 
     if on_cpu {
-        let states = sim_cpu(&design, input_states, num_cycles, &report_cfg);
+        let states = sim_cpu(
+            &design,
+            input_states,
+            num_cycles,
+            args.threads(),
+            &report_cfg,
+        );
         write_output(&design.script, &states);
         return;
     }
@@ -1220,12 +1246,13 @@ fn sim_cpu(
     design: &jacquard::sim::setup::LoadedDesign,
     mut states: Vec<u32>,
     num_cycles: usize,
+    threads: jacquard::compiled::threads::Threads,
     report_cfg: &TimingReportConfig,
 ) -> Vec<u32> {
     let script = &design.script;
     let start = std::time::Instant::now();
     // `sim` takes every input from the VCD, so no input is X.
-    let mut model = jacquard::compiled::Model::new(&design.aig, script, false);
+    let model = jacquard::compiled::Model::new(&design.aig, script, false);
     let plan = model.plan();
     clilog::info!(
         "Compiled {} gates, {} flops and {} RAMs into {} chunks with {} clock domains in {:.2} s",
@@ -1243,26 +1270,25 @@ fn sim_cpu(
     let slot = script.effective_state_size() as usize;
     assert_eq!(states.len(), (num_cycles + 1) * slot);
     model.write_watched(&mut states[..slot]);
+    let mut runner = jacquard::compiled::threads::Runner::new(&design.aig, script, model, threads);
     let mut events = StateEvents::new(script);
     let mut violations = Violations::new(script, report_cfg);
     let mut cycles_completed = 0;
 
     let start = std::time::Instant::now();
     for cycle_i in 0..num_cycles {
-        let (before, after) = states[cycle_i * slot..].split_at_mut(slot);
-        model.step(before);
-        model.write_outputs(after);
-        model.write_watched(after);
+        let changes = runner.step(&mut states, cycle_i);
         cycles_completed = cycle_i + 1;
         if let Some(violations) = &mut violations {
             let states = States::new(script, &states[..(cycle_i + 2) * slot]);
-            violations.check(states, cycle_i, model.changes());
+            violations.check(states, cycle_i, changes);
         }
         if !events.check(&states[(cycle_i + 1) * slot..][..slot], cycle_i) {
             break;
         }
     }
     log_speed(cycles_completed, start);
+    runner.report();
     events.report(cycles_completed);
     if let Some(violations) = violations {
         violations.report(cycles_completed);

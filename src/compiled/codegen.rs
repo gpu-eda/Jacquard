@@ -23,6 +23,10 @@ pub struct Code {
     module: Option<JITModule>,
 }
 
+// SAFETY: only `Drop` uses the module after `compile`. Its memory provider, the default
+// one, owns pages of memory that belong to no thread.
+unsafe impl Send for Code {}
+
 impl Code {
     /// One function for each of the program's chunks, in order.
     pub fn functions(&self) -> &[ChunkFn] {

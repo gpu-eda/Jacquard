@@ -82,7 +82,9 @@ struct Import {
     seen: (u64, u64),
 }
 
-/// The part of a design that one model evaluates.
+/// The part of a design that one model evaluates. Parts can be neighbours in memory, and
+/// each changes in a thread of its own.
+#[repr(align(128))]
 pub(super) struct Part {
     pub model: Model,
     /// Which of the design's RAMs each of the model's is.

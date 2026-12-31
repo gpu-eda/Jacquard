@@ -310,6 +310,37 @@ impl Model {
         self.wake_everything();
     }
 
+    /// Leave a gap after everything that a step writes, so that a thread that runs this
+    /// model doesn't share a cache line with another thread's model.
+    pub(super) fn keep_lines_apart(&mut self) {
+        fn pad<T>(items: &mut Vec<T>) {
+            const LINE: usize = 128;
+            items.reserve(LINE.div_ceil(std::mem::size_of::<T>()));
+        }
+        pad(&mut self.state);
+        pad(&mut self.next);
+        pad(&mut self.wake);
+        pad(&mut self.inputs);
+        pad(&mut self.outputs);
+        pad(&mut self.watched);
+        pad(&mut self.changes);
+        pad(&mut self.memory);
+        self.waiting.iter_mut().for_each(pad);
+        pad(&mut self.waiting);
+        pad(&mut self.pending);
+        pad(&mut self.commits);
+        pad(&mut self.reads);
+        pad(&mut self.published);
+        pad(&mut self.published_changes);
+        if let Some(x) = &mut self.x {
+            pad(&mut x.inputs);
+            pad(&mut x.outputs);
+            pad(&mut x.watched);
+            pad(&mut x.memory);
+            pad(&mut x.unsure);
+        }
+    }
+
     /// Change a slot that another model computes.
     pub(super) fn set_imported(&mut self, slot: u32, value: bool, x: bool) {
         let signal = lanes::signal(value, x);
