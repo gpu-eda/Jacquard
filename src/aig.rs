@@ -3577,37 +3577,41 @@ impl AIG {
             }
         }
 
-        aig.fanouts_start = vec![0; aig.num_aigpins + 2];
-        for driver in aig.drivers.iter() {
-            if let DriverType::AndGate(a, b) = *driver {
-                if (a >> 1) != 0 {
-                    aig.fanouts_start[a >> 1] += 1;
-                }
-                if (b >> 1) != 0 {
-                    aig.fanouts_start[b >> 1] += 1;
-                }
-            }
-        }
-        for i in 1..aig.num_aigpins + 2 {
-            aig.fanouts_start[i] += aig.fanouts_start[i - 1];
-        }
-        aig.fanouts = vec![0; aig.fanouts_start[aig.num_aigpins + 1]];
-        for (i, driver) in aig.drivers.iter().enumerate() {
-            if let DriverType::AndGate(a, b) = *driver {
-                if (a >> 1) != 0 {
-                    let st = aig.fanouts_start[a >> 1] - 1;
-                    aig.fanouts_start[a >> 1] = st;
-                    aig.fanouts[st] = i;
-                }
-                if (b >> 1) != 0 {
-                    let st = aig.fanouts_start[b >> 1] - 1;
-                    aig.fanouts_start[b >> 1] = st;
-                    aig.fanouts[st] = i;
-                }
-            }
-        }
-
+        aig.index_fanouts();
         aig
+    }
+
+    /// Fill in `fanouts_start` and `fanouts` from `drivers`.
+    pub(crate) fn index_fanouts(&mut self) {
+        self.fanouts_start = vec![0; self.num_aigpins + 2];
+        for driver in self.drivers.iter() {
+            if let DriverType::AndGate(a, b) = *driver {
+                if (a >> 1) != 0 {
+                    self.fanouts_start[a >> 1] += 1;
+                }
+                if (b >> 1) != 0 {
+                    self.fanouts_start[b >> 1] += 1;
+                }
+            }
+        }
+        for i in 1..self.num_aigpins + 2 {
+            self.fanouts_start[i] += self.fanouts_start[i - 1];
+        }
+        self.fanouts = vec![0; self.fanouts_start[self.num_aigpins + 1]];
+        for (i, driver) in self.drivers.iter().enumerate() {
+            if let DriverType::AndGate(a, b) = *driver {
+                if (a >> 1) != 0 {
+                    let st = self.fanouts_start[a >> 1] - 1;
+                    self.fanouts_start[a >> 1] = st;
+                    self.fanouts[st] = i;
+                }
+                if (b >> 1) != 0 {
+                    let st = self.fanouts_start[b >> 1] - 1;
+                    self.fanouts_start[b >> 1] = st;
+                    self.fanouts[st] = i;
+                }
+            }
+        }
     }
 
     pub fn topo_traverse_generic(

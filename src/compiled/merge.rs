@@ -45,6 +45,37 @@ pub struct Profile {
     next_look: u64,
 }
 
+/// Which chunks to merge.
+pub struct Merge {
+    /// Ranges that cover all chunks in order. Each becomes one.
+    pub groups: Vec<Range<usize>>,
+    /// The work so far that merging would have saved, in gates.
+    saved: u64,
+    /// The work so far, counted in the same way.
+    total: u64,
+}
+
+impl Merge {
+    /// About how long a step takes after merging, as a share of what it took before.
+    pub fn time_left(&self) -> f64 {
+        1. - self.saved as f64 / self.total.max(1) as f64
+    }
+}
+
+/// The chunks of a part of the design, and how often they ran.
+pub struct PartProfile {
+    /// The gates of each chunk.
+    pub chunks: Vec<Vec<usize>>,
+    counts: Vec<Count>,
+    step: u64,
+}
+
+impl PartProfile {
+    pub fn merge(&self) -> Merge {
+        merge_busy(&self.counts, self.step)
+    }
+}
+
 impl Profile {
     pub fn new(program: Program) -> Self {
         let count = |chunk: &Chunk| Count {
@@ -79,45 +110,97 @@ impl Profile {
         self.gates_run += count.gates;
     }
 
-    /// End a step. Once merging is worthwhile, returns the chunks to merge, as ranges
-    /// that cover all of them in order.
-    pub fn end_step(&mut self) -> Option<Vec<Range<usize>>> {
+    /// How often each pin's gate ran. 0 for a pin that isn't a gate.
+    pub fn gate_runs(&self) -> Vec<f32> {
+        let mut runs = vec![0.; self.program.slot_of.len()];
+        for (chunk, count) in self.program.chunks.iter().zip(&self.counts) {
+            for &(pin, ..) in &chunk.gates {
+                runs[pin] = count.runs as f32;
+            }
+        }
+        runs
+    }
+
+    /// The same chunks with only the gates in `used`, which says so for each pin. A part's
+    /// chunk is taken to run as often as the whole one did.
+    pub fn part(&self, used: &[bool]) -> PartProfile {
+        let mut part = PartProfile {
+            chunks: Vec::new(),
+            counts: Vec::new(),
+            step: self.step,
+        };
+        // At least how often this chunk ran together with the last one that was kept, and
+        // the runs of the chunk before it if that was dropped.
+        let (mut together, mut dropped_runs) = (0, 0);
+        for (chunk, count) in self.program.chunks.iter().zip(&self.counts) {
+            // Chunks A and C ran together at least as often as A with B and B with C did,
+            // less the runs of B.
+            together = (together + count.with_previous).saturating_sub(dropped_runs);
+            let pins = chunk.gates.iter().map(|g| g.0);
+            let gates: Vec<usize> = pins.filter(|&pin| used[pin]).collect();
+            if gates.is_empty() {
+                dropped_runs = count.runs;
+                continue;
+            }
+            dropped_runs = 0;
+            part.counts.push(Count {
+                gates: gates.len() as u64,
+                with_previous: std::mem::take(&mut together),
+                ..count.clone()
+            });
+            part.chunks.push(gates);
+        }
+        if part.chunks.is_empty() {
+            // Flops need a chunk to compute them.
+            part.chunks.push(Vec::new());
+            part.counts.push(Count::default());
+        }
+        part
+    }
+
+    /// End a step. Returns the chunks to merge once that is worthwhile.
+    pub fn end_step(&mut self) -> Option<Merge> {
         self.step += 1;
         if self.gates_run < self.next_look {
             return None;
         }
         // Looks get rarer, so their cost stays a small part of the run.
         self.next_look = self.gates_run + self.gates_run / 4;
-        let (groups, saved) = self.groups();
-        (saved > PAYBACK * self.num_gates).then_some(groups)
+        let merge = merge_busy(&self.counts, self.step);
+        (merge.saved > PAYBACK * self.num_gates).then_some(merge)
     }
+}
 
-    /// The best groups for what has run so far, and the gates they would have saved.
-    fn groups(&self) -> (Vec<Range<usize>>, u64) {
-        let mut groups: Vec<Range<usize>> = Vec::new();
-        let mut saved = 0;
-        // The last group's gates, and at most how many steps would have run it.
-        let (mut gates, mut runs) = (0, 0);
-        for (c, count) in self.counts.iter().enumerate() {
-            let (own_gates, own_runs) = (count.gates, count.runs);
-            let all_gates = gates + own_gates;
-            let either = runs + own_runs - count.with_previous;
-            let apart = runs * (OVERHEAD + gates) + own_runs * (OVERHEAD + own_gates);
-            let merged = either * (OVERHEAD + all_gates);
-            let busy = runs.min(own_runs) * BUSY >= self.step;
-            match groups.last_mut() {
-                Some(group) if busy && all_gates <= MAX_GATES && merged < apart => {
-                    group.end = c + 1;
-                    saved += apart - merged;
-                    (gates, runs) = (all_gates, either);
-                }
-                _ => {
-                    groups.push(c..c + 1);
-                    (gates, runs) = (own_gates, own_runs);
-                }
+/// The best groups for what has run in `step` steps.
+fn merge_busy(counts: &[Count], step: u64) -> Merge {
+    let mut groups: Vec<Range<usize>> = Vec::new();
+    let (mut saved, mut total) = (0, 0);
+    // The last group's gates, and at most how many steps would have run it.
+    let (mut gates, mut runs) = (0, 0);
+    for (c, count) in counts.iter().enumerate() {
+        let (own_gates, own_runs) = (count.gates, count.runs);
+        total += own_runs * (OVERHEAD + own_gates);
+        let all_gates = gates + own_gates;
+        let either = runs + own_runs - count.with_previous;
+        let apart = runs * (OVERHEAD + gates) + own_runs * (OVERHEAD + own_gates);
+        let merged = either * (OVERHEAD + all_gates);
+        let busy = runs.min(own_runs) * BUSY >= step;
+        match groups.last_mut() {
+            Some(group) if busy && all_gates <= MAX_GATES && merged < apart => {
+                group.end = c + 1;
+                saved += apart - merged;
+                (gates, runs) = (all_gates, either);
+            }
+            _ => {
+                groups.push(c..c + 1);
+                (gates, runs) = (own_gates, own_runs);
             }
         }
-        (groups, saved)
+    }
+    Merge {
+        groups,
+        saved,
+        total,
     }
 }
 
@@ -231,7 +314,7 @@ mod tests {
                 .for_each(|c| profile.count(c));
             profile.step += 1;
         }
-        profile.groups().0
+        merge_busy(&profile.counts, profile.step).groups
     }
 
     #[test]
@@ -249,6 +332,43 @@ mod tests {
         // Each neighbour differs a little, so all of them together would run too often.
         let drifting = groups(8, |c, step| (c * 12..c * 12 + 40).contains(&step));
         assert!(drifting.len() > 1, "{drifting:?}");
+    }
+
+    /// Three chunks of one gate each, where a part doesn't have the one in the middle.
+    /// Returns how often the other two are taken to have run together.
+    fn together_without_the_middle(ran: impl Fn(usize, usize) -> bool) -> u64 {
+        let chunk = |pin: usize| Chunk {
+            gates: vec![(pin, 0, 0)],
+            ..Default::default()
+        };
+        let mut profile = Profile::new(Program {
+            chunks: (0..3).map(chunk).collect(),
+            chunk_of: Vec::new(),
+            slot_of: Vec::new(),
+            x_capable: Vec::new(),
+        });
+        for step in 0..100 {
+            let chunks = (0..3).filter(|&c| ran(c, step));
+            chunks.for_each(|c| profile.count(c));
+            profile.step += 1;
+        }
+        let part = profile.part(&[true, false, true]);
+        assert_eq!(part.chunks, [[0], [2]]);
+        part.counts[1].with_previous
+    }
+
+    #[test]
+    fn a_part_without_a_chunk_still_knows_what_ran_together() {
+        assert_eq!(together_without_the_middle(|_, _| true), 100);
+        // The outer two take turns, so they never run together.
+        assert_eq!(
+            together_without_the_middle(|c, step| c == 1 || step % 2 == c / 2),
+            0
+        );
+        // They share steps 20 to 79, and the middle one runs in all of those.
+        let ranges = [0..80, 10..90, 20..100];
+        let together = together_without_the_middle(|c, step| ranges[c].contains(&step));
+        assert_eq!(together, 60);
     }
 
     #[test]

@@ -100,11 +100,14 @@ pub struct Plan {
     /// Flops and RAM outputs that have a place in the state buffer. Timing reports
     /// read them there.
     pub watched: Vec<StateWord>,
-    /// Wake flags cover the chunks, then the RAMs, the output words and the watched
-    /// words.
+    /// Slots of the flops and RAM outputs that other models read, up to 64 to a word.
+    pub published: Vec<Vec<u32>>,
+    /// Wake flags cover the chunks, then the RAMs, the output words, the watched words
+    /// and the published words.
     pub ram_wake_base: usize,
     pub output_wake_base: usize,
     pub watch_wake_base: usize,
+    pub publish_wake_base: usize,
     pub num_wakes: usize,
 }
 
@@ -132,12 +135,20 @@ fn order_gates(aig: &AIG, roots: &[usize]) -> Vec<usize> {
     order
 }
 
+/// The operands that the script gives a place as outputs, in the order of their places.
+fn sorted_outputs(script: &FlattenedScriptV1) -> Vec<(usize, u32)> {
+    let mut outputs: Vec<(usize, u32)> =
+        script.output_map.iter().map(|(&iv, &p)| (iv, p)).collect();
+    outputs.sort_unstable_by_key(|&(_, pos)| pos);
+    outputs
+}
+
 /// A flop that is 0 from power-up on. It's never X, as on the GPU backends.
 fn is_constant(flop: &DFF) -> bool {
     flop.d_iv == 0
 }
 
-fn ram_inputs(ram: &RAMBlock) -> impl Iterator<Item = usize> + '_ {
+pub(super) fn ram_inputs(ram: &RAMBlock) -> impl Iterator<Item = usize> + '_ {
     std::iter::once(ram.port_r_en_iv)
         .chain(ram.port_r_addr_iv)
         .chain(ram.port_w_addr_iv)
@@ -195,14 +206,38 @@ impl Plan {
         self.ram_wake_base = ram_wake_base(chunks);
         self.output_wake_base = self.ram_wake_base + self.rams.len();
         self.watch_wake_base = self.output_wake_base + self.outputs.len();
-        self.num_wakes = self.watch_wake_base + self.watched.len();
+        self.publish_wake_base = self.watch_wake_base + self.watched.len();
+        self.num_wakes = self.publish_wake_base + self.published.len();
     }
 
     /// Plan the logic behind the script's outputs, the flops and the RAMs.
     /// `script` gives only places in the state buffer: of each input and output, and of any
     /// flops and RAM outputs to watch.
     /// `x_capable` says which pins can be X, and is empty in a run without X.
-    pub fn new(aig: &AIG, script: &FlattenedScriptV1, mut x_capable: Vec<bool>) -> (Self, Program) {
+    pub fn new(aig: &AIG, script: &FlattenedScriptV1, x_capable: Vec<bool>) -> (Self, Program) {
+        let mut roots = Vec::new();
+        for flop in aig.dffs.values() {
+            roots.extend([flop.d_iv >> 1, flop.en_iv >> 1]);
+        }
+        for ram in aig.srams.values() {
+            roots.extend(ram_inputs(ram).map(|iv| iv >> 1));
+        }
+        roots.extend(sorted_outputs(script).iter().map(|&(iv, _)| iv >> 1));
+        let order = order_gates(aig, &roots);
+        let chunks: Vec<&[usize]> = order.chunks(CHUNK_GATES).collect();
+        Self::from_chunks(aig, script, x_capable, &chunks, &[])
+    }
+
+    /// As [`new`](Self::new), with the gates already cut into chunks. The chunks hold
+    /// every gate that is needed, in topological order.
+    /// `published` are the pins of [`Plan::published`], which must be flops or RAM outputs.
+    pub fn from_chunks(
+        aig: &AIG,
+        script: &FlattenedScriptV1,
+        mut x_capable: Vec<bool>,
+        chunk_pins: &[impl AsRef<[usize]>],
+        published: &[Vec<usize>],
+    ) -> (Self, Program) {
         let num_pins = aig.drivers.len();
         let xprop = !x_capable.is_empty();
         if xprop {
@@ -211,26 +246,15 @@ impl Plan {
                 x_capable[flop.q] = false;
             }
         }
-        let mut outputs: Vec<(usize, u32)> =
-            script.output_map.iter().map(|(&iv, &p)| (iv, p)).collect();
-        outputs.sort_unstable_by_key(|&(_, pos)| pos);
-
-        let mut roots = Vec::new();
-        for flop in aig.dffs.values() {
-            roots.extend([flop.d_iv >> 1, flop.en_iv >> 1]);
-        }
-        for ram in aig.srams.values() {
-            roots.extend(ram_inputs(ram).map(|iv| iv >> 1));
-        }
-        roots.extend(outputs.iter().map(|&(iv, _)| iv >> 1));
-        let order = order_gates(aig, &roots);
+        let outputs = sorted_outputs(script);
+        let num_gates = chunk_pins.iter().map(|pins| pins.as_ref().len()).sum();
 
         let mut chunk_of = vec![NONE; num_pins];
         // Flops need a chunk to compute them, even in a design without gates.
         let mut chunks: Vec<Chunk> = Vec::new();
-        chunks.resize_with(order.len().div_ceil(CHUNK_GATES).max(1), Chunk::default);
-        for (c, pins) in order.chunks(CHUNK_GATES).enumerate() {
-            for &pin in pins {
+        chunks.resize_with(chunk_pins.len().max(1), Chunk::default);
+        for (c, pins) in chunk_pins.iter().enumerate() {
+            for &pin in pins.as_ref() {
                 let DriverType::AndGate(a, b) = aig.drivers[pin] else {
                     unreachable!("only gates are ordered")
                 };
@@ -292,7 +316,7 @@ impl Plan {
         // Who has to run again when a pin changes.
         let ram_wake_base = ram_wake_base(chunks.len());
         let output_wake_base = ram_wake_base + aig.srams.len();
-        let mut pairs: Vec<(u32, u32)> = Vec::with_capacity(order.len() * 2);
+        let mut pairs: Vec<(u32, u32)> = Vec::with_capacity(num_gates * 2);
         // Pins read by something other than a chunk, which therefore need a slot.
         let mut shared = vec![false; num_pins];
         for (c, chunk) in chunks.iter_mut().enumerate() {
@@ -351,6 +375,17 @@ impl Plan {
         for (w, bits) in watched_words.iter().enumerate() {
             let user = (watch_wake_base + w) as u32;
             pairs.extend(bits.iter().map(|&(iv, _)| ((iv >> 1) as u32, user)));
+        }
+        let publish_wake_base = watch_wake_base + watched_words.len();
+        for (w, pins) in published.iter().enumerate() {
+            assert!(pins.len() <= 64);
+            for &pin in pins {
+                assert!(matches!(
+                    aig.drivers[pin],
+                    DriverType::DFF(_) | DriverType::SRAM(_)
+                ));
+                pairs.push((pin as u32, (publish_wake_base + w) as u32));
+            }
         }
         let users = Users::new(&pairs, num_pins);
 
@@ -444,13 +479,18 @@ impl Plan {
         };
         let (outputs, watched) = (place(&output_words), place(&watched_words));
 
+        let published: Vec<Vec<u32>> = published
+            .iter()
+            .map(|pins| pins.iter().map(|&pin| slot_iv(pin << 1) >> 1).collect())
+            .collect();
+
         let plan = Plan {
             num_slots,
             num_flops: flops.len(),
             flop_slots: aig.dffs.values().map(|f| slot_of[f.q]).collect(),
-            num_gates: order.len(),
+            num_gates,
             domains: domain_ivs.iter().map(|&iv| slot_iv(iv)).collect(),
-            num_wakes: watch_wake_base + watched.len(),
+            num_wakes: publish_wake_base + published.len(),
             ranges,
             chunk_ranges,
             wake_start,
@@ -459,9 +499,11 @@ impl Plan {
             rams,
             outputs,
             watched,
+            published,
             ram_wake_base,
             output_wake_base,
             watch_wake_base,
+            publish_wake_base,
         };
         let program = Program {
             chunks,
