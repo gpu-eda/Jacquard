@@ -556,7 +556,7 @@ fn a_real_violation_is_never_ruled_out() {
             let mut cells = aig.dffs.keys();
             *(cells.find(|&&c| netlistdb.cellnames[c].dbg_fmt_hier() == name)).unwrap()
         };
-        let edge_of = |name: &str| ClockTree::edge_of_cell(&aig, &netlistdb, cell(name)).unwrap();
+        let edge_of = |name: &str| aig.clock_edge_of_cell(&netlistdb, cell(name)).unwrap();
         let mut tree = ClockTree::new(period_ps);
         tree.add_input(edge_of("s0").source, period_ps);
         tree.add_divided(edge_of("s2").source, 2 * period_ps, [edge_of("divider"); 2]);

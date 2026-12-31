@@ -2159,12 +2159,7 @@ fn cmd_cosim(args: CosimArgs) {
         // Derived (on-die divided) clocks (gpu-eda/Jacquard#185): collect the
         // `net` of every `clocks[]` entry that declares one, so the clock
         // tracer stops there and takes the clock's edges from its divider.
-        let derived_clock_nets: Vec<String> = config
-            .effective_clocks()
-            .iter()
-            .filter(|c| c.is_derived())
-            .filter_map(|c| c.net.clone())
-            .collect();
+        let derived_clock_nets = config.derived_clock_nets();
 
         // ADR 0021 §1: classify the input (gate-level netlist vs behavioral
         // RTL) and, for RTL, synthesize transparently. Returns the path to load.

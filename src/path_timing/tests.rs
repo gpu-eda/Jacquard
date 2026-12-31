@@ -689,7 +689,7 @@ endmodule
             .dffs
             .keys()
             .find(|&&c| netlistdb.cellnames[c].dbg_fmt_hier() == cell);
-        ClockTree::edge_of_cell(&aig, &netlistdb, *cell.unwrap()).unwrap()
+        aig.clock_edge_of_cell(&netlistdb, *cell.unwrap()).unwrap()
     };
     let clocking = if several {
         let mut tree = ClockTree::new(10_000);

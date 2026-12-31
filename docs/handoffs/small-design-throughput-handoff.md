@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2026-12-31
-**Branch:** `feat/compiled-timing` in `.claude/worktrees/rocket-bench`. Start new work from `main`.
+**Branch:** `feat/clock-pair-slack` in `.claude/worktrees/rocket-bench`. Start new work from `main`.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -20,59 +20,47 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 **Next session should pick up:** these, in order.
 
-1. **Merge, in this order,** each once CI is green: [#310](https://github.com/gpu-eda/Jacquard/pull/310), which makes the HIP and
-   Blackwell jobs take turns (#287), then #307, #308, #309 and [#311](https://github.com/gpu-eda/Jacquard/pull/311). All are
-   approved or don't need Rob. #308 to #311 are stacked, so rebase each onto `main` and point it there. The queue has dropped #307
-   three times, always for #287, so don't queue it before #310 is in. After a drop the pull request just stays open.
-2. Watch whether HIP jobs still fail after #310. If they do, #287 isn't solved.
-3. **[#247](https://github.com/gpu-eda/Jacquard/issues/247), timing reports in `cosim`.** Rob approved the
-   [plan](../plans/cosim-timing-reports.md) and Decisions 0035 and 0036 on 2026-12-31. Phase 1 comes first.
-   The code is in progress on `feat/cosim-timing-reports`, on top of `docs/cosim-timing-plan`. The design is below.
-4. #312, the same for `sim`, waits for Phase 1's cost.
-5. Then Phase 4, starting with a profile of `sha256`, and Phase 5, threads.
+1. **Finish Phase 2 of [#247](https://github.com/gpu-eda/Jacquard/issues/247)** ([plan](../plans/cosim-timing-reports.md)), on
+   `feat/clock-pair-slack`, which is pushed and has no pull request yet. The code is written. The steps are below.
+2. **[#314](https://github.com/gpu-eda/Jacquard/pull/314)**, Rocket running Dhrystone in CI's speed job. CI is green, and the job took 17
+   minutes of its 30. **Rob has to agree first,** because it adds a 55 KB recording to a public repo, and GEM-dataset has no licence.
+3. **Rob was asked** whether Phase 4 of the CPU backend plan should profile Rocket running Dhrystone before `sha256`. The CPU
+   backend takes 71 µs per cycle on it on an idle M2, against 1.9 when the core waits. Metal takes 130 either way.
+4. Watch whether HIP jobs still fail now that #310 is in. If they do, #287 isn't solved.
+5. #312, the same reports for `sim`. The cost is small.
+6. Then Phase 4, and Phase 5, threads.
 
-**How Phase 1 of #247 works:**
+**How several clocks work** (Decision 0036):
 
-- `src/sim/violations.rs` has `TimingReportConfig` and `Violations`, moved out of the CLI so that `sim` and `cosim` share them.
-- `src/sim/cosim/violation_watch.rs` has `ViolationWatch`. `on_edge` takes the state before and after each edge from
-  `vcd_snapshot`. An edge is checked when the next one arrives, because the hold check needs the inputs that the next edge sees.
-  So batches don't matter. `finish` checks the last edge.
-- Its history has only the words that reports read (`PathTiming::report_bits`). `States::places` maps a state word to its
-  place there, and `States::first_edge` says where the history starts. It goes back to the second-last rise of each clock, up to
-  65,536 edges.
-- `TestbenchConfig::one_clock_period` refuses derived clocks, and different periods or phases, until Phase 2.
-- `CompiledBackend` copies its flops into the snapshots with `write_watched`, if `record_flops` was called.
-- The exit checks are done, with results in the plan. For the SoC, use a timing file with a propagated clock, as
-  `scripts/ci/opensta_slack_check.sh` makes. CI's `mcu-soc-jtir` has none, and gives thousands of false hold reports.
-- Merged in #313, on 2026-12-31.
+- `src/sim/clocking.rs` turns the config's `clocks` into a `ClockTree` (`src/path_timing/clocks.rs`), which gives the time between two edges.
+- `PathTiming::new` works out arrivals once for each launching edge. Paths between unrelated clocks are only counted.
+- The value check (`src/path_timing/value_check.rs`) looks back over as many ticks of the root clock as the slowest path needs
+  (`Ticks`), and times each change from its own tick. One clock is the same with one tick.
+- `a_real_violation_is_never_ruled_out` checks it against random circuits simulated event by event.
 
-**Starting Phase 2 of #247** (branch `feat/clock-pair-slack`, on top of #313). From reading the code, nothing is written yet:
+**Checked so far:**
 
-- `propagate` in `src/path_timing.rs` keeps one `Arrival` per pin. It needs one per launching clock and edge.
-- `SetupHold::check` takes one period. It needs the setup distance for a pair of clocks, and whether they share an edge for hold.
-- `Clocks::rising` in `value_check.rs` finds a flop's clock from the clock flag in its enable, and gives up on falling edges and on
-  several flags. A flop behind an on-die divider has the parent's flag in its enable (`derived_clocks` in `aig.rs`), so the flag alone can't tell the
-  C64's 32 MHz flops from its 64 MHz ones. `trace_clock_pin` does know: it stops at the divided clock's net (`derived_clocks`) or at
-  a root, and knows the edge.
-- Where a divided clock's edges fall within its parent's cycle depends on the divider's state, so it isn't known. But they only come on
-  the parent edge that the divider captures on. So follow both clocks of a pair back to an edge of their root, and use the distance
-  between those: a period if it's the same edge, or the high or low time if not. `clkdiv_n` in the test design divides
-  from the falling edge, so it can be half a period from `clkdiv`. For a path within one clock edge, use that clock's own period.
-- `AIG::clock_edges` now has the source and edge for each clock pin.
-- `src/path_timing/clocks.rs` has the rules: `ClockTree::relation(launch, capture)` gives the setup distance, and whether hold applies.
-  A test compares it with every way that the dividers can start. Nothing uses it yet.
-- Next: `PathTiming::new` takes `impl Into<Clocking>` instead of a period. With `Clocking::Several`, it works out arrivals once for
-  each launching edge, over `Walk::order`. A launch pin's edge is `clock_edges[arc.from_pin]`, and a check's is
-  `clock_edges[check.clock_pin]`. It counts the flops with paths between unrelated clocks for the log. `SetupHold::check` takes a `Relation`.
-- Then the value check. Until it follows the launching clock too, give it no cones with `Clocking::Several`, so every report is kept.
-- Then build the `ClockTree` when the design is loaded, from the config's `clocks`: an input's pin from its GPIO, and a divided clock's
-  parent edge from `clock_edges` of the divider flop. For one that no flop drives, use the config's parent and `divide_by`.
-- Last, drop `one_clock_period` from `cosim`, and do the plan's exit checks. The C64 needs a timing file whose SDC defines
-  the 32 MHz clock.
+- On the C64's layout of 2026-12-30, corner `max_ss_125C_4v50`, 283 flops fail setup in both Jacquard and OpenSTA 3.1.0, the same ones.
+  With one period, 5,708 did. No flop fails hold. Setup slack is at most 164 ps lower than OpenSTA's.
+- The SoC's reports are byte-identical to `main`'s at 15 and 25 ns, for 60,000 edges.
+- C64, first 2,000,000 edges, CPU backend: 0.8 µs per edge without reports, 0.9 with them at `nom_tt_025C_5v00`, where nothing fails.
+  At the slowest corner 14.8, with 1,162 reports and 27,241 ruled out in 200,000 edges.
+- All five CI check scripts pass locally, on Metal and the CPU backend.
 
-**Active Rocket benchmark.** #314 (branch `bench/rocket-active`) adds Rocket running Dhrystone to CI's speed job. On an idle M2 the CPU
-backend takes 71 µs per cycle, against 1.9 idle, and Metal 130 either way. Merge it if the speed job stays well under its 30-minute
-limit. If not, drop Dhrystone's GPU runs. Rob hasn't said yet whether Phase 4 of the CPU backend plan should profile this before `sha256`.
+**Left to do in Phase 2:**
+
+1. **Fix from review:** a clock that the scheduler divides (no flop drives it) starts with a falling edge, but `clocking.rs` assumes a rising one.
+   Leave those clocks out, with the warning. Decision 0027 already says that their phase may be wrong.
+2. **One rule for each part of the config,** shared by the scheduler and `clocking.rs`: which GPIO an input pin is (`port_mapping` wins over
+   `gpio_in[N]`), and which nets are derived clocks (`TestbenchConfig::derived_clock_nets`).
+3. **Tidying from review:** drop flops that can't be checked before building their cones; make the window once per edge, not per flop;
+   one `Clock` per clock in `ViolationWatch`, with `Ticks::at`; use `clock_pin2aigpins` instead of `Clocks::flags`; `edge_of_cell` on
+   `AIG`; `relation` on `Clocking`, so that `PathTiming::new` has one path.
+4. The correctness review (`/code-review high`) and a full C64 boot with reports, compared by frame with one without, were still running.
+5. Record the results in both plans, `/simplify`'s fixes checked against the SoC's reports, then the pull request. It closes #247.
+
+To repeat the OpenSTA comparison: `scripts/opensta_slack.tcl` takes a list of Liberty files, and `examples/flop_slack.rs` takes a cosim
+config and cell libraries. The SDC needs `create_clock`, `create_generated_clock` and `set_propagated_clock`, without the uncertainty.
 
 **Timing on the CPU backend** is described in `docs/architecture/simulation-engine.md`, with its results in the plan. It can
 still differ from the GPU in three ways:
@@ -165,9 +153,8 @@ All three merged in #292.
    put it after the timing spikes, and approved running those alongside the CPU work instead. Ask before
    starting it: the CPU is now about 25 times faster on the C64.
 2. **CPU backend:** checkpoints and `reg_init` are also refused today. Several threads come in Phase 5.
-3. **A realistic workload.** Benchmarks are either nearly idle or fed random data on every cycle. Real ones lie between.
-4. **One period for each pair of clocks** in the timing checks. #288 checks every path against one full
-   period. See Q1 of the open questions.
+3. **A realistic workload.** #314 adds Rocket running Dhrystone.
+4. **`sim` still checks every path against one full period.** See Q1 of the open questions.
 5. **CDC jitter Phase 1 needs a new design.** It moved the kernel's arrival times, which #288 removed.
    The open-questions branch says so in the plan.
 6. Bugs filed and not fixed: [#284](https://github.com/gpu-eda/Jacquard/issues/284) (stale output that

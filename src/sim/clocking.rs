@@ -4,7 +4,7 @@
 use crate::aig::{ClockEdge, AIG};
 use crate::path_timing::{ClockTree, Clocking};
 use crate::sim::trace_signals::resolve_net_id;
-use crate::sim::x_sources::parse_gpio_index;
+use crate::sim::x_sources::input_gpio_index;
 use crate::testbench::{ClockConfig, TestbenchConfig};
 use netlistdb::{GeneralPinName, NetlistDB};
 use std::collections::BTreeSet;
@@ -25,8 +25,8 @@ pub fn from_config(aig: &AIG, netlistdb: &NetlistDB, config: &TestbenchConfig) -
     for (i, clock) in clocks.list.iter().enumerate() {
         if clocks.add(&mut tree, clock).is_none() {
             clilog::warn!(
-                "Clock config[{i}] ({:?}) wasn't found in the design, or isn't complete. Paths \
-                 on it aren't checked for timing",
+                "Clock config[{i}] ({:?}) can't be timed: it wasn't found in the design, or no \
+                 flop divides it. Paths on it aren't checked",
                 clock.name
             );
         }
@@ -56,19 +56,13 @@ impl Clocks<'_> {
             tree.add_input(source, period_ps);
             return Some(());
         }
-        let moves_on = match self.aig.derived_clocks.get(&self.net(clock)?)? {
-            Some(divider) => {
-                let edge = ClockTree::edge_of_cell(self.aig, self.netlistdb, divider.cellid)?;
-                [edge; 2]
-            }
-            // The scheduler divides it, and both start with a rising edge.
-            None => {
-                let source = self.source(self.parent(clock)?)?;
-                let odd = clock.divide_by? % 2 == 1;
-                [false, odd].map(|falling| ClockEdge { source, falling })
-            }
-        };
-        tree.add_divided(source, period_ps, moves_on);
+        // Without a flop the scheduler divides it, and its phase may not match the design's
+        // (Decision 0027), so nothing is known about paths to other clocks.
+        let divider = self.aig.derived_clocks.get(&self.net(clock)?)?.as_ref()?;
+        let edge = self
+            .aig
+            .clock_edge_of_cell(self.netlistdb, divider.cellid)?;
+        tree.add_divided(source, period_ps, [edge; 2]);
         Some(())
     }
 
@@ -82,13 +76,11 @@ impl Clocks<'_> {
             return AIG::net_driver_pin(self.netlistdb, self.net(clock)?);
         }
         let gpio = clock.gpio?;
-        let named = (self.config.port_mapping.as_ref())
-            .and_then(|ports| ports.inputs.get(&gpio.to_string()));
         let mut sources = self.edges.iter().map(|edge| edge.source);
         sources.find(|&pin| {
             let name = self.netlistdb.pinnames[pin].dbg_fmt_pin();
             let is_input = self.netlistdb.pin2cell[pin] == 0;
-            is_input && (named == Some(&name) || parse_gpio_index(&name, "gpio_in") == Some(gpio))
+            is_input && input_gpio_index(&name, self.config.port_mapping.as_ref()) == Some(gpio)
         })
     }
 

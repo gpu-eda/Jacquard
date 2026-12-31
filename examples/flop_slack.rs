@@ -23,9 +23,7 @@ fn main() {
         let json = std::fs::read_to_string(clocks).expect("cosim config");
         serde_json::from_str(&json).expect("cosim config")
     });
-    let derived: Vec<String> = (config.iter().flat_map(|c| c.effective_clocks()))
-        .filter_map(|clock| clock.net)
-        .collect();
+    let derived = (config.as_ref()).map_or(vec![], TestbenchConfig::derived_clock_nets);
     let (netlistdb, aig) = build_netlist_and_aig(
         netlist.as_ref(),
         Some(top),

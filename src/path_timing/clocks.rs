@@ -1,14 +1,14 @@
 //! How the clock edges of a design relate, for the slack of paths between them
 //! (Decision 0036).
 
-use crate::aig::{ClockEdge, AIG};
+use crate::aig::ClockEdge;
 use std::collections::BTreeMap;
 
 /// The clocks that paths are timed against.
 #[derive(Debug, Clone)]
 pub enum Clocking {
-    /// Every flop is on one clock edge with this period, in ps. `sim` can't know more,
-    /// because a VCD doesn't say which clocks it has.
+    /// Every path has this period, in ps. It's for designs that use one clock edge, and for
+    /// `sim`, because a VCD doesn't say which clocks it has.
     One(u64),
     Several(ClockTree),
 }
@@ -18,6 +18,21 @@ impl Clocking {
         match self {
             Self::One(period_ps) => *period_ps,
             Self::Several(tree) => tree.main_period_ps,
+        }
+    }
+
+    /// What a path has to meet, or `None` if its clocks aren't related.
+    pub fn relation(
+        &self,
+        launch: Option<ClockEdge>,
+        capture: Option<ClockEdge>,
+    ) -> Option<Relation> {
+        match self {
+            Self::One(period_ps) => Some(Relation {
+                setup_ps: *period_ps,
+                hold: true,
+            }),
+            Self::Several(tree) => tree.relation(launch?, capture?),
         }
     }
 }
@@ -63,36 +78,20 @@ impl ClockTree {
 
     /// Add a clock that comes from outside, and is high for half its period.
     pub fn add_input(&mut self, source: usize, period_ps: u64) {
-        let moves_on = None;
-        self.clocks.insert(
-            source,
-            Clock {
-                period_ps,
-                moves_on,
-            },
-        );
+        self.add(source, period_ps, None);
     }
 
     /// Add a divided clock. `moves_on` are the edges of its parent on which it rises and falls.
     pub fn add_divided(&mut self, source: usize, period_ps: u64, moves_on: [ClockEdge; 2]) {
-        let moves_on = Some(moves_on);
-        self.clocks.insert(
-            source,
-            Clock {
-                period_ps,
-                moves_on,
-            },
-        );
+        self.add(source, period_ps, Some(moves_on));
     }
 
-    /// The edge that the flop in `cell` captures on.
-    pub fn edge_of_cell(
-        aig: &AIG,
-        netlistdb: &netlistdb::NetlistDB,
-        cell: usize,
-    ) -> Option<ClockEdge> {
-        let mut pins = netlistdb.cell2pin.iter_set(cell);
-        pins.find_map(|pin| aig.clock_edges.get(&pin).copied())
+    fn add(&mut self, source: usize, period_ps: u64, moves_on: Option<[ClockEdge; 2]>) {
+        let clock = Clock {
+            period_ps,
+            moves_on,
+        };
+        self.clocks.insert(source, clock);
     }
 
     /// An edge, the edge of the parent clock that causes it, and so on up to the root.
