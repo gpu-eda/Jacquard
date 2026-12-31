@@ -128,6 +128,7 @@ echo "::endgroup::"
 
 echo "::group::[$PREFIX] kernel variants: timing and X on or off (Decision 0029)"
 bash scripts/ci/kernel_variant_check.sh
+BACKEND=cpu bash scripts/ci/kernel_variant_check.sh
 echo "::endgroup::"
 
 # Register value-injection under --xprop (#108): with and without reg-init, each

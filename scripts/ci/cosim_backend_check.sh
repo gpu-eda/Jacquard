@@ -66,3 +66,6 @@ check 200 "$OUT/bus.csv" $T/apb_trace/apb_trace_synth.gv --top-module apb_trace 
   --config $T/apb_trace/sim_config.json --bus-trace-csv "$OUT/bus.csv"
 check 6000 target/test-out/raster_frames.jsonl $T/raster_sink/dut_synth.gv \
   --top-module raster_dut --config $T/raster_sink/sim_config.json
+# Arrival times in the output VCD.
+check 800 "" $T/multi_mem_cosim/multi_mem_dut_synth.gv --top-module multi_mem_dut \
+  --config $T/multi_mem_cosim/sim_config.json --timing-ir $T/kernel_variants/multi_mem.jtir
