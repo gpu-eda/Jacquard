@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
-**Updated:** 2026-12-30
-**Branch:** `ci/fft-benchmark` in `.claude/worktrees/rocket-bench`. Start new work from `main`.
+**Updated:** 2026-12-31
+**Branch:** `feat/merge-busy-chunks` in `.claude/worktrees/rocket-bench`. Start new work from `main`.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -20,11 +20,9 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 **Next session should pick up:** these, in order.
 
-1. Merge the `fft` benchmark, from the branch above. The scripts are in `benchmarks/ci/`, and `designs.py` lists what
-   differs between designs. After the merge, check that
-   [the page](https://gpu-eda.github.io/Jacquard/benchmarks.html) shows both.
-2. [#304](https://github.com/gpu-eda/Jacquard/pull/304) changes the CPU backend plan: fit the chunk size to how busy
-   the design is, before X and timing. **It waits for Rob's approval.** Don't start the code before that.
+1. Merge the pull request for `feat/merge-busy-chunks`, Phase 3a of the CPU backend plan. It merges busy chunks during
+   a run, and brings `fft` level with one-thread Verilator. Results are in the plan.
+2. Phase 3, X and timing.
 
 The LogikBench trial, from 2026-12-30: random data for 20,000 cycles, on a busy M4 Pro, so rough. Every output bit
 matched the RTL on every simulator. All in µs per cycle:
@@ -37,7 +35,7 @@ matched the RTL on every simulator. All in µs per cycle:
 | Metal | 25 | 21 to 26 |
 | CPU backend | 46 to 63 | 6 to 7 |
 
-So the CPU backend loses to Verilator on busy designs. Larger chunks fix most of that for `fft`, as #304 measures. The method: Icarus
+Those CPU backend figures are from before Phase 3a. `sha256` still trails Verilator about three times. The method: Icarus
 Verilog runs the RTL with a streaming testbench that changes inputs on the falling edge, and records the ports. Yosys
 makes the netlist with the script in `docs/synthesis-flow.md`. When comparing, `sim`'s combinational outputs at one
 edge are the RTL's values just before the next. LogikBench is MIT-licensed, at commit `58539b81`. `benchmarks/ci/fft_expected.py`
@@ -78,7 +76,7 @@ $J cosim --backend cpu --config $K/c64_raster.json \
 |---|---|---|
 | [#291](https://github.com/gpu-eda/Jacquard/pull/291) | Open questions on SDF simulation | Don't merge. Rob has asked outside reviewers |
 
-Merged: #285, #288 to #290, #292 to #300, and c64-tapeout #1 to #4.
+Merged: #285, #288 to #290, #292 to #305, and c64-tapeout #1 to #4.
 
 ## Spikes
 
@@ -100,7 +98,7 @@ All three merged in #292.
    starting it: the CPU is now about 25 times faster on the C64.
 2. **CPU backend Phase 3**, X and timing. Checkpoints and `reg_init` are also refused today. Several
    threads come later, in Phase 4; Rob agreed.
-3. **A busy workload.** Every benchmark here is nearly idle, and the CPU's lead depends on that.
+3. **A realistic workload.** Benchmarks are either nearly idle or fed random data on every cycle. Real ones lie between.
 4. **One period for each pair of clocks** in the timing checks. #288 checks every path against one full
    period. See Q1 of the open questions.
 5. **CDC jitter Phase 1 needs a new design.** It moved the kernel's arrival times, which #288 removed.
