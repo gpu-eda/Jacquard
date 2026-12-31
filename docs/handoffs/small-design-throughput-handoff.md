@@ -25,9 +25,12 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 2. Then rebase #308, X on the CPU backend, onto `main`, point it at `main`, and merge it once CI is green. Do the same
    with the pull request for `feat/compiled-timing`, which sits on it. Both are code for an approved plan, so they don't
    need Rob.
-3. **[#287](https://github.com/gpu-eda/Jacquard/issues/287), the AMD runner losing writes.** Rob asked for this next. It
-   has dropped #306 and #307 from the merge queue.
-4. Then Phase 4, starting with a profile of `sha256`, and Phase 5, threads.
+3. **[#287](https://github.com/gpu-eda/Jacquard/issues/287), the AMD runner losing writes.**
+   [#310](https://github.com/gpu-eda/Jacquard/pull/310) makes the HIP and Blackwell jobs take turns. Merge it once CI is green, then
+   watch whether HIP jobs still fail.
+4. **[#247](https://github.com/gpu-eda/Jacquard/issues/247), timing reports in `cosim`.** Rob wants it soon. The
+   [plan](../plans/cosim-timing-reports.md) and Decisions 0035 and 0036 wait for Rob's approval. Don't write the code before that.
+5. Then Phase 4, starting with a profile of `sha256`, and Phase 5, threads.
 
 **Timing on the CPU backend** is described in `docs/architecture/simulation-engine.md`, with its results in the plan. It can
 still differ from the GPU in three ways:

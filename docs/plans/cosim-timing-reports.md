@@ -1,0 +1,60 @@
+# Timing reports in cosim
+
+**Status:** Proposed. Depends on [Decision 0035](../architecture/decisions/0035-cosim-violations-on-the-host.md) and
+[Decision 0036](../architecture/decisions/0036-slack-per-clock-pair.md).
+
+**Goal:** `cosim --timing-report` and `--timing-summary` on every backend, with the same meaning as in `sim`. This closes
+[#247](https://github.com/gpu-eda/Jacquard/issues/247).
+
+A design like the C64 only does real work in `cosim`, where its memories and keyboard react to it. So today its timing can
+be checked statically, but not in the cycles that a program really uses.
+
+The other half of #247, arrival times in the output VCD, already works on the compiled CPU backend, and CI compares it with
+the GPU backends.
+
+## Phase 1 — reports for one clock
+
+1. **Options.** Add `--timing-report`, `--timing-summary` and `--timing-report-max-violations` to `cosim`. They need
+   `--timing-ir`, and stop with an error without it. `--timing-ir` alone still only sets arrival times in the VCD, so
+   runs that use it today stay as fast.
+2. **Find the violations on the host** (Decision 0035), after each batch, in code that every backend shares.
+3. **Keep the history that the value check needs.** Its window goes back two rising edges of the flop's clock. Keep only the words
+   that reports read, from the oldest edge that any clock still needs, and at most 65,536 edges. When a clock has been
+   stopped for longer than that, keep the report instead of ruling it out.
+4. **CPU backend.** Add the watched flops to its snapshots. `Model::write_watched` already copies them for `sim`.
+5. **Refuse what Phase 2 adds.** If flops that have timing are on clocks with different periods, stop with an error that says so.
+
+**Exit:**
+
+- `multi_mem` gives the same report on every backend, and CI checks it.
+- A run divided into batches of 1 gives the same report as one with batches of 1,024.
+- The MCU SoC on SKY130 gives no reports at 25 ns, as the
+  [false-reports spike](../architecture/decisions/spikes/false-timing-reports.md) found offline. At 15 ns it gives some.
+- The cost on the SoC is recorded here, for Metal and the CPU backend.
+
+## Phase 2 — several clocks
+
+1. **Slack for each pair of clocks** (Decision 0036), in `src/path_timing.rs`, with the distances from the cosim schedule.
+2. **The value check** follows the launching clock's edges as well as the capturing clock's.
+3. **`sim`** keeps its single period, because its clocks come from a VCD and have no declared periods.
+
+**Exit:**
+
+- `derived_clock_crossing` with made-up delays gives the slacks that a hand calculation gives, for each pair of clocks.
+- On the C64, with its 64 MHz pad clock and the 32 MHz clock derived from it, failing flops match OpenSTA's for the same corner and SDC.
+- The C64 boots on the CPU backend with reports on. The cost is recorded here and in the
+  [CPU backend plan](compiled-cpu-backend.md), whose Phase 3 is waiting for it.
+
+## Not included
+
+- **Paths from input ports.** Neither `sim` nor `cosim` checks them. A peripheral model gives no time within the cycle.
+- **`--sdf` and `--liberty` in `cosim`.** Convert the SDF with `opensta-to-ir`, as today.
+- **History in checkpoints.** After `--restore`, the first reports on each clock can't be checked against values until it has risen
+  twice, so they're kept.
+
+## Risks
+
+- **Speed on the GPU.** Reports need every edge's state, so edges can't be skipped, and each batch's states are copied. The VCD output
+  pays the same cost. It hasn't been measured without the writing of the VCD.
+- **Clock arrivals of derived clocks.** They come from the timing IR, so the SDC given to `opensta-to-ir` has to define the
+  derived clock. I haven't checked what the IR holds if it doesn't.
