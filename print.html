@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-8544c392.js";
+            window.path_to_searchindex_js = "searchindex-d2cff437.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-5207092e.js"></script>
+        <script src="toc-c38b1d32.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -7807,6 +7807,7 @@ retired as the records are reframed to the immutable model.</em></p>
 <tr><td><a href="#decision-0035--cosim-finds-timing-violations-on-the-host">0035</a></td><td>Cosim finds timing violations on the host</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0036--slack-is-worked-out-for-each-pair-of-clocks">0036</a></td><td>Slack is worked out for each pair of clocks</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0037--clocks-come-from-the-design-and-its-sdc">0037</a></td><td>Clocks come from the design and its SDC</td><td>Accepted</td></tr>
+<tr><td><a href="#decision-0038--one-meaning-for-each-timing-option">0038</a></td><td>One meaning for each timing option</td><td>Accepted</td></tr>
 </tbody>
 </table>
 </div>
@@ -12747,9 +12748,69 @@ override can’t hide a new mistake. An override that isn’t needed is an error
 <li><strong>Work out every divide ratio from the logic.</strong> It can depend on registers that software writes. The SDC already has the answer.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="decision-0038--one-meaning-for-each-timing-option"><a class="header" href="#decision-0038--one-meaning-for-each-timing-option">Decision 0038 — One meaning for each timing option</a></h1>
+<p><strong>Status:</strong> Accepted</p>
+<p><strong>Current architecture:</strong> <a href="#timing-correctness">Timing correctness</a>.</p>
+<p><strong>Relates to:</strong> <a href="#decision-0006--sdf-preprocessing-model-and-interim-to-release-cutover">Decision 0006</a> (SDF goes through <code>opensta-to-ir</code>), <a href="#decision-0031--arrival-times-are-computed-once-on-the-host">Decision 0031</a>
+(path timing), <a href="#decision-0037--clocks-come-from-the-design-and-its-sdc">Decision 0037</a> (clocks from the SDC), and the <a href="#one-set-of-timing-options">plan</a>.</p>
+<h2 id="context-35"><a class="header" href="#context-35">Context</a></h2>
+<p>The timing options grew one feature at a time. The same thing has several names, some options do nothing, and the commands differ:</p>
+<ul>
+<li><strong>Two clock periods in <code>sim</code>.</strong> <code>--clock-period</code> is for timing checks. <code>--timing-clock-period</code> is for the summary that <code>--enable-timing</code> prints.</li>
+<li><strong>Two calculations.</strong> Reports use <code>PathTiming</code>, which reads the timing file. <code>--enable-timing</code>, <code>dump-paths</code> and the separate <code>timing_analysis</code> binary use
+an older one, which only knows library delays. On <code>tests/timing_test/inv_chain_pnr</code>, <code>dump-paths --timing-ir</code> gives an arrival of 0 ps, the same as
+without the file. A timing report gives 1,562 ps.</li>
+<li><strong>Options that do nothing.</strong> <code>--sdf-corner</code> is accepted by <code>sim</code>, <code>dump-paths</code> and <code>timing_analysis</code>, and never read. Neither is <code>timing_analysis --sdf</code>.</li>
+<li><strong>Two corners.</strong> <code>--corner</code> picks one from the cell library’s descriptor, and <code>--timing-corner</code> from the timing file. If the file has several and none is
+named, the first is used without a warning.</li>
+<li><strong><code>cosim</code> differs from <code>sim</code>.</strong> It has no <code>--sdf</code>, <code>--liberty</code> or corner option, and its output VCD has arrival times whenever there’s a timing file.
+<code>sim</code> adds them only with <code>--timed</code>.</li>
+</ul>
+<p>Some of these give a plausible wrong answer. Someone who passes <code>--sdf-corner min</code> gets a report, and nothing says that the option had no effect.</p>
+<h2 id="decision-34"><a class="header" href="#decision-34">Decision</a></h2>
+<p><strong>Each timing option has one name, and means the same in every command that has it. An option that can’t do what it says is an error.</strong></p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Option</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>--timing-ir &lt;file&gt;</code></td><td>Delays from a converted timing file</td></tr>
+<tr><td><code>--sdf &lt;file&gt;</code> with <code>--liberty</code> and <code>--sdc</code></td><td>The same, converted when the run starts</td></tr>
+<tr><td><code>--liberty &lt;file&gt;</code> alone</td><td>Library delays only</td></tr>
+<tr><td><code>--corner &lt;name&gt;</code></td><td>The process corner, wherever the delays come from. Needed if the timing file has several</td></tr>
+<tr><td><code>--clock-period &lt;ps&gt;</code> and <code>--override-sdc-period &lt;ps&gt;</code></td><td>As in Decision 0037, now in <code>sim</code> too</td></tr>
+<tr><td><code>--timed</code></td><td>Put arrival times in the output VCD</td></tr>
+<tr><td><code>--timing-report</code>, <code>--timing-summary</code>, <code>--timing-report-max-violations</code></td><td>As now</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>sim</code> and <code>cosim</code> have all of them. <code>dump-paths</code> has those that apply without a simulation: the sources of delays, the corner and the clock period.</p>
+<p><strong>One calculation.</strong> Everything uses <code>PathTiming</code>. <code>dump-paths</code> lists the worst paths from it, and replaces <code>--enable-timing</code> and the <code>timing_analysis</code>
+binary.</p>
+<p><strong>Removed options fail for one release.</strong> They stop with an error that names the replacement, so that a script can’t quietly change meaning. After
+that release they’re gone.</p>
+<h2 id="consequences-35"><a class="header" href="#consequences-35">Consequences</a></h2>
+<ul>
+<li><code>--timing-clock-period</code>, <code>--enable-timing</code>, <code>--timing-report-violations</code>, <code>--timing-corner</code>, <code>--sdf-corner</code>, <code>--sdf-debug</code> and the <code>timing_analysis</code> binary go
+away. That breaks scripts, but the error says what to change.</li>
+<li><code>cosim</code> users who want arrival times in the VCD have to add <code>--timed</code>.</li>
+<li><code>sim</code> stops if <code>--clock-period</code> disagrees with the SDC, where Decision 0037’s implementation only warns.</li>
+<li>The delay calculation inside <code>aig.rs</code> can be deleted.</li>
+<li>The min, typical and max values of an SDF file still all go into the timing file. Setup uses the latest arrivals and hold the earliest, so there’s nothing to choose.</li>
+</ul>
+<h2 id="options-considered"><a class="header" href="#options-considered">Options considered</a></h2>
+<ul>
+<li><strong>Keep the old names as aliases.</strong> That suits <code>--timing-corner</code>, but not <code>--enable-timing</code> or <code>--sdf-corner</code>, which have no equivalent. One rule for all is
+simpler.</li>
+<li><strong>Make <code>--sdf-corner</code> work.</strong> It would pick one of the three values for both setup and hold, which hides violations of the other kind.</li>
+<li><strong>Keep <code>--enable-timing</code>, on the new calculation.</strong> It prints a static result after a simulation that doesn’t affect it. <code>dump-paths</code> gives it
+without the wait.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0003--opentimer-as-in-process-reference-sta"><a class="header" href="#decision-0003--opentimer-as-in-process-reference-sta">Decision 0003 — OpenTimer as in-process reference STA</a></h1>
 <p><strong>Status:</strong> Superseded (2026-05-01). Spike (<code>../spikes/opentimer-sky130.md</code>) failed Q2 — OpenTimer’s input pipeline cannot handle real OpenROAD-flow <code>.v</code>/<code>.spef</code> for SKY130 designs with bus ports. Fallback is OpenSTA subprocess validation only (Decision 0001); a future ADR may revisit libreda-sta or an in-house walker if an in-process reference is wanted later.</p>
-<h2 id="context-35"><a class="header" href="#context-35">Context</a></h2>
+<h2 id="context-36"><a class="header" href="#context-36">Context</a></h2>
 <p>Jacquard needs an in-process reference STA path to:</p>
 <ul>
 <li>Validate SDF-derived timing against an independent computation at load time and on demand (requirement R2 in <code>timing-correctness.md</code>).</li>
@@ -12763,7 +12824,7 @@ override can’t hide a new mistake. An override that isn’t needed is an error
 <li><strong>Tatum</strong> (MIT, C++). Analysis engine only; does not parse Liberty/SDF/Verilog. Using Tatum would require supplying our own parsers, so it does not solve the problem directly.</li>
 <li><strong>In-house Rust walker.</strong> Author-shared blind spots with Jacquard’s main pipeline reduce the independence benefit.</li>
 </ul>
-<h2 id="decision-34"><a class="header" href="#decision-34">Decision</a></h2>
+<h2 id="decision-35"><a class="header" href="#decision-35">Decision</a></h2>
 <p><strong>Subject to the spike’s success</strong>, OpenTimer becomes Jacquard’s in-process reference STA, integrated via C++ FFI (<code>bindgen</code> or equivalent).</p>
 <ul>
 <li>Linked directly; MIT licence satisfies <code>project-scope.md</code>.</li>
@@ -12771,7 +12832,7 @@ override can’t hide a new mistake. An override that isn’t needed is an error
 <li>Emits timing IR (per Decision 0002) so its output is directly diffable against Jacquard’s SDF-derived IR.</li>
 </ul>
 <p>Spike criteria in <code>../spikes/opentimer-sky130.md</code>. On spike failure, fallback is to drop the in-process reference entirely and rely on OpenSTA subprocess validation (Decision 0001). This weakens per-PR feedback on timing correctness but is not fatal.</p>
-<h2 id="consequences-35"><a class="header" href="#consequences-35">Consequences</a></h2>
+<h2 id="consequences-36"><a class="header" href="#consequences-36">Consequences</a></h2>
 <ul>
 <li>C++ FFI dependency; <code>bindgen</code>-generated bindings; build complexity rises modestly.</li>
 <li>Direct linking preserves permissive licensing (MIT).</li>
@@ -12945,7 +13006,7 @@ it’s the surrounding ecosystem that doesn’t.</p>
 <p>Q3 (cross-check vs OpenSTA) and Q4 (correlation with Jacquard’s
 <code>timing-analysis</code>) both depend on OpenTimer producing arrivals. With Q2
 unable to produce a single path, they’re moot for this spike.</p>
-<h3 id="decision-35"><a class="header" href="#decision-35">Decision</a></h3>
+<h3 id="decision-36"><a class="header" href="#decision-36">Decision</a></h3>
 <p><strong>Decision 0003 → Superseded.</strong> Per the spike’s decision matrix
 (“Fail on any → Decision 0003 → Superseded. Fall back to OpenSTA-subprocess-only
 validation”), the right move is to retire the in-process-OpenTimer plan
@@ -15286,6 +15347,7 @@ persistent plans here.</p>
 <tr><td><a href="#compiled-cpu-backend">Compiled CPU backend</a></td><td>Active — Phase 1</td></tr>
 <tr><td><a href="#timing-reports-in-cosim">Timing reports in cosim</a></td><td>Built; both phases measured</td></tr>
 <tr><td><a href="#clocks-from-the-design-and-its-sdc">Clocks from the design and its SDC</a></td><td>Active — Phase 2</td></tr>
+<tr><td><a href="#one-set-of-timing-options">One set of timing options</a></td><td>Approved</td></tr>
 <tr><td><a href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></td><td>Active — Phase 1 built, Phase 2 next</td></tr>
 <tr><td><a href="#plan--python-engine-as-a-bundled-binary-wheel">Python engine as a bundled binary wheel</a></td><td>Deferred — packaging decision is <a href="https://github.com/gpu-eda/Jacquard/issues/161">#161</a></td></tr>
 </tbody>
@@ -16953,6 +17015,66 @@ matches the Icarus reference, but its timing reports still use one period, so it
 <ul>
 <li><strong><code>sim</code>.</strong> It could use the same clocks, by matching them to the VCD’s inputs. That’s worth its own plan.</li>
 <li><strong>Other SDC constraints,</strong> such as false paths, multicycle paths and clock groups. Reports ignore them today.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="one-set-of-timing-options"><a class="header" href="#one-set-of-timing-options">One set of timing options</a></h1>
+<p><strong>Status:</strong> Approved, with <a href="#decision-0038--one-meaning-for-each-timing-option">Decision 0038</a>.</p>
+<p><strong>Goal:</strong> the same timing options in <code>sim</code>, <code>cosim</code> and <code>dump-paths</code>, each doing what it says, and a reference page that can’t go out of date.</p>
+<p>It follows Phase 2 of <a href="#clocks-from-the-design-and-its-sdc">clocks from the design and its SDC</a>, which removes the default clock periods.</p>
+<h2 id="what-was-checked-first-1"><a class="header" href="#what-was-checked-first-1">What was checked first</a></h2>
+<p>By running the binary, or by reading the code where it says so:</p>
+<ul>
+<li><code>dump-paths</code> prints the same for <code>tests/timing_test/inv_chain_pnr</code> with and without <code>--timing-ir</code>: an arrival of 0 ps. The timing report has 1,562 ps.</li>
+<li><code>--sdf-corner</code> is stored and never read, in all three programs that accept it. <code>timing_analysis --sdf</code> isn’t read either (from the code).</li>
+<li>With several corners in the timing file and no <code>--timing-corner</code>, <code>resolve_corner_index</code> returns the first (from the code).</li>
+<li><code>sim --sdf</code> converts without an SDC, so it has no clock arrivals (from the code). <code>cosim</code> would then leave out hold checks.</li>
+<li>Seven options aren’t in the docs: <code>--json-path</code>, <code>--output-vcd-scope</code>, <code>--dump-dff</code>, <code>--dump-dff-cycles</code>, <code>--flash-verbose</code>, <code>--gpu-profile</code> and <code>--limit</code>.</li>
+</ul>
+<h2 id="phase-1--dump-paths-tells-the-truth"><a class="header" href="#phase-1--dump-paths-tells-the-truth">Phase 1 — <code>dump-paths</code> tells the truth</a></h2>
+<ol>
+<li>Work out paths from <code>PathTiming</code>, with every source of delays. For the worst flops, print setup and hold slack, and each cell and wire on the path with its delay.</li>
+<li>Add <code>--json</code>, which <code>timing_analysis</code> has as <code>--format json</code>.</li>
+<li>Remove <code>--enable-timing</code> with its two options, the <code>timing_analysis</code> binary, and the calculation in <code>aig.rs</code> that only they used. The release
+workflow and <code>docs/installation.md</code> name the binary.</li>
+</ol>
+<p><strong>Exit:</strong></p>
+<ul>
+<li><code>dump-paths</code> agrees with the timing report on <code>inv_chain_pnr</code>.</li>
+<li>Its worst flops and slacks on the MCU SoC match OpenSTA’s within 1 ps, as <code>scripts/ci/opensta_slack_check.sh</code> already checks for <code>flop_slack</code>.</li>
+<li>Nothing still uses the old calculation.</li>
+</ul>
+<h2 id="phase-2--one-name-each"><a class="header" href="#phase-2--one-name-each">Phase 2 — one name each</a></h2>
+<ol>
+<li>Merge <code>--timing-corner</code> into <code>--corner</code>. Cells that the timing file lacks use the library’s corner of the same name, or its default with a warning.
+A timing file with several corners needs <code>--corner</code>, and the error lists them.</li>
+<li>Remove <code>--sdf-corner</code>, and <code>--sdf-debug</code>, whose output becomes a debug message.</li>
+<li><code>cosim</code> writes arrival times only with <code>--timed</code>.</li>
+<li><code>sim</code> stops if <code>--clock-period</code> matches none of the SDC’s clocks, unless <code>--override-sdc-period</code> names one.</li>
+<li>Define the shared options once, as a <code>clap</code> group that each command includes.</li>
+<li>Removed options stop with an error that names the replacement, for one release.</li>
+</ol>
+<p><strong>Exit:</strong> a test for each removed option’s error, and one that <code>sim</code> and <code>cosim</code> accept the same timing options. The C64’s timing report is unchanged.</p>
+<h2 id="phase-3----sdf-in-cosim"><a class="header" href="#phase-3----sdf-in-cosim">Phase 3 — <code>--sdf</code> in <code>cosim</code></a></h2>
+<ol>
+<li>Accept <code>--sdf</code> with <code>--liberty</code> and <code>--sdc</code> in <code>cosim</code>, through the converter that <code>sim --sdf</code> uses. Convert before the clocks are compared.</li>
+<li>Add <code>--sdc</code> to <code>sim</code> and <code>dump-paths</code> too. Without it, warn that there are no clock arrivals.</li>
+</ol>
+<p>This closes the <a href="#plan--ws3-follow-up-re-add-cosim---sdf-via-opensta-to-ir">follow-up on <code>cosim --sdf</code></a>. Caching the converted file stays in
+<a href="https://github.com/gpu-eda/Jacquard/issues/257">#257</a>.</p>
+<p><strong>Exit:</strong> the MCU SoC gives the same report from <code>--sdf</code> as from a file converted beforehand.</p>
+<h2 id="phase-4--a-generated-reference-page"><a class="header" href="#phase-4--a-generated-reference-page">Phase 4 — a generated reference page</a></h2>
+<ol>
+<li>Give the options headings, such as “Timing”, “Output” and “Peripherals”, which <code>--help</code> shows too.</li>
+<li>Add a hidden command that prints all commands and options as Markdown, from what <code>clap</code> already knows. It needs no new dependency.</li>
+<li>Commit the result as <code>docs/cli-reference.md</code>. Replace the hand-written table in <code>docs/timing-violations.md</code> with a link.</li>
+<li>CI compares the page with the binary’s output, in a job that builds the binary already. It fails with the command that updates the page.</li>
+</ol>
+<p><strong>Exit:</strong> changing an option’s help without updating the page fails CI.</p>
+<p>This phase doesn’t depend on the others. Doing it last avoids documenting options that are about to go.</p>
+<h2 id="not-included-2"><a class="header" href="#not-included-2">Not included</a></h2>
+<ul>
+<li><strong>Options that aren’t about timing,</strong> beyond their headings and the reference page.</li>
+<li><strong><code>--timing-report</code>’s format,</strong> which has its own <a href="#decision-0008--structured-timing-output-as-first-class-deliverable">contract</a>.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="rise-and-fall-timing-then-a-value-check"><a class="header" href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></h1>
