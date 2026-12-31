@@ -8,6 +8,7 @@ use super::plan::{Plan, Ram, SlotIv, StateWord, NONE};
 use crate::aig::{DriverType, AIG};
 use crate::aigpdk::AIGPDK_SRAM_SIZE;
 use crate::flatten::FlattenedScriptV1;
+use crate::sim::violations::changed_bits;
 use std::ops::Range;
 
 /// What a run with X keeps besides the lanes of each slot.
@@ -291,12 +292,13 @@ impl Model {
                 continue;
             }
             let new = gather_bits(&self.state, bits, read_bit);
-            let mut changed = new ^ std::mem::replace(&mut self.watched[w], new);
+            let old = std::mem::replace(&mut self.watched[w], new);
+            let (mut old_x, mut new_x) = (0, 0);
             if let Some(x) = &mut self.x {
-                let new_x = gather_bits(&self.state, bits, read_x);
-                let old_x = std::mem::replace(&mut x.watched[w], new_x);
-                changed = changed & !(old_x & new_x) | old_x ^ new_x;
+                new_x = gather_bits(&self.state, bits, read_x);
+                old_x = std::mem::replace(&mut x.watched[w], new_x);
             }
+            let changed = changed_bits((old, old_x), (new, new_x));
             if changed != 0 {
                 self.changes.push((*word as u32, changed));
             }

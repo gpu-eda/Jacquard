@@ -700,6 +700,8 @@ mod tests {
             words: &words,
             slot,
             xmask: None,
+            first_edge: 0,
+            places: None,
         };
         let mut stats = SimStats::default();
         let mut records: Vec<ViolationRecord> = Vec::new();

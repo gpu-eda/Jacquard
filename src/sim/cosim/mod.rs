@@ -22,6 +22,8 @@ use netlistdb::{Direction, GeneralPinName, NetlistDB};
 
 /// Runtime options for co-simulation.
 pub struct CosimOpts {
+    /// Report setup and hold violations. Needs path timing in the script.
+    pub timing_report: Option<crate::sim::violations::TimingReportConfig>,
     /// Limit number of simulated clock edges. One full clock cycle = 2
     /// edges (posedge + negedge) for single-domain. Matches chipflow's
     /// cxxrtl `num_steps` 1:1.
@@ -3338,6 +3340,7 @@ fn run_cosim_generic<B: CosimBackend>(
     let every_edge_reader = [
         (opts.output_vcd.is_some(), "an output VCD"),
         (opts.stimulus_vcd.is_some(), "a stimulus VCD"),
+        (opts.timing_report.is_some(), "a timing report"),
         (
             !config.effective_signal_streams().is_empty(),
             "a signal stream",
@@ -3659,8 +3662,10 @@ fn run_cosim_generic<B: CosimBackend>(
     }
 
     // Streaming taps also need the per-edge snapshot ring.
-    let vcd_enabled =
-        stimulus_vcd_state.is_some() || output_vcd_state.is_some() || !stream_taps.is_empty();
+    let vcd_enabled = stimulus_vcd_state.is_some()
+        || output_vcd_state.is_some()
+        || !stream_taps.is_empty()
+        || opts.timing_report.is_some();
     if vcd_enabled {
         assert!(skip_plan.is_none(), "a snapshot would miss skipped edges");
         backend.enable_vcd_ring();
@@ -3888,6 +3893,8 @@ fn run_cosim_generic<B: CosimBackend>(
     let mut post_reset_state_snapshot: Option<Vec<u32>> = None;
 
     let mut tick: usize = start_tick;
+    let mut violation_watch = (opts.timing_report.as_ref())
+        .and_then(|report| violation_watch::ViolationWatch::new(script, report, start_tick));
     let mut stop_triggered = false;
     let mut models = models; // re-bind as mutable for the loop
 
@@ -4103,6 +4110,9 @@ fn run_cosim_generic<B: CosimBackend>(
                 let input_state = &slot_base[..state_size];
                 let output_state = &slot_base[state_size..];
                 let edge_tick = tick + edge_in_batch;
+                if let Some(watch) = &mut violation_watch {
+                    watch.on_edge(input_state, output_state);
+                }
                 // Draw on every edge whether or not an output VCD consumes it,
                 // so the streams' positions depend only on the edge count and
                 // a checkpoint taken without a VCD resumes them correctly.
@@ -5144,6 +5154,10 @@ fn run_cosim_generic<B: CosimBackend>(
     // drops at end-of-scope (all backend work has completed). No manual
     // cleanup needed.
 
+    if let Some(watch) = violation_watch {
+        watch.finish(edges_actually_simulated);
+    }
+
     println!();
     if events_passed {
         println!("SIMULATION: PASSED");
@@ -5574,6 +5588,7 @@ mod host_peripherals;
 mod raster_sink;
 mod signal_stream;
 mod stream_socket;
+mod violation_watch;
 
 pub use compiled::run_cosim_compiled;
 pub use edge_skip::EdgeSkipping;
