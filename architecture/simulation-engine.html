@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-46ce1562.js";
+            window.path_to_searchindex_js = "../searchindex-a65d8b7b.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-ae8a9102.js"></script>
@@ -448,6 +448,10 @@ outputs in the state buffer, which the VCD code shares with the GPU backends.</p
 <ul>
 <li><strong>Chunks.</strong> <code>plan.rs</code> orders the gates depth first from the flops and cuts them into chunks of 200.
 A chunk runs only if one of its inputs changed. RAMs and output words are woken the same way.</li>
+<li><strong>Merging.</strong> <code>merge.rs</code> counts how often each chunk runs, and how often its neighbour runs in the same
+step. Once merging would have saved enough work, it joins busy neighbours into chunks of up to 6,000
+gates, and <code>codegen.rs</code> compiles the design again. This happens at most once in a run. Quiet chunks stay
+small, so that they can still be skipped.</li>
 <li><strong>Clock domains.</strong> An enable shared by 64 or more flops only decides when they update. It wakes no
 logic, so an idle clock edge is cheap.</li>
 <li><strong>Code.</strong> <code>codegen.rs</code> compiles each chunk with Cranelift, in parallel. <code>plan.rs</code> knows nothing about
