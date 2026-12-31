@@ -466,35 +466,6 @@ impl TestbenchConfig {
         }
     }
 
-    /// The period of every clock. An error if one period doesn't describe them all.
-    pub fn one_clock_period(&self) -> Result<u64, String> {
-        let clocks = self.effective_clocks();
-        let name = |c: &ClockConfig| c.name.clone().unwrap_or("unnamed".to_string());
-        let first = clocks.first().ok_or("there are no clocks")?;
-        for clock in &clocks {
-            let names = || format!("clocks {} and {}", name(first), name(clock));
-            if clock.is_derived() {
-                return Err(format!(
-                    "clock {} is derived from another, and slacks can only use one clock so far",
-                    name(clock)
-                ));
-            }
-            if clock.period_ps() != first.period_ps() {
-                return Err(format!(
-                    "{} have different periods, and slacks can only use one so far",
-                    names()
-                ));
-            }
-            if clock.phase_offset_ps != first.phase_offset_ps {
-                return Err(format!(
-                    "{} have different phases, and slacks can't allow for that yet",
-                    names()
-                ));
-            }
-        }
-        Ok(first.period_ps())
-    }
-
     /// Return the effective UART configurations (ADR 0013).
     ///
     /// Merges legacy singular `uart` (prepended) with the plural `uarts`
@@ -1110,22 +1081,6 @@ mod tests {
         let mut list = config(r#", "clocks": [{"gpio": 0, "period_ps": 7}]"#);
         assert!(list.set_clock_period(5).is_err());
         assert!(list.set_clock_period(7).is_ok());
-    }
-
-    #[test]
-    fn one_clock_period_refuses_clocks_that_differ() {
-        let period = |json: &str| config(json).one_clock_period();
-        assert_eq!(period(""), Ok(40_000));
-        assert_eq!(period(r#", "clocks": [{"gpio": 0}]"#), Ok(40_000));
-        let two = |second: &str| {
-            period(&format!(
-                r#", "clocks": [{{"gpio": 0}}, {{"gpio": 2, {second}}}]"#
-            ))
-        };
-        assert_eq!(two(r#""period_ps": 40000"#), Ok(40_000));
-        assert!(two(r#""period_ps": 20000"#).is_err());
-        assert!(two(r#""phase_offset_ps": 5000"#).is_err());
-        assert!(two(r#""net": "q", "derived_from": "sys", "divide_by": 2"#).is_err());
     }
 
     fn uart(name: Option<&str>, tx: usize) -> UartConfig {

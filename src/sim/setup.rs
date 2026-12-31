@@ -11,7 +11,7 @@ use crate::aigpdk::AIGPDKLeafPins;
 use crate::cell_library::{ChainedPinProvider, RuntimeCellLibrary};
 use crate::display::extract_display_info_from_json;
 use crate::flatten::FlattenedScriptV1;
-use crate::path_timing::PathTiming;
+use crate::path_timing::{Clocking, PathTiming};
 use crate::pdk::{detect_library_from_file, CellLibrary};
 use crate::pe::{process_partitions, Partition};
 use crate::repcut::RCHyperGraph;
@@ -99,6 +99,9 @@ pub struct DesignArgs {
     /// `AIG::derived_clocks`). Empty = no derived clocks (every non-cosim path
     /// and any cosim without them).
     pub derived_clock_nets: Vec<String>,
+    /// Says which clocks the slacks from `timing_ir` are for. Without it they're all for
+    /// `clock_period_ps`.
+    pub testbench: Option<crate::testbench::TestbenchConfig>,
 }
 
 /// Result of loading a design: everything needed for simulation.
@@ -589,12 +592,16 @@ fn load_timing(
 ) {
     // Load timing IR if provided (preferred path, per docs/architecture/decisions/0006-sdf-preprocessing-model.md).
     if let Some(ref ir_path) = args.timing_ir {
+        let clocking = match &args.testbench {
+            Some(config) => super::clocking::from_config(aig, netlistdb, config),
+            None => clock_period_or_default(args.clock_period_ps).into(),
+        };
         load_timing_ir(
             script,
             aig,
             netlistdb,
             ir_path,
-            args.clock_period_ps,
+            clocking,
             args.liberty.as_deref(),
             args.timing_corner.as_deref(),
             args.cell_descriptor.as_deref(),
@@ -772,7 +779,7 @@ pub fn load_timing_ir(
     aig: &AIG,
     netlistdb: &NetlistDB,
     ir_path: &Path,
-    clock_period_ps: Option<u64>,
+    clocking: Clocking,
     liberty_fallback_path: Option<&Path>,
     corner_name: Option<&str>,
     cell_descriptor: Option<&Path>,
@@ -780,11 +787,10 @@ pub fn load_timing_ir(
     l4_corner: Option<&str>,
     debug: bool,
 ) {
-    let clock_ps = clock_period_or_default(clock_period_ps);
     clilog::info!(
         "Loading timing IR: {:?} (clock_period={}ps)",
         ir_path,
-        clock_ps
+        clocking.main_period_ps()
     );
 
     let ir_file = match crate::sim::timing_ir_loader::TimingIrFile::from_path(ir_path) {
@@ -802,7 +808,7 @@ pub fn load_timing_ir(
         aig,
         netlistdb,
         &ir_file,
-        clock_ps,
+        clocking,
         liberty_fallback_path,
         corner_name,
         cell_descriptor,
@@ -842,7 +848,7 @@ fn apply_timing_ir(
     aig: &AIG,
     netlistdb: &NetlistDB,
     ir_file: &crate::sim::timing_ir_loader::TimingIrFile,
-    clock_ps: u64,
+    clocking: impl Into<Clocking>,
     liberty_fallback_path: Option<&Path>,
     corner_name: Option<&str>,
     cell_descriptor: Option<&Path>,
@@ -869,7 +875,7 @@ fn apply_timing_ir(
         netlistdb,
         &script.input_map,
         &ir,
-        clock_ps,
+        clocking,
         corner_index,
         liberty_fallback.as_ref(),
         debug,
