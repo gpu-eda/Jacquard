@@ -1,6 +1,6 @@
 # Decision 0034 — CPU threads each own part of the state
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Current architecture:** [Simulation engine](../simulation-engine.md).
 
