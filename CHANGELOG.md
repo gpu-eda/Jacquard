@@ -25,6 +25,10 @@ the public contracts in `docs/release-process.md` follow stricter rules).
   two edges, has the time between those edges. Paths between unrelated clocks aren't checked.
 - **Divided clocks are found in the netlist.** A clock that a flop makes no longer has to be in the config's `clocks`, and
   `sim` accepts designs with one. A clock made by a mux or other logic still needs an entry.
+- **`cosim` compares its clocks with the SDC's.** `opensta-to-ir` records the SDC's clocks in the timing file (schema 0.4.0).
+  `cosim` takes periods from there if the config has none, and stops if the two differ. To differ on purpose, use `overrides_sdc` in
+  the clock's config entry, or `--override-sdc-period`. Overrides are listed in the log and in the timing report, whose schema is now
+  1.5.0. Hold isn't checked on a clock that the SDC doesn't propagate. See Decision 0037.
 - **Video frames from cosim.** `raster_sinks` in `sim_config.json` assembles frames from a
   design's pixel strobe, sync and data nets on the GPU. Each frame goes to a UNIX socket, a
   log of checksums, or both, and `scripts/raster_view.py` shows them live. Unlike a signal
@@ -124,6 +128,9 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Changed
 
+- **Clock periods have no defaults.** `sim` used 25,000 ps for timing checks, `cosim` 40,000 ps, and `dump-paths`, `timing_analysis`
+  and `--timing-clock-period` 1,000 ps. Without a period, results looked real but weren't. Each now stops and says how to give one. `sim`
+  without timing doesn't need one.
 - **`sim --timing-report` and `--timing-summary` need a source of delays.** Without one, `sim` now stops with an
   error, as it does for `--timed`. Before, it wrote an empty report on Metal, and none on CUDA or HIP.
 - **`jacquard sim` is faster on Metal.** Up to 8 cycles are now in flight at once, so the CPU and GPU no

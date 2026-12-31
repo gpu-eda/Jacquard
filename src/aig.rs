@@ -344,6 +344,9 @@ pub struct AIG {
     /// The clock edge behind each flop's and RAM's clock pin. The enables only have the
     /// parent's edge for a clock that a flop divides.
     pub clock_edges: IndexMap<usize, ClockEdge>,
+    /// For every pin between a clock's source and the clock pins that use it, the pin that
+    /// [`ClockEdge::source`] has. An SDC can define a clock on any of them.
+    pub clock_path_sources: IndexMap<usize, usize>,
 }
 
 impl Default for AIG {
@@ -374,6 +377,7 @@ impl Default for AIG {
             scheduled_clocks: IndexSet::new(),
             declared_dividers: IndexMap::new(),
             clock_edges: IndexMap::new(),
+            clock_path_sources: IndexMap::new(),
         }
     }
 }
@@ -1056,6 +1060,13 @@ impl AIG {
                 let falling = is_negedge;
                 let edge = ClockEdge { source, falling };
                 aig.clock_edges.insert(start_pinid, edge);
+                for &(pin, _) in &path {
+                    // From a pin that's known, the rest of the path is too.
+                    if aig.clock_path_sources.insert(pin, source).is_some() {
+                        break;
+                    }
+                }
+                aig.clock_path_sources.insert(source, source);
             };
 
             if netlistdb.pindirect[pinid] == Direction::I {

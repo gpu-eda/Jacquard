@@ -307,7 +307,7 @@ that flop updates from 0 to 1, and falls when it updates from 1 to 0, so its flo
 [Decision 0037](decisions/0037-clocks-from-the-design-and-sdc.md)). The log lists each one with its flop and period.
 
 The period only matters for timing reports. A flop that only inverts itself divides by 2. For any other, reports use 2 parent
-periods, the least it can be, unless the config gives the ratio:
+periods, the least it can be, unless the timing file's SDC or the config gives the ratio:
 
 ```json
 { "net": "core.clkdiv", "derived_from": "clk", "divide_by": 4, "name": "clkdiv" }
@@ -315,6 +315,13 @@ periods, the least it can be, unless the config gives the ratio:
 
 A clock that other logic makes, such as a mux or a ÷3 from two flops, has to have such an entry, or the design doesn't load. The
 scheduler then drives it, and cosim warns that its phase may not match the design's.
+
+### Clocks and the SDC
+
+Every clock from outside needs a period, from the config, `--clock-period` or the SDC. There is no default. With a timing file,
+`clocking::settle` (`src/sim/clocking.rs`) fills in the periods that the config lacks and compares the rest, right after the netlist loads. A
+difference stops the run unless the user [overrides it](../timing-violations.md#clocks-that-differ-from-the-sdc). An SDC can define a clock
+on any pin of its path, such as a pad's output, so the AIG keeps the source that each of those pins leads to (`AIG::clock_path_sources`).
 
 ## Constraints
 

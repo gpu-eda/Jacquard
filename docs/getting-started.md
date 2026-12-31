@@ -130,7 +130,7 @@ circuit is `4 DFFs → nand2/nor2/and2/inv cone → DFF`, computing
 inverters = identity) is a cleaner "output tracks input, delayed two cycles"
 check if you want one.
 
-> Add `--sdf logic_cone.sdf --sdf-corner typ` to layer Liberty cell delays on
+> Add `--sdf logic_cone.sdf --liberty <sky130 .lib> --clock-period 10000` to layer Liberty cell delays on
 > top — that moves you from functional to **timing-aware** simulation, covered
 > in [Timing Simulation](timing-simulation.md).
 

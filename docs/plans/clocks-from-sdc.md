@@ -58,6 +58,25 @@ matches the Icarus reference, but its timing reports still use one period, so it
 - A test for each difference in the decision shows that it stops the run. So do an override with an old SDC value, and one that isn't needed.
 - The MCU SoC with an SDC that doesn't propagate its clock gives no false hold reports, and says why.
 
+**Measured (2026-12-31):**
+
+- **C64,** 200,000 edges at the slowest corner, with only its pad clock in the config and no period: the output VCD and all 1,162 reports are the same.
+- **Each difference** in the decision has a unit test that it stops the run. So do an old override and one that isn't needed. On the C64, `--clock-period
+  12500` stops the run, and `--override-sdc-period 15625` lets it go on and shows in the report.
+- **MCU SoC,** with an SDC that doesn't propagate its clock: no hold reports, and the log says why. It had none before either, so this shows
+  little. `tests/clock_edge_slack` has one hold failure when its clocks are propagated. When they aren't, no flop's hold is checked.
+- **The check found a difference in our own files.** The MCU SoC's config runs at 40 ns, and the SDC of the OpenSTA comparison has 25 ns. CI
+  doesn't combine them.
+
+**Where it departed from the plan:**
+
+- **There are no default periods** (Rob, 2026-12-31), in `cosim`, `sim`, `dump-paths` or `timing_analysis`.
+- **`sim` takes its period from the SDC** if all of its clocks share one. It only warns about a difference.
+- **A clock that neither the config nor the SDC has** doesn't stop the run, because there's nothing to compare. Paths on it aren't checked, as before.
+- **Divided clocks are compared by their ratio to the SDC's parent clock.** Comparing periods refused correct designs whose period isn't a whole
+  number of picoseconds, and clocks divided from an overridden one.
+- **A timing file made without an SDC** has no clocks to compare, so it only warns, and hold isn't checked.
+
 ## Not included
 
 - **`sim`.** It could use the same clocks, by matching them to the VCD's inputs. That's worth its own plan.

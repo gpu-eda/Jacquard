@@ -27,7 +27,8 @@ use serde::{Deserialize, Serialize};
 ///         several failing flops has several rows, told apart by `site`.
 /// 1.4.0 — additive: `stats.setup_ruled_out` and `stats.hold_ruled_out`. The
 ///         other counts and lists leave those reports out (Decision 0033).
-pub const SCHEMA_VERSION: &str = "1.4.0";
+/// 1.5.0 — additive: `metadata.clock_overrides` (Decision 0037).
+pub const SCHEMA_VERSION: &str = "1.5.0";
 
 /// One setup or hold violation at one flop. `site` names the flop, and `word_id`
 /// is the state word that holds its value.
@@ -59,6 +60,18 @@ pub struct RunMetadata {
     pub clock_period_ps: u64,
     pub cycles_run: u32,
     pub jacquard_version: String,
+    /// Clocks that the user made differ from the timing file's SDC (Decision 0037).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clock_overrides: Vec<ClockOverride>,
+}
+
+/// A clock that ran with something else than what the SDC says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClockOverride {
+    pub clock: String,
+    /// `None` if the SDC doesn't define the clock.
+    pub sdc_period_ps: Option<u64>,
+    pub period_ps: u64,
 }
 
 /// Aggregate counters mirroring `SimStats` violation-related fields,
@@ -506,6 +519,7 @@ mod tests {
     fn empty_report_serializes_with_schema_version() {
         let r = TimingReport::new(RunMetadata {
             jacquard_version: "0.1.0".into(),
+            clock_overrides: Vec::new(),
             clock_period_ps: 1000,
             ..Default::default()
         });
@@ -521,6 +535,7 @@ mod tests {
         let mut b = ReportBuilder::new(
             RunMetadata {
                 jacquard_version: "0.1.0".into(),
+                clock_overrides: Vec::new(),
                 clock_period_ps: 1000,
                 ..Default::default()
             },
@@ -552,6 +567,7 @@ mod tests {
         let mut b = ReportBuilder::new(
             RunMetadata {
                 jacquard_version: "0.1.0".into(),
+                clock_overrides: Vec::new(),
                 clock_period_ps: 1000,
                 ..Default::default()
             },
@@ -644,6 +660,7 @@ mod tests {
         let path = dir.path().join("nested/sub/report.json");
         let r = TimingReport::new(RunMetadata {
             jacquard_version: "0.1.0".into(),
+            clock_overrides: Vec::new(),
             clock_period_ps: 1000,
             ..Default::default()
         });
@@ -745,6 +762,7 @@ mod tests {
                 clock_period_ps: 1000,
                 cycles_run: 0,
                 jacquard_version: "0.1.0".into(),
+                clock_overrides: Vec::new(),
             },
             5,
             None,
@@ -778,6 +796,7 @@ mod tests {
         let report = TimingReport::new(RunMetadata {
             design: Some("clean.gv".into()),
             jacquard_version: "0.1.0".into(),
+            clock_overrides: Vec::new(),
             clock_period_ps: 1000,
             cycles_run: 100,
             ..Default::default()

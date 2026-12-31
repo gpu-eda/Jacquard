@@ -26,7 +26,7 @@ use super::CosimBackend;
 use crate::aig::{DriverType, RAMBlock, AIG, DFF};
 use crate::flatten::FlattenedScriptV1;
 use crate::sim::models::PeripheralModel;
-use crate::testbench::TestbenchConfig;
+use crate::testbench::{ClockConfig, TestbenchConfig};
 
 /// Version of the on-disk layout. Bump on any change to the manifest schema
 /// or to the meaning of a blob.
@@ -921,7 +921,13 @@ pub(super) fn config_hash(
         }
     }
     for clk in config.effective_clocks() {
-        h.str(&format!("{clk:?}"));
+        // What it overrides in the SDC doesn't change the simulation. Leaving it out also
+        // keeps the hash of checkpoints from before the field.
+        let of_checkpoint = ClockConfig {
+            overrides_sdc: None,
+            ..clk
+        };
+        h.str(&format!("{of_checkpoint:?}").replace(", overrides_sdc: None", ""));
     }
     for (name, tx, rx, cpb) in uart_configs {
         h.str(name);

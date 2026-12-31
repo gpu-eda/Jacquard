@@ -115,7 +115,7 @@ fn usage_error(message: std::fmt::Arguments) -> ! {
 #[derive(clap::Args)]
 struct TimingReportArgs {
     /// Write a structured JSON timing report to <PATH> at end of run. `cosim` needs
-    /// `--timing-ir` for it, and clocks that all have the same period.
+    /// `--timing-ir` for it.
     /// Schema documented in `src/timing_report.rs` and ADR 0008.
     #[clap(long)]
     timing_report: Option<PathBuf>,
@@ -163,6 +163,7 @@ impl TimingReportArgs {
                 clock_period_ps,
                 cycles_run: 0,
                 jacquard_version: env!("CARGO_PKG_VERSION").to_string(),
+                clock_overrides: Vec::new(),
             },
         }
     }
@@ -292,7 +293,8 @@ struct SimArgs {
     xprop: bool,
 
     /// Clock period in picoseconds for setup checks during simulation, with
-    /// --timing-ir, --sdf, --liberty or --timed. Defaults to 25000.
+    /// --timing-ir, --sdf, --liberty or --timed. It can only be left out if the --timing-ir
+    /// file has clocks that share one period.
     #[clap(long)]
     clock_period: Option<u64>,
 
@@ -300,9 +302,10 @@ struct SimArgs {
     #[clap(long)]
     enable_timing: bool,
 
-    /// Clock period in picoseconds for timing analysis.
-    #[clap(long, default_value = "1000")]
-    timing_clock_period: u64,
+    /// Clock period in picoseconds for the summary of --enable-timing, if it isn't the one
+    /// that --clock-period or the --timing-ir file gives.
+    #[clap(long)]
+    timing_clock_period: Option<u64>,
 
     /// Report all timing violations (not just summary).
     #[clap(long)]
@@ -387,10 +390,22 @@ struct CosimArgs {
     #[clap(long)]
     flash_verbose: bool,
 
-    /// Clock period in picoseconds, instead of the config's `clock_period_ps`. Doesn't
-    /// change the clocks of a `clocks` list.
+    /// Clock period in picoseconds, instead of the config's `clock_period_ps`. With a `clocks`
+    /// list, one of its clocks has to have this period, or the first has to have none. The
+    /// period comes from the `--timing-ir` file if neither gives it.
     #[clap(long)]
     clock_period: Option<u64>,
+
+    /// Allow `--clock-period` to differ from the clocks in the `--timing-ir` file. Give the
+    /// period in picoseconds that the file's SDC has, so that a later change of the SDC still
+    /// stops the run.
+    #[clap(
+        long,
+        value_name = "SDC_PERIOD",
+        requires = "clock_period",
+        requires = "timing_ir"
+    )]
+    override_sdc_period: Option<u64>,
 
     /// Verify GPU results against CPU baseline.
     #[clap(long)]
@@ -613,9 +628,10 @@ struct DumpPathsArgs {
     #[clap(long)]
     liberty: Option<PathBuf>,
 
-    /// Clock period in picoseconds for timing analysis.
-    #[clap(long, default_value = "1000")]
-    clock_period: u64,
+    /// Clock period in picoseconds for timing analysis. It can only be left out if the
+    /// --timing-ir file has clocks that share one period.
+    #[clap(long)]
+    clock_period: Option<u64>,
 
     /// Path to SDF file for per-instance back-annotated delays.
     #[clap(long, conflicts_with = "timing_ir")]
@@ -770,7 +786,10 @@ fn cmd_sim(args: SimArgs) {
         sdf: args.sdf.clone(),
         sdf_corner: args.sdf_corner.clone(),
         sdf_debug: args.sdf_debug,
-        clock_period_ps: args.clock_period,
+        // Checks that --enable-timing's delays bring with them have its period.
+        clock_period_ps: args
+            .clock_period
+            .or(args.timing_clock_period.filter(|_| args.enable_timing)),
         xprop: args.xprop,
         xprop_undriven_inputs: false,
         liberty: args.liberty.clone(),
@@ -811,6 +830,11 @@ fn cmd_sim(args: SimArgs) {
             );
             std::process::exit(1);
         }
+    }
+    let has_period = design_args.clock_period_ps.is_some() || design.script.path_timing.is_some();
+    if args.enable_timing && !has_period {
+        eprintln!("Error: --enable-timing needs --clock-period <ps>");
+        std::process::exit(1);
     }
 
     // Parse input VCD. These are user-supplied paths and user-authored files, so
@@ -947,7 +971,7 @@ fn cmd_sim(args: SimArgs) {
     if on_cpu {
         let states = sim_cpu(&design, input_states, num_cycles, &report_cfg);
         if args.enable_timing {
-            run_timing_analysis(&mut design.aig, &design.netlistdb, &args);
+            run_timing_analysis(&mut design.aig, &design.netlistdb, &args, period);
         }
         write_output(&design.script, &states);
         return;
@@ -997,7 +1021,7 @@ fn cmd_sim(args: SimArgs) {
     // Post-simulation timing analysis
     #[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
     if args.enable_timing {
-        run_timing_analysis(&mut design.aig, &design.netlistdb, &args);
+        run_timing_analysis(&mut design.aig, &design.netlistdb, &args, period);
     }
 
     #[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
@@ -1819,6 +1843,7 @@ fn run_timing_analysis(
     aig: &mut jacquard::aig::AIG,
     netlistdb: &netlistdb::NetlistDB,
     args: &SimArgs,
+    checked_period_ps: u64,
 ) {
     clilog::info!("Running timing analysis...");
     let timer_timing = clilog::stimer!("timing_analysis");
@@ -1840,22 +1865,24 @@ fn run_timing_analysis(
     clilog::info!("Loaded Liberty library: {}", lib.name);
 
     aig.load_timing_library(&lib);
-    aig.clock_period_ps = args.timing_clock_period;
+    let clock_period_ps =
+        (args.timing_clock_period.or(args.clock_period)).unwrap_or(checked_period_ps);
+    aig.clock_period_ps = clock_period_ps;
 
     let report = aig.compute_timing();
     println!();
     println!("{}", report);
     println!(
         "Clock period: {} ps ({:.3} ns)",
-        args.timing_clock_period,
-        args.timing_clock_period as f64 / 1000.0
+        clock_period_ps,
+        clock_period_ps as f64 / 1000.0
     );
     println!();
 
     println!("=== Critical Paths (Top 5) ===");
     let critical_paths = aig.get_critical_paths(5);
     for (i, (endpoint, arrival)) in critical_paths.iter().enumerate() {
-        let slack = args.timing_clock_period as i64 - *arrival as i64;
+        let slack = clock_period_ps as i64 - *arrival as i64;
         println!(
             "#{}: endpoint aigpin {} arrival={} ps, slack={} ps",
             i + 1,
@@ -1915,7 +1942,7 @@ fn cmd_dump_paths(args: DumpPathsArgs) {
         sdf: args.sdf.clone(),
         sdf_corner: args.sdf_corner.clone(),
         sdf_debug: false,
-        clock_period_ps: Some(args.clock_period),
+        clock_period_ps: args.clock_period,
         xprop: false,
         xprop_undriven_inputs: false,
         liberty: args.liberty.clone(),
@@ -1950,9 +1977,16 @@ fn cmd_dump_paths(args: DumpPathsArgs) {
     );
     clilog::info!("Loaded Liberty library: {}", lib.name);
 
+    // `load_design` stops if a source of delays comes without a period.
+    let from_timing = || Some(design.script.path_timing.as_ref()?.clock_period_ps);
+    let Some(clock_period_ps) = args.clock_period.or_else(from_timing) else {
+        eprintln!("Error: dump-paths needs --clock-period <ps>");
+        std::process::exit(1);
+    };
+
     let aig = &mut design.aig;
     aig.load_timing_library(&lib);
-    aig.clock_period_ps = args.clock_period;
+    aig.clock_period_ps = clock_period_ps;
 
     clilog::info!("Computing timing analysis...");
     let timer_timing = clilog::stimer!("compute_timing");
@@ -2110,7 +2144,7 @@ fn cmd_cosim(args: CosimArgs) {
         let mut config: TestbenchConfig =
             serde_json::from_reader(reader).expect("Failed to parse config JSON");
         if let Some(period) = args.clock_period {
-            if let Err(e) = config.set_clock_period(period) {
+            if let Err(e) = config.set_clock_period(period, args.override_sdc_period) {
                 eprintln!("Error: --clock-period: {e}");
                 std::process::exit(1);
             }
@@ -2190,7 +2224,7 @@ fn cmd_cosim(args: CosimArgs) {
             sdf: None,
             sdf_corner: "typ".to_string(),
             sdf_debug: false,
-            clock_period_ps: Some(config.system_clock_period_ps()),
+            clock_period_ps: None,
             xprop: args.xprop,
             xprop_undriven_inputs: args.xprop,
             liberty: None,
@@ -2216,6 +2250,10 @@ fn cmd_cosim(args: CosimArgs) {
             setup::load_design(&design_args)
         };
 
+        // Its clocks now all have a period.
+        let config = design.testbench.take().expect("cosim has a config");
+        let clock_overrides = std::mem::take(&mut design.clock_overrides);
+
         let timing_report = args.report.requested().then(|| {
             let refuse = |why: &str| -> ! {
                 eprintln!("Error: --timing-report and --timing-summary {why}");
@@ -2228,7 +2266,10 @@ fn cmd_cosim(args: CosimArgs) {
                 refuse("don't work with --gpu-profile");
             }
             let (source, period_ps) = (args.timing_ir.as_deref(), timing.clock_period_ps);
-            (args.report).config(&args.netlist_verilog, &args.config, source, period_ps)
+            let mut report =
+                (args.report).config(&args.netlist_verilog, &args.config, source, period_ps);
+            report.metadata.clock_overrides = clock_overrides;
+            report
         });
 
         let opts = CosimOpts {
