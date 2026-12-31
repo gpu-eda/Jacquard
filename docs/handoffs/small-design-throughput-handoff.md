@@ -27,8 +27,24 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 2. Watch whether HIP jobs still fail after #310. If they do, #287 isn't solved.
 3. **[#247](https://github.com/gpu-eda/Jacquard/issues/247), timing reports in `cosim`.** Rob approved the
    [plan](../plans/cosim-timing-reports.md) and Decisions 0035 and 0036 on 2026-12-31. Phase 1 comes first.
+   The code is in progress on `feat/cosim-timing-reports`, on top of `docs/cosim-timing-plan`. The design is below.
 4. #312, the same for `sim`, waits for Phase 1's cost.
 5. Then Phase 4, starting with a profile of `sha256`, and Phase 5, threads.
+
+**How Phase 1 of #247 works:**
+
+- `src/sim/violations.rs` has `TimingReportConfig` and `Violations`, moved out of the CLI so that `sim` and `cosim` share them.
+- `src/sim/cosim/violation_watch.rs` has `ViolationWatch`. `on_edge` takes the state before and after each edge from
+  `vcd_snapshot`. An edge is checked when the next one arrives, because the hold check needs the inputs that the next edge sees.
+  So batches don't matter. `finish` checks the last edge.
+- Its history has only the words that reports read (`PathTiming::report_bits`). `States::places` maps a state word to its
+  place there, and `States::first_edge` says where the history starts. It goes back to the second-last rise of each clock, up to
+  65,536 edges.
+- `TestbenchConfig::one_clock_period` refuses derived clocks and different periods until Phase 2.
+- `CompiledBackend` copies its flops into the snapshots with `write_watched`.
+- Still to do: unit tests for the history (dropping old edges must not change a report), a CI check of `multi_mem` on every
+  backend against the CPU's, the exit checks in the plan (batches of 1, the MCU SoC at 25 and 15 ns, the cost), docs and CHANGELOG,
+  then the two reviews.
 
 **Timing on the CPU backend** is described in `docs/architecture/simulation-engine.md`, with its results in the plan. It can
 still differ from the GPU in three ways:
