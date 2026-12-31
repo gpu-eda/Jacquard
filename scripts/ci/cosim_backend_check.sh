@@ -73,7 +73,7 @@ for x in "" --xprop; do
       echo "ERROR: cosim failed with a timing report and --backend $backend"
       exit 1
     }
-    jq -S '.stats, ([.violations[] | del(.word_id) | .site |= split("[")[0]] | sort)' \
+    jq -S '.stats, ([.violations[] | del(.word_id) | .site |= sub("\\[bit .*"; "")] | sort)' \
       "$OUT/report.json" > "$OUT/$backend.report"
   done
   cmp "$OUT/gpu.report" "$OUT/cpu.report" || {

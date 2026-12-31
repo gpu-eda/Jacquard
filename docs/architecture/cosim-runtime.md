@@ -93,7 +93,7 @@ backend then records both copies after each edge, for one batch at a time ([ring
 `violation_watch.rs` finds setup and hold violations on the host, from those copies, in the same way for every backend
 ([Decision 0035](decisions/0035-cosim-violations-on-the-host.md)). The kernels get no timing data. The value check looks back two
 rising edges of a flop's clock, so the watch keeps a history of its own. That has only the words that reports read, and goes back
-only as far as some clock needs, at most 65,536 edges. An edge is checked once the next one has run, because only then
+only as far as some clock needs, at most 65,536 edges or 256 MB. An edge is checked once the next one has run, because only then
 are the inputs that follow it known. So a report doesn't depend on how the run is divided into batches.
 
 ## Batch dispatch

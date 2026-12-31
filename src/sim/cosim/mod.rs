@@ -32,7 +32,6 @@ pub struct CosimOpts {
     pub flash_verbose: bool,
     pub check_with_cpu: bool,
     pub gpu_profile: bool,
-    pub clock_period: Option<u64>,
     /// Path to write stimulus VCD (all primary inputs driven by cosim).
     pub stimulus_vcd: Option<std::path::PathBuf>,
     /// Path to write the output VCD (chip outputs + traced nets). Timed
@@ -2312,6 +2311,10 @@ trait CosimBackend {
     /// slot 0 each `run_edges`.)
     fn vcd_snapshot(&self, edge_in_batch: usize) -> &[u32];
 
+    /// Have the snapshots hold the flops that timing reports read, for a backend that keeps
+    /// them elsewhere. The output half only needs them on the last edge of a batch.
+    fn record_flops(&mut self) {}
+
     // ── Peripheral output decode (ADR 0017, Layer 3) ──────────────────────
     //
     // Output decode is backend-internal: the GPU mirrors run the FSMs as
@@ -2670,8 +2673,7 @@ fn run_cosim_generic<B: CosimBackend>(
         fl
     });
 
-    // CLI --clock-period overrides config file clock_period_ps; default 1000ps (1GHz) if neither set
-    let clock_period_ps = opts.clock_period.or(config.clock_period_ps).unwrap_or(1000);
+    let clock_period_ps = config.system_clock_period_ps();
     let clock_hz = 1_000_000_000_000u64 / clock_period_ps;
     let effective_uarts = config.effective_uarts();
     assert!(
@@ -2775,7 +2777,7 @@ fn run_cosim_generic<B: CosimBackend>(
                 .position(|d| d.clock_gpio == Some(gpio));
             if let Some(di) = domain_idx {
                 Some(ClockDomainTiming {
-                    half_period_ps: clk_cfg.period_ps.unwrap_or(40000) / 2,
+                    half_period_ps: clk_cfg.period_ps() / 2,
                     phase_offset_ps: clk_cfg.phase_offset_ps,
                     domain_index: di,
                 })
@@ -3669,6 +3671,9 @@ fn run_cosim_generic<B: CosimBackend>(
     if vcd_enabled {
         assert!(skip_plan.is_none(), "a snapshot would miss skipped edges");
         backend.enable_vcd_ring();
+        if opts.timing_report.is_some() {
+            backend.record_flops();
+        }
     }
 
     // ── DFF state dump setup (optional) ────────────────────────────────────
@@ -4111,7 +4116,10 @@ fn run_cosim_generic<B: CosimBackend>(
                 let output_state = &slot_base[state_size..];
                 let edge_tick = tick + edge_in_batch;
                 if let Some(watch) = &mut violation_watch {
-                    watch.on_edge(input_state, output_state);
+                    watch.on_edge(input_state);
+                    if edge_in_batch + 1 == batch {
+                        watch.end_batch(output_state);
+                    }
                 }
                 // Draw on every edge whether or not an output VCD consumes it,
                 // so the streams' positions depend only on the edge count and
@@ -4926,6 +4934,11 @@ fn run_cosim_generic<B: CosimBackend>(
         }
     }
 
+    // Before anything that can stop the program.
+    if let Some(watch) = violation_watch {
+        watch.finish(tick - start_tick);
+    }
+
     // ── Check GPU flash state for errors ─────────────────────────────────
 
     let last_error_cmd = backend.flash_debug_snapshot().last_error_cmd;
@@ -4940,7 +4953,7 @@ fn run_cosim_generic<B: CosimBackend>(
 
     println!();
     println!("=== GPU Simulation Results ===");
-    let edges_actually_simulated = (if stop_triggered { tick } else { max_edges }) - start_tick;
+    let edges_actually_simulated = tick - start_tick;
     if stop_triggered {
         println!(
             "Edges simulated: {} (stopped early via input.json `stop`)",
@@ -5153,10 +5166,6 @@ fn run_cosim_generic<B: CosimBackend>(
     // Backend resources (e.g. the Metal event buffer) freed when `backend`
     // drops at end-of-scope (all backend work has completed). No manual
     // cleanup needed.
-
-    if let Some(watch) = violation_watch {
-        watch.finish(edges_actually_simulated);
-    }
 
     println!();
     if events_passed {

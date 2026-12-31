@@ -320,7 +320,14 @@ pub struct ClockConfig {
     pub divide_by: Option<u32>,
 }
 
+/// The period of a clock whose config has none.
+const DEFAULT_CLOCK_PERIOD_PS: u64 = 40_000;
+
 impl ClockConfig {
+    pub fn period_ps(&self) -> u64 {
+        self.period_ps.unwrap_or(DEFAULT_CLOCK_PERIOD_PS)
+    }
+
     /// True if this is a derived (on-die divided) clock declared by net name.
     pub fn is_derived(&self) -> bool {
         self.net.is_some()
@@ -413,6 +420,30 @@ pub struct TestbenchConfig {
 }
 
 impl TestbenchConfig {
+    /// The period of the design's main clock, which times the reset, the UARTs and, without a
+    /// `clocks` list, the clock itself.
+    pub fn system_clock_period_ps(&self) -> u64 {
+        let first_clock = || self.clocks.as_ref()?.first().map(ClockConfig::period_ps);
+        self.clock_period_ps
+            .or_else(|| self.timing.as_ref().map(|t| t.clock_period_ps))
+            .or_else(first_clock)
+            .unwrap_or(DEFAULT_CLOCK_PERIOD_PS)
+    }
+
+    /// Use `period_ps` as the main clock's period. A `clocks` list has its own periods, so
+    /// one of them has to be the same.
+    pub fn set_clock_period(&mut self, period_ps: u64) -> Result<(), String> {
+        if let Some(clocks) = &self.clocks {
+            if clocks.iter().all(|c| c.period_ps() != period_ps) {
+                return Err(format!(
+                    "no clock in `clocks` has a period of {period_ps} ps"
+                ));
+            }
+        }
+        self.clock_period_ps = Some(period_ps);
+        Ok(())
+    }
+
     /// Return the effective clock configurations.
     ///
     /// If `clocks` is set, returns it directly. Otherwise synthesizes a
@@ -424,7 +455,7 @@ impl TestbenchConfig {
         } else {
             vec![ClockConfig {
                 gpio: Some(self.clock_gpio),
-                period_ps: Some(self.clock_period_ps.unwrap_or(40000)),
+                period_ps: Some(self.system_clock_period_ps()),
                 phase_offset_ps: 0,
                 name: Some("sys_clk".to_string()),
                 jitter_ps: 0,
@@ -435,24 +466,33 @@ impl TestbenchConfig {
         }
     }
 
-    /// The period that all clocks share. If they differ, says how.
-    pub fn one_clock_period(&self) -> Result<Option<u64>, String> {
+    /// The period of every clock. An error if one period doesn't describe them all.
+    pub fn one_clock_period(&self) -> Result<u64, String> {
         let clocks = self.effective_clocks();
         let name = |c: &ClockConfig| c.name.clone().unwrap_or("unnamed".to_string());
-        if let Some(clock) = clocks.iter().find(|c| c.is_derived()) {
-            return Err(format!(
-                "clock {} is derived from another, and slacks can only use one period so far",
-                name(clock)
-            ));
+        let first = clocks.first().ok_or("there are no clocks")?;
+        for clock in &clocks {
+            let names = || format!("clocks {} and {}", name(first), name(clock));
+            if clock.is_derived() {
+                return Err(format!(
+                    "clock {} is derived from another, and slacks can only use one clock so far",
+                    name(clock)
+                ));
+            }
+            if clock.period_ps() != first.period_ps() {
+                return Err(format!(
+                    "{} have different periods, and slacks can only use one so far",
+                    names()
+                ));
+            }
+            if clock.phase_offset_ps != first.phase_offset_ps {
+                return Err(format!(
+                    "{} have different phases, and slacks can't allow for that yet",
+                    names()
+                ));
+            }
         }
-        match clocks.iter().find(|c| c.period_ps != clocks[0].period_ps) {
-            None => Ok(clocks.first().and_then(|c| c.period_ps)),
-            Some(clock) => Err(format!(
-                "clocks {} and {} have different periods, and slacks can only use one so far",
-                name(&clocks[0]),
-                name(clock)
-            )),
-        }
+        Ok(first.period_ps())
     }
 
     /// Return the effective UART configurations (ADR 0013).
@@ -1049,6 +1089,44 @@ mod qspi_differential;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn config(json: &str) -> TestbenchConfig {
+        let rest =
+            r#""reset_gpio": 1, "reset_active_high": false, "reset_cycles": 1, "num_cycles": 1"#;
+        serde_json::from_str(&format!(r#"{{"clock_gpio": 0, {rest} {json}}}"#)).unwrap()
+    }
+
+    #[test]
+    fn the_main_clock_period_has_one_rule() {
+        let period = |json| config(json).system_clock_period_ps();
+        assert_eq!(period(""), 40_000);
+        assert_eq!(period(r#", "clock_period_ps": 9"#), 9);
+        assert_eq!(period(r#", "clocks": [{"gpio": 0, "period_ps": 7}]"#), 7);
+        assert_eq!(period(r#", "clocks": [{"gpio": 0}]"#), 40_000);
+
+        let mut one = config("");
+        one.set_clock_period(5).unwrap();
+        assert_eq!(one.effective_clocks()[0].period_ps(), 5);
+        let mut list = config(r#", "clocks": [{"gpio": 0, "period_ps": 7}]"#);
+        assert!(list.set_clock_period(5).is_err());
+        assert!(list.set_clock_period(7).is_ok());
+    }
+
+    #[test]
+    fn one_clock_period_refuses_clocks_that_differ() {
+        let period = |json: &str| config(json).one_clock_period();
+        assert_eq!(period(""), Ok(40_000));
+        assert_eq!(period(r#", "clocks": [{"gpio": 0}]"#), Ok(40_000));
+        let two = |second: &str| {
+            period(&format!(
+                r#", "clocks": [{{"gpio": 0}}, {{"gpio": 2, {second}}}]"#
+            ))
+        };
+        assert_eq!(two(r#""period_ps": 40000"#), Ok(40_000));
+        assert!(two(r#""period_ps": 20000"#).is_err());
+        assert!(two(r#""phase_offset_ps": 5000"#).is_err());
+        assert!(two(r#""net": "q", "derived_from": "sys", "divide_by": 2"#).is_err());
+    }
 
     fn uart(name: Option<&str>, tx: usize) -> UartConfig {
         UartConfig {

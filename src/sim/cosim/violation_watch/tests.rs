@@ -75,13 +75,16 @@ fn watch(design: &LoadedDesign, states: &[u32], first_edge: usize, max: usize) -
     let inputs = design.script.input_layout.len().div_ceil(32);
     let mut most = 0;
     for edge in 0..edges {
-        // Cosim hasn't got the next edge's inputs yet, so nothing may read them.
         let (before, after) = states[edge * slot..][..2 * slot].split_at(slot);
-        let mut after = after.to_vec();
-        for (after, before) in after.iter_mut().zip(before).take(inputs) {
-            *after = !before;
+        watch.on_edge(before);
+        if edge + 1 == edges {
+            // Cosim hasn't got the next edge's inputs, so nothing may read them.
+            let mut after = after.to_vec();
+            for (after, before) in after.iter_mut().zip(before).take(inputs) {
+                *after = !before;
+            }
+            watch.end_batch(&after);
         }
-        watch.on_edge(before, &after);
         most = most.max(watch.edges());
     }
     watch.finish(edges);
@@ -166,7 +169,7 @@ fn a_full_history_only_adds_reports() {
         let count = |field: &str| json["stats"][field].as_u64().unwrap();
         (count("setup_violations"), count("setup_ruled_out"))
     };
-    let (all, short) = (count(MAX_HISTORY), count(1));
+    let (all, short) = (count(MAX_HISTORY), count(2));
     assert_eq!(all.0 + all.1, short.0 + short.1);
     assert!(short.0 > all.0);
 }
@@ -184,4 +187,40 @@ fn edges_count_from_the_first() {
     };
     let later: Vec<u64> = cycles(5_000).iter().map(|c| c - 5_000).collect();
     assert_eq!(cycles(0), later);
+}
+
+/// A run restored partway through may keep more reports than the whole run, but never fewer.
+#[test]
+fn a_restored_run_loses_no_reports() {
+    let design = load(false);
+    let slot = design.script.effective_state_size() as usize;
+    let (states, _) = run(&design, 200);
+    let reports = |first: usize| -> BTreeSet<String> {
+        let report = watch(&design, &states[first * slot..], first, MAX_HISTORY).0;
+        let json: serde_json::Value = serde_json::from_str(&report).unwrap();
+        let violations = json["violations"].as_array().unwrap().iter();
+        violations
+            .map(|v| {
+                format!(
+                    "{:06} {} {}",
+                    v["cycle"].as_u64().unwrap(),
+                    v["kind"],
+                    v["site"]
+                )
+            })
+            .collect()
+    };
+    let whole = reports(0);
+    let mut added = 0;
+    for first in 1..150 {
+        let restored = reports(first);
+        let expected: BTreeSet<String> = whole.range(format!("{first:06}")..).cloned().collect();
+        let lost: Vec<_> = expected.difference(&restored).collect();
+        assert!(lost.is_empty(), "restored at {first}, lost {lost:?}");
+        added += restored.len() - expected.len();
+    }
+    assert!(
+        added > 0,
+        "the restored runs had all the history they needed"
+    );
 }
