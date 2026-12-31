@@ -139,8 +139,8 @@ backend, and the last two need a source of delays. [Decision 0008](decisions/000
   OpenSTA's or lower, and CI checks this on the MCU SoC. Paths between
   rising-edge and falling-edge flops are the exception: they get a whole clock
   period, so setup violations on them are missed. See [`../timing-simulation.md`](../timing-simulation.md).
-- **Violation checks and `--timing-report` are `sim`-only.** Timed VCDs work in
-  `cosim` on every backend.
+- **Violation checks in `cosim` need one clock period.** It refuses designs whose clocks have different
+  periods, or are derived from each other.
 - **Synchronous, edge-triggered logic only**, inherited from the
   [simulation engine](simulation-engine.md#constraints) — there's no timing
   model for a level-sensitive latch or asynchronous sequential feedback to
@@ -168,10 +168,8 @@ Decided but not yet built:
   OpenSTA subprocess from the shipped runtime entirely. No longer
   release-gating; deferred indefinitely until bandwidth or commercial demand
   reopens it. [Decision 0006](decisions/0006-sdf-preprocessing-model.md).
-- **`cosim`'s violation checks and structured timing report.** None of the
-  `--timing-report`/`--timing-summary` surface reaches `cosim`
-  ([#247](https://github.com/gpu-eda/Jacquard/issues/247)).
-  [Decision 0008](decisions/0008-structured-timing-output.md).
+- **Slack between different clocks in `cosim`** ([#247](https://github.com/gpu-eda/Jacquard/issues/247)).
+  [Decision 0036](decisions/0036-slack-per-clock-pair.md).
 - **The cell-model IR follow-ups** (Decision 0019). The descriptor path is
   built; the remaining literal and per-PDK code paths are
   [#246](https://github.com/gpu-eda/Jacquard/issues/246).

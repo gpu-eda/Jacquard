@@ -85,10 +85,16 @@ they see the design's output state only at batch boundaries.
 host can look at any edge. In `cosim` an edge's inputs don't exist until the edge before it has run, and runs can be long: with
 1 KB of state, 10 million edges would need 10 GB. So each edge overwrites the last one's copies.
 
-Anything in `cosim` that needs the state at every edge has to ask for it. The output VCD and signal streams do: the backend then
-records both copies after each edge, for one batch at a time ([ring buffers](#gpucpu-ring-buffers)). The value check for timing
-reports looks back over several edges, which is why `cosim` has no violation reports yet
-([#247](https://github.com/gpu-eda/Jacquard/issues/247)).
+Anything in `cosim` that needs the state at every edge has to ask for it. The output VCD, signal streams and timing reports do: the
+backend then records both copies after each edge, for one batch at a time ([ring buffers](#gpucpu-ring-buffers)).
+
+### Timing violations
+
+`violation_watch.rs` finds setup and hold violations on the host, from those copies, in the same way for every backend
+([Decision 0035](decisions/0035-cosim-violations-on-the-host.md)). The kernels get no timing data. The value check looks back two
+rising edges of a flop's clock, so the watch keeps a history of its own. That has only the words that reports read, and goes back
+only as far as some clock needs, at most 65,536 edges. An edge is checked once the next one has run, because only then
+are the inputs that follow it known. So a report doesn't depend on how the run is divided into batches.
 
 ## Batch dispatch
 
@@ -143,7 +149,7 @@ design state and runs N consecutive edges per call.
   Flops and RAMs live in the compiled model, so its state buffer holds only the inputs and the nets
   that something outside the design reads. It needs no edge skipping, because an edge that changes
   nothing wakes no logic. A model-driven clock costs it nothing extra, where a GPU makes a round trip
-  on every edge. It refuses timing, checkpoints and `reg_init`.
+  on every edge. It refuses checkpoints and `reg_init`.
 - **MetalBackend** — runs a batch in one command buffer with GPU peripherals
   inside it. Unified memory makes the pin drives zero-copy: the CPU's write to
   an edge's ops *is* the upload.
@@ -304,8 +310,7 @@ A clock that the config leaves out never ticks, and cosim warns about it.
 - A CPU-side model cannot observe intra-batch state; anything needing per-edge
   visibility must set `is_active()` and pay the single-edge dispatch.
 - The scheduler rejects clock sets that don't repeat within one million ticks.
-- Setup and hold checks and the `--timing-report` JSON are `sim`-only. Timed VCDs work on
-  every backend.
+- Timing reports need clocks that all have one period, and stop edges from being skipped.
 
 ## Implementation status
 
@@ -325,8 +330,7 @@ Decided but not yet built:
 - **Bus trace beyond APB3** — AHB-Lite/AHB5 decode and annotated-VCD output;
   migrating the hardcoded Wishbone trace onto the config-driven monitor.
   [Decision 0013](decisions/0013-plural-peripheral-configs.md).
-- **Timed cosim on CPU/CUDA/HIP**, and the cosim structured timing report.
-  [Decision 0017](decisions/0017-cosim-execution-model.md).
+- **Timing reports for several clocks.** [Decision 0036](decisions/0036-slack-per-clock-pair.md).
 - **Waveforms by replay from checkpoints** — periodic checkpoints plus a log of
   CPU-model overrides, and a VCD for a window produced by restoring the nearest
   checkpoint and re-running it. Checkpoint and restore are built; replay isn't.
