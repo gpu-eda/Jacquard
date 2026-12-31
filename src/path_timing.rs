@@ -503,6 +503,10 @@ pub struct FlopTiming {
 }
 
 impl FlopTiming {
+    fn fails(&self) -> bool {
+        fails(&self.setup) || fails(&self.hold)
+    }
+
     /// The name used in violation messages and reports.
     pub fn site(&self) -> String {
         let (word, bit) = (self.state_pos / 32, self.state_pos % 32);
@@ -742,7 +746,7 @@ impl PathTiming {
             .iter()
             .map(|a| either(a.rise, a.fall).map_or(0, |s| to_ps(s.latest).max(0) as u64))
             .collect();
-        let failing = flops.iter().filter(|f| fails(&f.setup) || fails(&f.hold));
+        let failing = flops.iter().filter(|f| f.fails());
         let cones = Cones::new(aig, input_map, &fanin, &walk, failing, clock_period_ps);
         let timing = Self {
             clock_period_ps,
@@ -774,6 +778,25 @@ impl PathTiming {
     /// Every flop in the simulation state, in state order.
     pub fn flops(&self) -> impl Iterator<Item = &FlopTiming> {
         self.flops.values().flatten()
+    }
+
+    /// The state bits that reports read: the failing flops, and what decides whether
+    /// their reports hold.
+    pub fn report_bits(&self) -> BTreeSet<u32> {
+        let failing = self.flops().filter(|f| f.fails()).map(|f| f.state_pos);
+        failing.chain(self.cones.state_bits()).collect()
+    }
+
+    /// Move the state bits to `place`, which has to know all of
+    /// [`report_bits`](Self::report_bits). Drops the flops that pass.
+    pub fn move_report_bits(&mut self, place: &HashMap<u32, u32>) {
+        let flops = std::mem::take(&mut self.flops).into_values().flatten();
+        let failing = flops.filter(|f| f.fails()).map(|flop| FlopTiming {
+            state_pos: place[&flop.state_pos],
+            ..flop
+        });
+        self.flops = by_state_word(failing.collect());
+        self.cones.move_state_bits(place);
     }
 
     /// A check of this timing's reports against the values of their cycle.

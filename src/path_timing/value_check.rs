@@ -124,6 +124,21 @@ pub(super) struct Cones {
 }
 
 impl Cones {
+    /// Every place in the simulation state that the check reads.
+    pub(super) fn state_bits(&self) -> impl Iterator<Item = u32> + '_ {
+        let clocks = self.endpoints.values().map(|e| e.clock_pos);
+        self.sources.iter().filter_map(|s| s.pos).chain(clocks)
+    }
+
+    pub(super) fn move_state_bits(&mut self, place: &HashMap<u32, u32>) {
+        for pos in self.sources.iter_mut().filter_map(|s| s.pos.as_mut()) {
+            *pos = place[pos];
+        }
+        for endpoint in self.endpoints.values_mut() {
+            endpoint.clock_pos = place[&endpoint.clock_pos];
+        }
+    }
+
     pub(super) fn new<'a>(
         aig: &AIG,
         input_map: &IndexMap<usize, u32>,

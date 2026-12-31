@@ -97,9 +97,14 @@ pub struct Plan {
     pub input_slots: Vec<u32>,
     pub rams: Vec<Ram>,
     pub outputs: Vec<OutputWord>,
-    /// Wake flags cover the chunks, then the RAMs, then the output words.
+    /// Flops and RAM outputs that have a place in the state buffer. Timing reports
+    /// read them there.
+    pub watched: Vec<OutputWord>,
+    /// Wake flags cover the chunks, then the RAMs, the output words and the watched
+    /// words.
     pub ram_wake_base: usize,
     pub output_wake_base: usize,
+    pub watch_wake_base: usize,
     pub num_wakes: usize,
 }
 
@@ -189,7 +194,8 @@ impl Plan {
     pub fn set_wake_bases(&mut self, chunks: usize) {
         self.ram_wake_base = ram_wake_base(chunks);
         self.output_wake_base = self.ram_wake_base + self.rams.len();
-        self.num_wakes = self.output_wake_base + self.outputs.len();
+        self.watch_wake_base = self.output_wake_base + self.outputs.len();
+        self.num_wakes = self.watch_wake_base + self.watched.len();
     }
 
     /// Plan the logic behind the script's outputs, the flops and the RAMs.
@@ -330,6 +336,22 @@ impl Plan {
         for &iv in &domain_ivs {
             shared[iv >> 1] = true;
         }
+        let ram_data = aig.srams.values().flat_map(|ram| ram.port_r_rd_data);
+        let mut watched: Vec<(usize, u32)> = aig
+            .dffs
+            .values()
+            .map(|f| f.q)
+            .chain(ram_data)
+            .filter_map(|pin| Some((pin << 1, *script.input_map.get(&pin)?)))
+            .collect();
+        watched.sort_unstable_by_key(|&(_, pos)| pos);
+        let watched_words: Vec<&[(usize, u32)]> =
+            watched.chunk_by(|a, b| a.1 >> 5 == b.1 >> 5).collect();
+        let watch_wake_base = output_wake_base + output_words.len();
+        for (w, bits) in watched_words.iter().enumerate() {
+            let user = (watch_wake_base + w) as u32;
+            pairs.extend(bits.iter().map(|&(iv, _)| ((iv >> 1) as u32, user)));
+        }
         let users = Users::new(&pairs, num_pins);
 
         // Slots: flops in commit order, then the other sources, then shared gates.
@@ -413,13 +435,14 @@ impl Plan {
                 write_data: ram.port_w_wr_data_iv.map(slot_iv),
             })
             .collect();
-        let outputs: Vec<OutputWord> = output_words
-            .iter()
-            .map(|bits| OutputWord {
+        let place = |words: &[&[(usize, u32)]]| -> Vec<OutputWord> {
+            let word = |bits: &&[(usize, u32)]| OutputWord {
                 word: (bits[0].1 >> 5) as usize,
                 bits: bits.iter().map(|&(iv, p)| (slot_iv(iv), p & 31)).collect(),
-            })
-            .collect();
+            };
+            words.iter().map(word).collect()
+        };
+        let (outputs, watched) = (place(&output_words), place(&watched_words));
 
         let plan = Plan {
             num_slots,
@@ -427,7 +450,7 @@ impl Plan {
             flop_slots: aig.dffs.values().map(|f| slot_of[f.q]).collect(),
             num_gates: order.len(),
             domains: domain_ivs.iter().map(|&iv| slot_iv(iv)).collect(),
-            num_wakes: output_wake_base + outputs.len(),
+            num_wakes: watch_wake_base + watched.len(),
             ranges,
             chunk_ranges,
             wake_start,
@@ -435,8 +458,10 @@ impl Plan {
             input_slots,
             rams,
             outputs,
+            watched,
             ram_wake_base,
             output_wake_base,
+            watch_wake_base,
         };
         let program = Program {
             chunks,

@@ -80,10 +80,6 @@ impl CosimBackend for CompiledBackend {
         _num_blocks: usize,
         _num_major_stages: usize,
     ) -> (Self, Vec<BusTraceLane>) {
-        assert!(
-            script.path_timing.is_none(),
-            "the compiled backend has no timing"
-        );
         // An input is X until something drives it.
         let mut model = Model::new(aig, script, true);
         assert_eq!(model.memory().len(), script.sram_storage_size as usize);

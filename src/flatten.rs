@@ -17,7 +17,7 @@ use crate::pe::{Partition, BOOMERANG_NUM_STAGES};
 use crate::staging::StagedAIG;
 use indexmap::IndexMap;
 use rayon::prelude::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ulib::UVec;
 
 pub const NUM_THREADS_V1: usize = 1 << (BOOMERANG_NUM_STAGES - 5);
@@ -1419,6 +1419,48 @@ impl FlattenedScriptV1 {
             xprop_enabled: xprop,
             partition_x_capable: Vec::new(),
             xprop_state_offset: if xprop { reg_io_state_size } else { 0 },
+        }
+    }
+
+    /// Give every flop and RAM output a place in an [`io_only`](Self::io_only) state
+    /// buffer, after what's already there. Path timing needs one to describe a flop.
+    pub fn place_flops(&mut self, aig: &AIG) {
+        let ram_data = aig.srams.values().flat_map(|ram| ram.port_r_rd_data);
+        let connected = ram_data.filter(|&pin| pin != 0);
+        let mut next = self.reg_io_state_size * 32;
+        for pin in aig.dffs.values().map(|f| f.q).chain(connected) {
+            self.input_map.insert(pin, next);
+            next += 1;
+        }
+        self.resize_io_only(next);
+    }
+
+    /// Keep only the places that timing reports read, and close the gaps. A run has a
+    /// copy of the state for each clock edge.
+    pub fn keep_report_bits(&mut self, first_flop: u32) {
+        let mut next = first_flop;
+        let mut place = HashMap::new();
+        let bits = (self.path_timing.as_ref()).map_or(BTreeSet::new(), PathTiming::report_bits);
+        for pos in bits {
+            place.insert(pos, if pos < first_flop { pos } else { next });
+            next += (pos >= first_flop) as u32;
+        }
+        self.input_map.retain(|_, pos| {
+            let kept = place.get(pos).copied();
+            let is_input = *pos < first_flop;
+            *pos = kept.unwrap_or(*pos);
+            is_input || kept.is_some()
+        });
+        if let Some(timing) = &mut self.path_timing {
+            timing.move_report_bits(&place);
+        }
+        self.resize_io_only(next);
+    }
+
+    fn resize_io_only(&mut self, bits: u32) {
+        self.reg_io_state_size = bits.div_ceil(32);
+        if self.xprop_enabled {
+            self.xprop_state_offset = self.reg_io_state_size;
         }
     }
 
