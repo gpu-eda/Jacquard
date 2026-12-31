@@ -13,7 +13,7 @@ The [multi-clock plan](multi-clock-and-stimulus-architecture.md) has two axes:
 
 - **Spatial: islands with thin boundaries.** This backend does the same at a finer grain. A chunk is
   an island that runs only when an input changes, and a shared enable is a clock domain. On the C64
-  the second idea took 4.1 µs per edge to 0.67. Islands are also the natural unit for threads.
+  the second idea took 4.1 µs per edge to 0.67.
 - **Temporal: stimulus produced apart from its use.** On a GPU this avoids a round trip on every edge.
   A CPU backend has no round trip, so lockstep peripherals are cheap and this plan doesn't need it.
   Record and replay is still useful for debugging.
@@ -110,6 +110,13 @@ generated for each chunk, so their costs are only worth measuring afterwards.
 
 ### Phase 3 — X and timing
 
+Several threads come later, in Phase 5, but this phase has to leave room for them
+([Decision 0034](../architecture/decisions/0034-cpu-threads-own-state.md)):
+
+- A model can hold part of a design, and shares nothing with another model.
+- Find which logic can be X on the whole design, before anything divides it.
+- Check a flop where it commits. Record each report with its step and flop, and sort by both.
+
 - X as a compile-time variant. The spike built X only through C++, so measure it with Cranelift first.
 - Arrivals computed once per run, then checked when a flop captures. The GPU kernel's arrivals are too
   small today ([#281](https://github.com/gpu-eda/Jacquard/issues/281)), so fix that first and agree on
@@ -127,10 +134,23 @@ and the reason isn't known yet.
 - Recover XOR and multiplexer operations from the AIG. This is worth less than expected: a count of the simple cases
   finds 8% fewer operations on `fft`, 15% on `sha256` and 19% on Rocket.
 - Lay out state so that a chunk's values sit together.
-- Run islands on several threads.
 
 **Exit:** no slower than one-thread Verilator on `sha256`, and on Rocket with every chunk running, or a
 recorded reason why not.
+
+### Phase 5 — several threads
+
+The [threads spike](../architecture/decisions/spikes/cpu-threads.md) tested the design in Decision 0034.
+
+- First, move a running design from one model to several, between two steps. The spike didn't try this.
+- One model per thread, divided by `src/repcut.rs`, weighted by the counts that merging already takes.
+- `--threads N` allows up to `N`, and one is the default. Jacquard uses fewer if a step is too short.
+- Find the step time at which threads start to pay with X and timing on. In the spike, without them, it was about 2 µs.
+- Go back to one thread if several are slower, as they are on a busy machine.
+- `sim` first. In `cosim` the peripheral models need every edge's outputs, so measure that separately.
+
+**Exit:** `fft` faster than four-thread Verilator; Rocket and the C64 no slower than on one thread; the same outputs and reports
+for any number of threads.
 
 ### Later
 
