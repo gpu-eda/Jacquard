@@ -20,16 +20,14 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 **Next session should pick up:** these, in order.
 
-1. Check that [#307](https://github.com/gpu-eda/Jacquard/pull/307) merged. It's approved. The merge queue dropped it once on
-   2026-12-31, because of #287, and it was queued again. After a drop the pull request just stays open, so read its state.
-2. Then rebase #308, X on the CPU backend, onto `main`, point it at `main`, and merge it once CI is green. Do the same
-   with the pull request for `feat/compiled-timing`, which sits on it. Both are code for an approved plan, so they don't
-   need Rob.
-3. **[#287](https://github.com/gpu-eda/Jacquard/issues/287), the AMD runner losing writes.**
-   [#310](https://github.com/gpu-eda/Jacquard/pull/310) makes the HIP and Blackwell jobs take turns. Merge it once CI is green, then
-   watch whether HIP jobs still fail.
-4. **[#247](https://github.com/gpu-eda/Jacquard/issues/247), timing reports in `cosim`.** Rob wants it soon. The
-   [plan](../plans/cosim-timing-reports.md) and Decisions 0035 and 0036 wait for Rob's approval. Don't write the code before that.
+1. **Merge, in this order,** each once CI is green: [#310](https://github.com/gpu-eda/Jacquard/pull/310), which makes the HIP and
+   Blackwell jobs take turns (#287), then #307, #308, #309 and [#311](https://github.com/gpu-eda/Jacquard/pull/311). All are
+   approved or don't need Rob. #308 to #311 are stacked, so rebase each onto `main` and point it there. The queue has dropped #307
+   three times, always for #287, so don't queue it before #310 is in. After a drop the pull request just stays open.
+2. Watch whether HIP jobs still fail after #310. If they do, #287 isn't solved.
+3. **[#247](https://github.com/gpu-eda/Jacquard/issues/247), timing reports in `cosim`.** Rob approved the
+   [plan](../plans/cosim-timing-reports.md) and Decisions 0035 and 0036 on 2026-12-31. Phase 1 comes first.
+4. #312, the same for `sim`, waits for Phase 1's cost.
 5. Then Phase 4, starting with a profile of `sha256`, and Phase 5, threads.
 
 **Timing on the CPU backend** is described in `docs/architecture/simulation-engine.md`, with its results in the plan. It can

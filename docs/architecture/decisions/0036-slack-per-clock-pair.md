@@ -1,6 +1,6 @@
 # Decision 0036 — Slack is worked out for each pair of clocks
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Current architecture:** [Timing correctness](../timing-correctness.md).
 
