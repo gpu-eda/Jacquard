@@ -60,6 +60,33 @@ if cmp -s "$OUT/cpu.vcd" "$OUT/untimed.vcd"; then
   echo "ERROR: --timing-ir made no difference to the output, so it tests nothing"
   exit 1
 fi
+# Timing reports. Each backend has its own places for the state, so those can differ.
+for x in "" --xprop; do
+  if [ -n "$x" ] && [ "${NO_X_FOR_RAMS:-0}" = 1 ]; then continue; fi
+  for backend in gpu cpu; do
+    "$BIN" cosim $T/multi_mem_cosim/multi_mem_dut_synth.gv --top-module multi_mem_dut \
+      --config $T/multi_mem_cosim/sim_config.json --max-clock-edges 3000 $x \
+      --timing-ir $T/kernel_variants/multi_mem.jtir --clock-period 26000 \
+      --timing-report "$OUT/report.json" --timing-report-max-violations 0 \
+      --backend "$backend" > "$OUT/log" 2>&1 || {
+      cat "$OUT/log"
+      echo "ERROR: cosim failed with a timing report and --backend $backend"
+      exit 1
+    }
+    jq -S '.stats, ([.violations[] | del(.word_id) | .site |= split("[")[0]] | sort)' \
+      "$OUT/report.json" > "$OUT/$backend.report"
+  done
+  cmp "$OUT/gpu.report" "$OUT/cpu.report" || {
+    echo "ERROR: the backends' timing reports differ"
+    exit 1
+  }
+  jq -se '.[0] | .setup_violations > 0 and .hold_violations > 0 and .setup_ruled_out > 0' \
+    "$OUT/cpu.report" > /dev/null || {
+    echo "ERROR: the timing reports are too empty to test anything"
+    exit 1
+  }
+done
+echo "same timing reports on both backends"
 check 40 "" $T/derived_clock/div2_clock_dut_synth.gv --top-module div2_clock_dut \
   --config $T/derived_clock/sim_config.json
 check 64 "" $T/derived_clock_crossing/dut_synth.gv --top-module derived_clock_crossing \
