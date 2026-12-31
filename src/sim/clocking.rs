@@ -44,6 +44,16 @@ pub fn from_config(aig: &AIG, netlistdb: &NetlistDB, config: &TestbenchConfig) -
     }
 }
 
+/// The flop that makes a derived clock of the config, if one does.
+pub(crate) fn declared_divider(
+    aig: &AIG,
+    netlistdb: &NetlistDB,
+    clock: &ClockConfig,
+) -> Option<usize> {
+    let net = resolve_net_id(netlistdb, clock.net.as_deref()?)?;
+    aig.declared_dividers.get(&net).copied()
+}
+
 struct Clocks<'a> {
     aig: &'a AIG,
     netlistdb: &'a NetlistDB,
@@ -55,7 +65,7 @@ struct Clocks<'a> {
 
 impl Clocks<'_> {
     fn add(&self, tree: &mut ClockTree, clock: &ClockConfig) -> Option<()> {
-        if (self.net(clock)).is_some_and(|net| self.aig.declared_divider_nets.contains_key(&net)) {
+        if declared_divider(self.aig, self.netlistdb, clock).is_some() {
             // `add_divided` adds it.
             return Some(());
         }
@@ -65,25 +75,16 @@ impl Clocks<'_> {
         Some(())
     }
 
-    /// Add the clocks that flops make, each after its parent.
+    /// Add the clocks that flops make.
     fn add_divided(&self, tree: &mut ClockTree) {
-        let dividers = self.aig.derived_clocks.iter();
-        let mut left: Vec<(usize, DividerFlop)> = dividers
-            .filter_map(|(&net, &flop)| Some((net, flop?)))
-            .collect();
-        loop {
-            let before = left.len();
-            left.retain(|&(net, flop)| self.add_divider(tree, net, flop).is_none());
-            if left.is_empty() || left.len() == before {
-                break;
+        for (&net, &flop) in &self.aig.derived_clocks {
+            if self.add_divider(tree, net, flop).is_none() {
+                clilog::warn!(
+                    "Divided clock {} comes from a clock that isn't in the config. Paths on \
+                     it aren't checked for timing",
+                    self.netlistdb.netnames[net].dbg_fmt_pin()
+                );
             }
-        }
-        for (net, _) in left {
-            clilog::warn!(
-                "Divided clock {} comes from a clock that isn't in the config. Paths on it \
-                 aren't checked for timing",
-                self.netlistdb.netnames[net].dbg_fmt_pin()
-            );
         }
     }
 
@@ -93,16 +94,24 @@ impl Clocks<'_> {
         let edge = (self.aig).clock_edge_of_cell(self.netlistdb, flop.cellid)?;
         let parent_ps = tree.period_ps(edge.source)?;
         let is_declared = |clock: &&ClockConfig| {
-            let declared = self
-                .net(clock)
-                .map(|net| self.aig.declared_divider_nets.get(&net));
-            declared == Some(Some(&net))
+            declared_divider(self.aig, self.netlistdb, clock) == Some(flop.cellid)
         };
         let declared = self.list.iter().find(is_declared);
         let declared_ps = declared.and_then(|clock| self.period_ps(clock, 0));
+        if let (Some(clock), None) = (declared, declared_ps) {
+            clilog::warn!(
+                "Clock {:?} of the config has no `divide_by`, or its `derived_from` ({:?}) isn't \
+                 the name of another clock there, so its period is ignored",
+                clock.name,
+                clock.derived_from
+            );
+        }
         // It changes at most once for each edge of its parent.
         let period_ps = declared_ps.unwrap_or(2 * parent_ps);
-        let origin = match (declared_ps, flop.toggles) {
+        let origin = match (
+            declared_ps,
+            self.aig.divides_by_two(self.netlistdb, net, flop),
+        ) {
             (Some(_), _) => "from the config",
             (None, true) => "twice its parent's, because the flop only inverts itself",
             (None, false) => {
