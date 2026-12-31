@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-d2cff437.js";
+            window.path_to_searchindex_js = "searchindex-7ef20368.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-c38b1d32.js"></script>
@@ -13470,6 +13470,51 @@ timed launcher + report, and all 14 cosim goldens — passes on ROCm.</p>
 <p>Cost: a launch per stage rather than one per run. <code>HIP Tests (ROCm backend)</code> is
 the only CI job that exercises this path, since CUDA and HIP-over-CUDA both
 support cooperative launch.</p>
+<h2 id="launch-cost-hipgraph-and-hrx-2026-12-31"><a class="header" href="#launch-cost-hipgraph-and-hrx-2026-12-31">Launch cost, hipGraph and HRX (2026-12-31)</a></h2>
+<p><strong>Launches aren’t what makes this GPU slow.</strong> Replaying them from a hipGraph saves nothing, so there’s no case here for HRX on speed.</p>
+<p><a href="https://github.com/gpu-eda/Jacquard/blob/main/docs/architecture/decisions/spikes/amd-laptop-backend/launch_cost.hip.cpp"><code>launch_cost.hip.cpp</code></a> launches
+thousands of kernels in order, on the CI runner’s <code>gfx1036</code> with ROCm 7.2.4 and an idle host. Medians of nine runs, in µs per launch:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Kernel</th><th style="text-align: right">Queued</th><th style="text-align: right">Replayed from a hipGraph</th><th style="text-align: right">Waiting after each</th></tr>
+</thead>
+<tbody>
+<tr><td>Empty, 1 block</td><td style="text-align: right">1.43</td><td style="text-align: right">1.43</td><td style="text-align: right">6.68</td></tr>
+<tr><td>Empty, 8 blocks</td><td style="text-align: right">1.43</td><td style="text-align: right">1.43</td><td style="text-align: right">6.55</td></tr>
+<tr><td>Short, 1 block</td><td style="text-align: right">6.60</td><td style="text-align: right">6.62</td><td style="text-align: right">11.78</td></tr>
+<tr><td>Short, 8 blocks</td><td style="text-align: right">16.77</td><td style="text-align: right">16.80</td><td style="text-align: right">21.93</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>cosim</code> on the MCU SoC (8 partitions, 100,000 edges, no timing), on the same machine:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Backend</th><th style="text-align: right">µs per edge</th></tr>
+</thead>
+<tbody>
+<tr><td>HIP</td><td style="text-align: right">136.4</td></tr>
+<tr><td>Compiled CPU, one thread of the Ryzen 5 7600</td><td style="text-align: right">1.4</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li>The output VCDs are identical.</li>
+<li><code>cosim</code> makes five launches per edge for this design, about 7 µs or 5% of the time. The rest is the kernels’ own work.</li>
+<li>The design is mostly idle, which suits the CPU backend because it skips logic whose inputs didn’t change. A busy design would narrow the gap.</li>
+<li>This is a very small integrated GPU. The figures say nothing about a discrete AMD card, which hasn’t been measured.</li>
+<li><code>sim</code>’s share wasn’t measured. It makes one launch per cycle and stage, so the same 1.4 µs applies to each.</li>
+</ul>
+<h3 id="hrx"><a class="header" href="#hrx">HRX</a></h3>
+<p><a href="https://github.com/ROCm/hrx-system">HRX</a> is an experimental AMD runtime with a drop-in <code>libamdhip64.so</code>. Read at commit <code>ca2bea57</code>, not run:</p>
+<ul>
+<li>Its queue setup rejects RDNA2, so it can’t use this GPU (<code>compute_storage.c</code> and <code>pm4_queue.c</code>, in <code>libamdf/src/gpu/umd/kfd/target/</code>).</li>
+<li>It allows cooperative launch only on <code>gfx11</code> and some CDNA parts (<code>user_queue.c</code>, same directory).</li>
+<li>It doesn’t need ROCm installed at run time. That would remove most of <a href="#the-install-contract-is-the-real-problem">the install contract</a>, which is the
+reason to look again. It needs a recent <code>amdgpu</code> driver, and its README says that the API and packaging are still changing.</li>
+</ul>
+<p><strong>Next:</strong> on an RDNA3 machine, run the goldens with HRX’s <code>libamdhip64.so</code> in place of HIP’s. No port is needed for that.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="spike--live-video-streaming-tap-for-cosim"><a class="header" href="#spike--live-video-streaming-tap-for-cosim">Spike — Live video streaming tap for cosim</a></h1>
 <p><strong>Status:</strong> Proposed. Design validated against the C64 tapeout netlist; prototype not yet built.</p>
