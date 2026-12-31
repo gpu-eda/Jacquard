@@ -28,15 +28,18 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
      CI is green.
    - **Known gap:** a clock on an inout port that only divides other clocks, with no flop of its own, doesn't get its period from the SDC. The run
      stops and asks for it.
-   - **Tidying the timing flags:** Rob approved writing the plan (2026-12-31). It goes on `docs/timing-flags`, in the worktree
-     `.claude/worktrees/timing-flags`, as a plan and Decision 0038, both for Rob to approve before any code. Found while preparing it, by running them:
+   - **Tidying the timing flags:** [#318](https://github.com/gpu-eda/Jacquard/pull/318), a plan and Decision 0038, waits for Rob's approval. No code
+     before that. Its worktree is `.claude/worktrees/timing-flags`. Found while preparing it, by running them:
      - `--sdf-corner` does nothing. It's stored in `DesignArgs` and never read.
      - `dump-paths` ignores `--timing-ir` and `--sdf`. On `inv_chain_pnr` it prints 0 ps, and a timing report has 1,562 ps. So it can't replace
        `sim --enable-timing` until it uses `PathTiming`.
      - A timing file with several corners silently uses the first if `--timing-corner` is left out (`resolve_corner_index`).
      - The PR text for Phase 2 is in the session scratchpad as `pr5.md`; the changelog entry says the same.
-   - **HRX instead of HIP for AMD:** Rob asked for an evaluation (2026-12-31). An agent is writing it. It's research only, so report it to Rob, and
-     write it up as a spike doc if they want to pursue it.
+   - **HRX instead of HIP for AMD** (evaluated 2026-12-31, by reading HRX at `ca2bea57`; nothing was run). Recommended to Rob: stay on HIP. HRX calls
+     itself experimental, and its queue setup rejects RDNA2, so it can't run on our CI's `gfx1036` (`libamdf/src/gpu/umd/kfd/target/compute_storage.c`,
+     `pm4_queue.c`). It allows cooperative launch only on `gfx11` and some CDNA parts. HRX's own MI300X figures give graph replay about the same time as
+     stock HIP (<https://github.com/ROCm/hrx-system/pull/3216>). Its `libamdhip64.so` can stand in for HIP's, so an RDNA3 machine could try it without
+     a port. First measure how much of a run is launch cost on `gfx1036`, which nobody has, and compare with hipGraph.
 3. #314, Rocket running Dhrystone in CI's speed job, is merged. Check the benchmarks page, and that the speed job stays under its 30 minutes.
 4. Phase 4 of the CPU backend plan profiles Rocket running Dhrystone before `sha256` (Rob, 2026-12-31).
 5. Watch whether HIP jobs still fail now that #310 is in. If they do, #287 isn't solved.
