@@ -1,0 +1,230 @@
+//! How the clock edges of a design relate, for the slack of paths between them
+//! (Decision 0036).
+
+use crate::aig::{ClockEdge, AIG};
+use std::collections::BTreeMap;
+
+/// The clocks that paths are timed against.
+#[derive(Debug, Clone)]
+pub enum Clocking {
+    /// Every flop is on one clock edge with this period, in ps. `sim` can't know more,
+    /// because a VCD doesn't say which clocks it has.
+    One(u64),
+    Several(ClockTree),
+}
+
+impl From<u64> for Clocking {
+    fn from(period_ps: u64) -> Self {
+        Self::One(period_ps)
+    }
+}
+
+/// What a path between two clock edges has to meet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Relation {
+    /// The shortest time from an edge of the launching clock to the next of the capturing one.
+    pub setup_ps: u64,
+    /// Whether both can come at the same time, so that new data can race the old.
+    pub hold: bool,
+}
+
+/// Clocks by the pin that drives them, as in [`ClockEdge::source`].
+#[derive(Debug, Clone, Default)]
+pub struct ClockTree {
+    clocks: BTreeMap<usize, Clock>,
+}
+
+#[derive(Debug, Clone)]
+struct Clock {
+    period_ps: u64,
+    /// For a divided clock, the edge of its parent on which it rises, and on which it falls.
+    moves_on: Option<[ClockEdge; 2]>,
+}
+
+impl ClockTree {
+    /// Add a clock that comes from outside, and is high for half its period.
+    pub fn add_input(&mut self, source: usize, period_ps: u64) {
+        let moves_on = None;
+        self.clocks.insert(
+            source,
+            Clock {
+                period_ps,
+                moves_on,
+            },
+        );
+    }
+
+    /// Add a divided clock. `moves_on` are the edges of its parent on which it rises and falls.
+    pub fn add_divided(&mut self, source: usize, period_ps: u64, moves_on: [ClockEdge; 2]) {
+        let moves_on = Some(moves_on);
+        self.clocks.insert(
+            source,
+            Clock {
+                period_ps,
+                moves_on,
+            },
+        );
+    }
+
+    /// The edge that the flop in `cell` captures on.
+    pub fn edge_of_cell(
+        aig: &AIG,
+        netlistdb: &netlistdb::NetlistDB,
+        cell: usize,
+    ) -> Option<ClockEdge> {
+        let mut pins = netlistdb.cell2pin.iter_set(cell);
+        pins.find_map(|pin| aig.clock_edges.get(&pin).copied())
+    }
+
+    /// An edge, the edge of the parent clock that causes it, and so on up to the root.
+    fn causes(&self, edge: ClockEdge) -> Vec<ClockEdge> {
+        let mut chain = vec![edge];
+        while let Some(clock) = self.clocks.get(&chain[chain.len() - 1].source) {
+            let Some(moves_on) = clock.moves_on else {
+                break;
+            };
+            let cause = moves_on[usize::from(chain[chain.len() - 1].falling)];
+            assert!(!chain.contains(&cause), "a clock is divided from itself");
+            chain.push(cause);
+        }
+        chain
+    }
+
+    /// `None` if the clocks have no known relation, or if either isn't declared.
+    pub fn relation(&self, launch: ClockEdge, capture: ClockEdge) -> Option<Relation> {
+        let period = |edge: ClockEdge| self.clocks.get(&edge.source).map(|c| c.period_ps);
+        period(launch).and(period(capture))?;
+        let (from, to) = (self.causes(launch), self.causes(capture));
+        // Both only come on the nearest edge that causes both. A divider's state
+        // decides on which of them, so they can be one apart.
+        for (i, &edge) in from.iter().enumerate() {
+            let Some(j) = to.iter().position(|&e| e == edge) else {
+                continue;
+            };
+            // The rise and fall of one clock never come together.
+            let opposite = i > 0 && j > 0 && from[i - 1].source == to[j - 1].source;
+            return Some(Relation {
+                setup_ps: period(edge)?,
+                hold: !opposite,
+            });
+        }
+        let (from, to) = (from[from.len() - 1], to[to.len() - 1]);
+        (from.source == to.source).then_some(Relation {
+            setup_ps: period(from)? / 2,
+            hold: false,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CLK: usize = 1;
+    const DIV: usize = 2;
+    const DIV_N: usize = 3;
+    const DIV4: usize = 4;
+    const TCK: usize = 5;
+
+    fn rise(source: usize) -> ClockEdge {
+        let falling = false;
+        ClockEdge { source, falling }
+    }
+
+    fn fall(source: usize) -> ClockEdge {
+        let falling = true;
+        ClockEdge { source, falling }
+    }
+
+    /// The clocks of `tests/derived_clock_crossing`, and a separate one.
+    fn tree() -> ClockTree {
+        let mut tree = ClockTree::default();
+        tree.add_input(CLK, 100);
+        tree.add_divided(DIV, 200, [rise(CLK); 2]);
+        tree.add_divided(DIV_N, 200, [fall(CLK); 2]);
+        tree.add_divided(DIV4, 400, [rise(DIV); 2]);
+        tree.add_input(TCK, 700);
+        tree
+    }
+
+    #[test]
+    fn each_pair_of_edges_has_its_distance() {
+        let tree = tree();
+        let relation = |a, b| tree.relation(a, b).map(|r| (r.setup_ps, r.hold));
+        for (launch, capture, expected) in [
+            // One clock: its period, and half of it between opposite edges.
+            (rise(CLK), rise(CLK), (100, true)),
+            (rise(CLK), fall(CLK), (50, false)),
+            (rise(DIV), rise(DIV), (200, true)),
+            (rise(DIV), fall(DIV), (100, false)),
+            (rise(DIV4), rise(DIV4), (400, true)),
+            (rise(DIV4), fall(DIV4), (200, false)),
+            // A clock and one divided from it.
+            (rise(CLK), rise(DIV), (100, true)),
+            (rise(DIV), rise(DIV4), (200, true)),
+            (rise(CLK), rise(DIV4), (100, true)),
+            // `DIV4` moves when `DIV` rises, so never when it falls.
+            (fall(DIV), rise(DIV4), (100, false)),
+            // `DIV_N` moves when `CLK` falls.
+            (rise(DIV), rise(DIV_N), (50, false)),
+            (fall(CLK), rise(DIV_N), (100, true)),
+        ] {
+            assert_eq!(
+                relation(launch, capture),
+                Some(expected),
+                "{launch:?} {capture:?}"
+            );
+            assert_eq!(
+                relation(capture, launch),
+                Some(expected),
+                "{capture:?} {launch:?}"
+            );
+        }
+        assert_eq!(relation(rise(CLK), rise(TCK)), None);
+        assert_eq!(relation(rise(CLK), rise(99)), None);
+        assert_eq!(relation(rise(99), rise(99)), None);
+    }
+
+    /// Count edges of the same clocks over every way that the dividers can start.
+    #[test]
+    fn no_pair_comes_closer_than_its_distance() {
+        let tree = tree();
+        let mut closest: BTreeMap<(ClockEdge, ClockEdge), u64> = BTreeMap::new();
+        for start in 0..8u32 {
+            let bit = |i: u32| start >> i & 1 != 0;
+            let (mut div, mut div_n, mut div4) = (bit(0), bit(1), bit(2));
+            let mut events: Vec<(u64, ClockEdge)> = Vec::new();
+            let edge = |source, high: bool| if high { rise(source) } else { fall(source) };
+            for t in (0..1600).step_by(50) {
+                let clk = t % 100 == 0;
+                events.push((t, edge(CLK, clk)));
+                if clk {
+                    div = !div;
+                    events.push((t, edge(DIV, div)));
+                    if div {
+                        div4 = !div4;
+                        events.push((t, edge(DIV4, div4)));
+                    }
+                } else {
+                    div_n = !div_n;
+                    events.push((t, edge(DIV_N, div_n)));
+                }
+            }
+            for &(from, launch) in &events {
+                for &(to, capture) in events.iter().filter(|e| e.0 >= from) {
+                    let relation = tree.relation(launch, capture).unwrap();
+                    if to == from {
+                        assert!(relation.hold, "{launch:?} and {capture:?} come together");
+                    } else {
+                        let gap = closest.entry((launch, capture)).or_insert(u64::MAX);
+                        *gap = (*gap).min(to - from);
+                    }
+                }
+            }
+        }
+        for ((launch, capture), gap) in closest {
+            let setup_ps = tree.relation(launch, capture).unwrap().setup_ps;
+            assert_eq!(setup_ps, gap, "{launch:?} to {capture:?}");
+        }
+    }
+}

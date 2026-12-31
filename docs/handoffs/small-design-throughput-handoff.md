@@ -44,7 +44,7 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 - `CompiledBackend` copies its flops into the snapshots with `write_watched`, if `record_flops` was called.
 - The exit checks are done, with results in the plan. For the SoC, use a timing file with a propagated clock, as
   `scripts/ci/opensta_slack_check.sh` makes. CI's `mcu-soc-jtir` has none, and gives thousands of false hold reports.
-- Reviewed, and in a PR on top of #311. It can merge after #311 once CI is green, since the plan is approved.
+- Reviewed, in #313, which passed CI on every backend. Once #311 is in, rebase it onto `main` (`--onto`, from the old #311 head `18f63a5e`), then this branch.
 
 **Starting Phase 2 of #247** (branch `feat/clock-pair-slack`, on top of #313). From reading the code, nothing is written yet:
 
@@ -59,6 +59,19 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
   between those: a period if it's the same edge, or the high or low time if not. `clkdiv_n` in the test design divides
   from the falling edge, so it can be half a period from `clkdiv`. For a path within one clock edge, use that clock's own period.
 - `AIG::clock_edges` now has the source and edge for each clock pin.
+- `src/path_timing/clocks.rs` has the rules: `ClockTree::relation(launch, capture)` gives the setup distance, and whether hold applies.
+  A test compares it with every way that the dividers can start. Nothing uses it yet.
+- Next: `PathTiming::new` takes `impl Into<Clocking>` instead of a period. With `Clocking::Several`, it works out arrivals once for
+  each launching edge, over `Walk::order`. A launch pin's edge is `clock_edges[arc.from_pin]`, and a check's is
+  `clock_edges[check.clock_pin]`. It counts the flops with paths between unrelated clocks for the log. `SetupHold::check` takes a `Relation`.
+- Then the value check. Until it follows the launching clock too, give it no cones with `Clocking::Several`, so every report is kept.
+- Then build the `ClockTree` when the design is loaded, from the config's `clocks`: an input's pin from its GPIO, and a divided clock's
+  parent edge from `clock_edges` of the divider flop. For one that no flop drives, use the config's parent and `divide_by`.
+- Last, drop `one_clock_period` from `cosim`, and do the plan's exit checks. The C64 needs a timing file whose SDC defines
+  the 32 MHz clock.
+
+**Active Rocket benchmark.** Rob asked (2026-12-31) for CI's Rocket benchmark to run real code. An agent is looking into it, on the
+local branch `bench/rocket-active` in a worktree of its own. It doesn't push. A new dependency or dataset needs Rob's approval.
 - `tests/derived_clock_crossing` has four clocks to test with: 15,625 ps, two divided by 2 (`clkdiv`, `clkdiv_n`) and one by 4.
 - Periods and phases are only known in `cosim/mod.rs`, after the timing is loaded. `PathTiming` has to get them earlier, or
   work out slacks later.
