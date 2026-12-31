@@ -22,10 +22,9 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 1. #315, slack for several clocks, is merged, and #247 is closed.
 2. **[Clocks from the design and its SDC](../plans/clocks-from-sdc.md)**, Decision 0037, approved on 2026-12-31:
-   - **Phase 1** is [#317](https://github.com/gpu-eda/Jacquard/pull/317), green and in the merge queue.
-   - **Phase 2** is done on `feat/sdc-clocks`, on top of Phase 1: reviewed twice, and all local checks pass. It also removes every default clock period
-     (Rob, 2026-12-31). After #317 merges, rebase it onto `main` (`git rebase --onto origin/main ea8d2f46`), open the pull request, and merge it when
-     CI is green.
+   - **Phase 1**, #317, is merged.
+   - **Phase 2** is the pull request from `feat/sdc-clocks`, reviewed twice, with all local checks passing. It also removes every default clock period
+     (Rob, 2026-12-31). Merge it when CI is green.
    - **Known gap:** a clock on an inout port that only divides other clocks, with no flop of its own, doesn't get its period from the SDC. The run
      stops and asks for it.
    - **Tidying the timing flags:** [#318](https://github.com/gpu-eda/Jacquard/pull/318), a plan and Decision 0038, waits for Rob's approval. No code
