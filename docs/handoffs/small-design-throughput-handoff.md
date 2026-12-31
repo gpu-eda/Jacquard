@@ -23,22 +23,24 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 1. #315, slack for several clocks, is merged, and #247 is closed.
 2. **[Clocks from the design and its SDC](../plans/clocks-from-sdc.md)**, Decision 0037, approved on 2026-12-31:
    - **Phase 1**, #317, is merged.
-   - **Phase 2** is the pull request from `feat/sdc-clocks`, reviewed twice, with all local checks passing. It also removes every default clock period
-     (Rob, 2026-12-31). Merge it when CI is green.
+   - **Phase 2**, #319, is merged. It also removes every default clock period (Rob, 2026-12-31).
    - **Known gap:** a clock on an inout port that only divides other clocks, with no flop of its own, doesn't get its period from the SDC. The run
      stops and asks for it.
-   - **Tidying the timing flags:** [#318](https://github.com/gpu-eda/Jacquard/pull/318), a plan and Decision 0038, waits for Rob's approval. No code
-     before that. Its worktree is `.claude/worktrees/timing-flags`. Found while preparing it, by running them:
+   - **Tidying the timing flags:** [#318](https://github.com/gpu-eda/Jacquard/pull/318), a plan and Decision 0038, approved by Rob and
+     merged. The code goes on `feat/timing-options`, starting with `dump-paths`. Found while preparing it, by running them:
      - `--sdf-corner` does nothing. It's stored in `DesignArgs` and never read.
      - `dump-paths` ignores `--timing-ir` and `--sdf`. On `inv_chain_pnr` it prints 0 ps, and a timing report has 1,562 ps. So it can't replace
        `sim --enable-timing` until it uses `PathTiming`.
      - A timing file with several corners silently uses the first if `--timing-corner` is left out (`resolve_corner_index`).
      - The PR text for Phase 2 is in the session scratchpad as `pr5.md`; the changelog entry says the same.
-   - **HRX instead of HIP for AMD** (evaluated 2026-12-31, by reading HRX at `ca2bea57`; nothing was run). Recommended to Rob: stay on HIP. HRX calls
-     itself experimental, and its queue setup rejects RDNA2, so it can't run on our CI's `gfx1036` (`libamdf/src/gpu/umd/kfd/target/compute_storage.c`,
-     `pm4_queue.c`). It allows cooperative launch only on `gfx11` and some CDNA parts. HRX's own MI300X figures give graph replay about the same time as
-     stock HIP (<https://github.com/ROCm/hrx-system/pull/3216>). Its `libamdhip64.so` can stand in for HIP's, so an RDNA3 machine could try it without
-     a port. First measure how much of a run is launch cost on `gfx1036`, which nobody has, and compare with hipGraph.
+   - **HRX instead of HIP for AMD:** stay on HIP. The evaluation and the launch costs measured on `nvidia1` are in #320, in the AMD laptop spike. Rob's interest is
+     distribution, since HRX doesn't need ROCm. Trying it needs an RDNA3 machine, and Rob was asked whether there is one.
+   - **Weekly benchmarks on every architecture:** [#321](https://github.com/gpu-eda/Jacquard/pull/321), a plan and Decision 0039, approved by Rob. It's
+     stacked on #318, so rebase it onto `main` once that merges, then merge it. Build it after the timing flags.
+     - Once its slowdown issues exist, **keep a weekly check for open `regression` issues running in the session** (`/loop` or a scheduled job), and tell Rob
+       about any. The job ends with the session and expires after 30 days, so set it up again after a restart.
+   - **Threads for the CPU backend** (Phase 5, Decision 0034): an agent is building them on `feat/cpu-threads`, in the worktree `cpu-threads-code`, since Rob asked for
+     them now. Review its code and measure on the quiet M2 before opening the PR. Measure again after Phase 4's profile, which may move the point where threads pay.
 3. #314, Rocket running Dhrystone in CI's speed job, is merged. Check the benchmarks page, and that the speed job stays under its 30 minutes.
 4. Phase 4 of the CPU backend plan profiles Rocket running Dhrystone before `sha256` (Rob, 2026-12-31).
 5. Watch whether HIP jobs still fail now that #310 is in. If they do, #287 isn't solved.
