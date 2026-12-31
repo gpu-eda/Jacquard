@@ -136,13 +136,41 @@ impl<'a> Pair<'a> {
         snapshot[half..][..inputs_x.len()].copy_from_slice(inputs_x);
         self.model.step(&snapshot);
         self.model.write_outputs(&mut snapshot);
+        let before = self.watched();
+        let mut changes = vec![0; half];
+        for &(word, bits) in self.model.changes() {
+            changes[word as usize] = bits;
+        }
+        self.model.write_watched(&mut snapshot);
         let (values, x) = snapshot.split_at(half);
         let expected = self.reference.step(self.aig, self.script, inputs, inputs_x);
         for &(pos, bit) in &expected {
             let ours = (bit_at(values, pos), bit_at(x, pos));
             assert_eq!(ours, bit, "(value, x) of output {pos}, {when}");
         }
+        for ((pos, old), (_, new)) in before.into_iter().zip(self.watched()) {
+            let ours = (bit_at(values, pos), bit_at(x, pos));
+            assert_eq!(ours, new, "(value, x) of state bit {pos}, {when}");
+            // From X to X isn't a change.
+            let changed = !(old.1 && new.1) && old != new;
+            assert_eq!(bit_at(&changes, pos), changed, "state bit {pos}, {when}");
+        }
         expected
+    }
+
+    /// The interpreter's flops and RAM outputs that have a place in the state.
+    fn watched(&self) -> Vec<(u32, Bit)> {
+        let is_state = |pin: usize| {
+            matches!(
+                self.aig.drivers[pin],
+                DriverType::DFF(_) | DriverType::SRAM(_)
+            )
+        };
+        let places = self.script.input_map.iter();
+        places
+            .filter(|(&pin, _)| is_state(pin))
+            .map(|(&pin, &pos)| (pos, self.reference.pins[pin]))
+            .collect()
     }
 }
 
@@ -278,7 +306,8 @@ fn compare_with_interpreter(merge_at: Option<usize>, xprop: bool) {
     for (seed, gates) in [(1, 0), (2, 150), (3, 3000), (4, 3000), (5, 10_000)] {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
         let (aig, layout) = random_design(&mut rng, gates);
-        let script = FlattenedScriptV1::io_only(&aig, layout, xprop);
+        let mut script = FlattenedScriptV1::io_only(&aig, layout, xprop);
+        script.place_flops(&aig);
         let mut pair = Pair::new(&aig, &script);
         assert_eq!(pair.model.plan().num_flops, aig.dffs.len());
         assert!(
