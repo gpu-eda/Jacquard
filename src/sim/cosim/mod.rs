@@ -1571,14 +1571,15 @@ fn lcm(a: u64, b: u64) -> u64 {
     a / gcd(a, b) * b
 }
 
-/// The flop that drives a config-declared derived clock, if a flop drives it.
-fn derived_clock_divider(
+/// Whether a flop makes a derived clock of the config.
+fn comes_from_flop(
     aig: &AIG,
     netlistdb: &NetlistDB,
     clk_cfg: &crate::testbench::ClockConfig,
-) -> Option<crate::aig::DividerFlop> {
-    let netid = crate::sim::trace_signals::resolve_net_id(netlistdb, clk_cfg.net.as_deref()?)?;
-    *aig.derived_clocks.get(&netid)?
+) -> bool {
+    let net = clk_cfg.net.as_deref();
+    net.and_then(|net| crate::sim::trace_signals::resolve_net_id(netlistdb, net))
+        .is_some_and(|net| aig.declared_divider_nets.contains_key(&net))
 }
 
 /// Resolve a derived (on-die divided) clock config to its scheduler timing
@@ -2729,7 +2730,7 @@ fn run_cosim_generic<B: CosimBackend>(
             if clk_cfg.is_derived() {
                 // The design makes this clock's edges itself, so the scheduler has
                 // nothing to drive and no phase to shift or jitter.
-                if derived_clock_divider(aig, netlistdb, clk_cfg).is_some() {
+                if comes_from_flop(aig, netlistdb, clk_cfg) {
                     assert!(
                         clk_cfg.phase_offset_ps == 0 && clk_cfg.jitter_ps == 0,
                         "Clock config[{}] ({:?}): phase_offset_ps and jitter_ps can't be set \

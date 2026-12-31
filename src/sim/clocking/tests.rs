@@ -71,15 +71,16 @@ endmodule
     let pins = crate::aigpdk::AIGPDKLeafPins();
     let netlistdb = NetlistDB::from_sverilog_source(&source, None, &pins).unwrap();
     let descriptor = crate::bundled_descriptors::load("aigpdk").unwrap();
-    let nets = ["div".to_string()];
-    let aig =
-        AIG::from_netlistdb_with_cells_and_descriptor(&netlistdb, None, Some(&descriptor), &nets);
     let config = format!(
         r#"{{"clock_gpio": 0, "reset_gpio": 1, "reset_active_high": true, "reset_cycles": 1,
             "num_cycles": 1, "port_mapping": {{"inputs": {{"0": "clk"}}}},
             "clocks": [{{"gpio": 0, "period_ps": 10000, "name": "clk"}}, {clocks}]}}"#
     );
-    (aig, netlistdb, serde_json::from_str(&config).unwrap())
+    let config: TestbenchConfig = serde_json::from_str(&config).unwrap();
+    let nets = config.derived_clock_nets();
+    let aig =
+        AIG::from_netlistdb_with_cells_and_descriptor(&netlistdb, None, Some(&descriptor), &nets);
+    (aig, netlistdb, config)
 }
 
 const DIV: &str = r#"{"net": "div", "derived_from": "clk", "divide_by": 4}"#;
@@ -106,4 +107,26 @@ fn a_lone_divided_clock_keeps_its_period() {
     let (aig, netlistdb, config) = scheduled("DFF b1 (.CLK(div), .D(d), .Q(q));", DIV);
     let clocking = from_config(&aig, &netlistdb, &config);
     assert!(matches!(clocking, Clocking::One(40_000)), "{clocking:?}");
+}
+
+/// Nothing in the netlist says simply that two flops divide by 4 together. So without
+/// `divide_by`, the clock gets the shortest period it can have.
+#[test]
+fn a_longer_divide_ratio_has_to_be_given() {
+    let flops = "wire a, b, n, p; INV i (.A(b), .Y(n));
+        DFF d1 (.CLK(clk), .D(n), .Q(a)); DFF d2 (.CLK(clk), .D(a), .Q(b));
+        DFF x (.CLK(b), .D(d), .Q(p)); DFF y (.CLK(clk), .D(p), .Q(q));";
+    let own_period = |clocks: &str| {
+        let (aig, netlistdb, config) = scheduled(flops, clocks);
+        let Clocking::Several(tree) = from_config(&aig, &netlistdb, &config) else {
+            panic!("it has two clocks");
+        };
+        let mut found = aig.derived_clocks.iter().filter(|(_, flop)| flop.is_some());
+        let (&net, _) = found.next().unwrap();
+        tree.period_ps(AIG::net_driver_pin(&netlistdb, net).unwrap())
+    };
+    let spare = r#"{"gpio": 5, "period_ps": 7000, "name": "spare"}"#;
+    assert_eq!(own_period(spare), Some(20_000));
+    let given = r#"{"net": "b", "derived_from": "clk", "divide_by": 4}"#;
+    assert_eq!(own_period(given), Some(40_000));
 }

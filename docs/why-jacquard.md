@@ -38,7 +38,7 @@ This list is long and you should know it:
 
 - **Worst-case path enumeration.** STA tells you the top-N critical paths *over all possible inputs*. Jacquard sees only what your stimulus exercises. If your testbench misses a critical path, Jacquard's report is silent on it, apart from the count of failing flops in the log. OpenSTA would flag it.
 - **Separate rise and fall delays.** Jacquard uses the slower of the two for setup and the faster for hold, so long paths look slower than they are. See [how close it is to OpenSTA](timing-simulation.md#how-close-it-is-to-opensta).
-- **Paths between clock edges and clocks.** Jacquard gives every path one whole clock period, which is wrong between rising-edge and falling-edge flops.
+- **Paths between clock edges and clocks.** `jacquard sim` gives every path one whole clock period, which is wrong between rising-edge and falling-edge flops. `cosim` allows for related clocks.
 - **CRPR.** OpenSTA removes the pessimism of a clock path that launch and capture share. Jacquard uses each flop's own clock arrival at both ends, but doesn't apply that credit.
 - **SDC-aware constraint handling.** False paths, multi-cycle paths, generated clocks, async groups — OpenSTA reads SDC and respects it. Jacquard doesn't read SDC at the timing layer.
 - **Coverage by construction.** STA covers every path by definition. Dynamic sim covers only what's exercised.

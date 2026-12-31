@@ -264,6 +264,16 @@ if [ "$SCOPE" = all ]; then
         content_check "derived_clock_crossing_$resets" "$d/check.py" \
             "$OUT/crossing_$resets.vcd" "$resets"
     done
+    # The netlist shows its divided clocks, so the config doesn't have to list them.
+    python3 - "$d/sim_config.json" "$OUT/crossing_found.json" <<'PY'
+import json, sys
+config = json.load(open(sys.argv[1]))
+config["clocks"] = [clock for clock in config["clocks"] if "net" not in clock]
+json.dump(config, open(sys.argv[2], "w"))
+PY
+    run derived_clock_crossing_found "${crossing[@]}" --config "$OUT/crossing_found.json" \
+        --output-vcd "$OUT/crossing_found.vcd" || true
+    content_check derived_clock_crossing_found "$d/check.py" "$OUT/crossing_found.vcd" 4
     run derived_clock_crossing_xprop "${crossing[@]}" --xprop --config "$d/sim_config.json" \
         --output-vcd "$OUT/crossing_x.vcd" || true
     content_check derived_clock_crossing_xprop "$d/check.py" "$OUT/crossing_x.vcd" 4

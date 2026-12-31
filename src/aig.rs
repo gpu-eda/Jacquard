@@ -79,6 +79,9 @@ pub struct DividerFlop {
     pub cellid: usize,
     /// Whether the clock net carries the inverse of the flop's state.
     pub inverted: bool,
+    /// Whether the flop only inverts itself, so that it divides by exactly 2. Any other
+    /// divides by 2 or more.
+    pub toggles: bool,
 }
 
 /// Simulation control type for $stop and $finish.
@@ -328,21 +331,23 @@ pub struct AIG {
     /// would leave the core's drive cone unobservable.
     pub extra_observable_names: IndexMap<usize, Vec<Observable>>,
 
-    /// Config-declared *derived* (on-die divided) clocks, keyed by netlistdb net
-    /// id. `trace_clock_pin` stops at these nets instead of rejecting the divider
-    /// as a multi-input cell on the clock path.
+    /// Divided clocks that some flop or RAM uses, keyed by netlistdb net id.
+    /// `trace_clock_pin` stops at these nets.
     ///
-    /// `Some`: a flop drives the net, and the clock's edges are computed from that
-    /// flop's state (Decision 0027). `None`: something else does, so the net gets
-    /// an `InputClockFlag` and the cosim scheduler drives it as a ÷N of its parent
-    /// (gpu-eda/Jacquard#185).
+    /// `Some`: a flop's output, found by the trace (Decision 0037). The clock's edges are
+    /// computed from that flop's state (Decision 0027). `None`: a net from the config that
+    /// something else drives. It gets an `InputClockFlag`, and the cosim scheduler drives
+    /// it as a ÷N of its parent (gpu-eda/Jacquard#185).
     pub derived_clocks: IndexMap<usize, Option<DividerFlop>>,
+
+    /// For each clock net in the config that comes from a flop, that flop's output net.
+    pub declared_divider_nets: IndexMap<usize, usize>,
 
     /// The clock edge behind each flop's and RAM's clock pin. The enables only have the
     /// parent's edge for a clock that a flop divides.
     pub clock_edges: IndexMap<usize, ClockEdge>,
 
-    /// For each divider flop clocked by another divided clock, that clock's net.
+    /// For each flop clocked by a divided clock, that clock's net.
     /// Only used while building, to wire dividers in order; empty afterwards.
     pub(crate) derived_clock_of_cell: IndexMap<usize, usize>,
 }
@@ -372,6 +377,7 @@ impl Default for AIG {
             aigpin_cell_origins: Vec::new(),
             extra_observable_names: IndexMap::new(),
             derived_clocks: IndexMap::new(),
+            declared_divider_nets: IndexMap::new(),
             clock_edges: IndexMap::new(),
             derived_clock_of_cell: IndexMap::new(),
         }
@@ -902,14 +908,41 @@ impl AIG {
         Some(output.inverted)
     }
 
-    /// Find the flop that drives a declared derived clock, through any clock
-    /// buffers and inverters. `None` if other logic drives it, a clock gate
+    /// The flop with this output pin, as a clock divider. `None` if it isn't a flop's.
+    fn divider_flop(
+        netlistdb: &NetlistDB,
+        output: usize,
+        cell_descriptor: Option<&cell_model_ir::CellModelIr>,
+    ) -> Option<DividerFlop> {
+        let cellid = netlistdb.pin2cell[output];
+        if cellid == 0 {
+            return None;
+        }
+        let inverted = Self::flop_output_inverted(netlistdb, output, cell_descriptor)?;
+        let inverts_itself = |pin: usize| {
+            let source = Self::find_flop_output(netlistdb, netlistdb.pin2net[pin], cell_descriptor);
+            source.is_some_and(|(pin, inverse_of_pin)| {
+                let state = Self::flop_output_inverted(netlistdb, pin, cell_descriptor);
+                netlistdb.pin2cell[pin] == cellid && state.is_some_and(|inv| inv != inverse_of_pin)
+            })
+        };
+        let toggles = (netlistdb.cell2pin.iter_set(cellid))
+            .any(|pin| netlistdb.pinnames[pin].1.as_str() == "D" && inverts_itself(pin));
+        Some(DividerFlop {
+            cellid,
+            inverted,
+            toggles,
+        })
+    }
+
+    /// Find the flop output that drives a net, through any clock buffers and inverters,
+    /// and whether the net is its inverse. `None` if other logic drives it, a clock gate
     /// included: the gate's enable would have to be part of the edge.
-    fn find_divider_flop(
+    fn find_flop_output(
         netlistdb: &NetlistDB,
         mut netid: usize,
         cell_descriptor: Option<&cell_model_ir::CellModelIr>,
-    ) -> Option<DividerFlop> {
+    ) -> Option<(usize, bool)> {
         let mut inverted = false;
         let mut visited = std::collections::HashSet::new();
         while visited.insert(netid) {
@@ -918,11 +951,8 @@ impl AIG {
             if cellid == 0 {
                 return None;
             }
-            if let Some(inv) = Self::flop_output_inverted(netlistdb, driver, cell_descriptor) {
-                return Some(DividerFlop {
-                    cellid,
-                    inverted: inverted ^ inv,
-                });
+            if Self::flop_output_inverted(netlistdb, driver, cell_descriptor).is_some() {
+                return Some((driver, inverted));
             }
             let celltype = netlistdb.celltypes[cellid].as_str();
             inverted ^= Self::descriptor_clock_buf(celltype, cell_descriptor)?;
@@ -1045,9 +1075,13 @@ impl AIG {
                 // Follow net to driving pin - find the output pin (driver) on the net
                 let driver_pin = Self::net_driver_pin(netlistdb, netid);
                 if let Some(dp) = driver_pin {
-                    // Stop at a config-declared derived clock instead of walking
-                    // into its divider. The divider still builds as ordinary
+                    // Stop at a divided clock instead of walking into its divider. The divider still builds as ordinary
                     // logic, so the net's observable value is unaffected.
+                    if !self.derived_clocks.contains_key(&netid) {
+                        if let Some(flop) = Self::divider_flop(netlistdb, dp, cell_descriptor) {
+                            self.derived_clocks.insert(netid, Some(flop));
+                        }
+                    }
                     if let Some(&divider) = self.derived_clocks.get(&netid) {
                         record(self, dp);
                         let result = match divider {
@@ -1055,10 +1089,7 @@ impl AIG {
                             // wired, and discards the enable.
                             Some(_) if ignore_cklnqd => {
                                 let cellid = netlistdb.pin2cell[start_pinid];
-                                let is_divider = |d: &DividerFlop| d.cellid == cellid;
-                                if self.derived_clocks.values().flatten().any(is_divider) {
-                                    self.derived_clock_of_cell.insert(cellid, netid);
-                                }
+                                self.derived_clock_of_cell.insert(cellid, netid);
                                 return Ok(0);
                             }
                             Some(flop) => self.divider_edge(flop, is_negedge),
@@ -2734,23 +2765,18 @@ impl AIG {
                 );
                 continue;
             };
-            let divider = Self::find_divider_flop(netlistdb, netid, cell_descriptor);
-            match divider {
-                Some(flop) => {
-                    use netlistdb::GeneralHierName;
-                    clilog::info!(
-                        "derived clock net '{}' takes its edges from flop {}",
-                        name,
-                        netlistdb.cellnames[flop.cellid].dbg_fmt_hier()
-                    );
-                }
-                None => clilog::warn!(
-                    "derived clock net '{}' is not driven by a flop; it runs on the \
-                     scheduler, and its phase may not match the design's",
-                    name
-                ),
+            // The trace finds a clock that a flop makes by itself.
+            if let Some((pin, _)) = Self::find_flop_output(netlistdb, netid, cell_descriptor) {
+                let output = netlistdb.pin2net[pin];
+                aig.declared_divider_nets.insert(netid, output);
+                continue;
             }
-            aig.derived_clocks.insert(netid, divider);
+            clilog::warn!(
+                "derived clock net '{}' is not driven by a flop; it runs on the \
+                 scheduler, and its phase may not match the design's",
+                name
+            );
+            aig.derived_clocks.insert(netid, None);
         }
 
         clilog::info!(
@@ -2852,12 +2878,13 @@ impl AIG {
                 {
                     use netlistdb::GeneralHierName;
                     panic!(
-                        "Tracing clock pin of cell {} error: \
-                            there is a multi-input cell driving {} \
-                            that clocks this sequential element. \
-                            Clock gating need to be manually patched atm.",
+                        "The clock of {} comes from {}, on a {} cell, which isn't a buffer, \
+                         inverter, flop or supported clock gate. In cosim, a clock that is made by \
+                         other logic can go in the config's `clocks`, with `net`, \
+                         `derived_from` and `divide_by`.",
                         netlistdb.cellnames[cellid].dbg_fmt_hier(),
-                        netlistdb.pinnames[pinid].dbg_fmt_pin()
+                        netlistdb.pinnames[pinid].dbg_fmt_pin(),
+                        netlistdb.celltypes[netlistdb.pin2cell[pinid]],
                     );
                 }
             }
@@ -5822,6 +5849,11 @@ mod derived_clock_tests {
 
     /// `clk` divided by two into `div`, and a flop clocked by `gck`.
     fn build(clock_logic: &str) -> (NetlistDB, AIG) {
+        build_with(clock_logic, &["gck".to_string()])
+    }
+
+    /// The same, with these divided clocks in the config.
+    fn build_with(clock_logic: &str, nets: &[String]) -> (NetlistDB, AIG) {
         let source = format!(
             "module top(clk, rst_n, d, q);
                input clk; input rst_n; input d; output q;
@@ -5840,7 +5872,7 @@ mod derived_clock_tests {
             &netlistdb,
             None,
             Some(&crate::bundled_descriptors::load("aigpdk").unwrap()),
-            &["gck".to_string()],
+            nets,
         );
         (netlistdb, aig)
     }
@@ -5873,21 +5905,37 @@ mod derived_clock_tests {
         let clock_of = |flop| clock_of(&netlistdb, &aig, flop);
         assert_eq!(clock_of("divider"), ("clk".to_string(), false));
         assert_eq!(clock_of("inverted"), ("clk".to_string(), true));
-        assert_eq!(clock_of("user"), ("b0:Y".to_string(), false));
+        assert_eq!(clock_of("user"), ("divider:Q".to_string(), false));
     }
 
     /// A flop is found through clock buffers and inverters, and the clock then
-    /// needs no scheduler flag of its own: only `clk` has one.
+    /// needs no scheduler flag of its own: only `clk` has one. It makes no difference
+    /// whether the config lists it.
     #[test]
     fn flop_driven_clock_has_no_scheduler_flag() {
-        for (clock_logic, inverted) in [
+        for (clock_logic, falling) in [
             ("BUF b (.A(div), .Y(gck));", false),
             ("INV b (.A(div), .Y(gck));", true),
         ] {
-            let (_, aig) = build(clock_logic);
-            assert_eq!(divider(&aig).map(|d| d.inverted), Some(inverted));
-            assert_eq!(aig.clock_pin2aigpins.len(), 1);
+            for nets in [&["gck".to_string()][..], &[]] {
+                let (netlistdb, aig) = build_with(clock_logic, nets);
+                let found = divider(&aig).unwrap();
+                assert!(found.toggles && !found.inverted);
+                assert_eq!(aig.derived_clocks.len(), 1);
+                assert_eq!(aig.clock_pin2aigpins.len(), 1);
+                let clock = clock_of(&netlistdb, &aig, "user");
+                assert_eq!(clock, ("divider:Q".to_string(), falling));
+            }
         }
+    }
+
+    /// Only a flop that inverts itself is sure to divide by 2.
+    #[test]
+    fn a_flop_with_other_data_may_divide_by_more() {
+        let (_, aig) = build_with("DFF b (.CLK(clk), .D(d), .Q(gck));", &[]);
+        assert!(!divider(&aig).unwrap().toggles);
+        let (_, aig) = build_with("DFF b (.CLK(clk), .D(div), .Q(gck));", &[]);
+        assert!(!divider(&aig).unwrap().toggles);
     }
 
     /// A divider whose own clock is tied off never makes an edge.
