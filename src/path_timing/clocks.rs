@@ -13,6 +13,15 @@ pub enum Clocking {
     Several(ClockTree),
 }
 
+impl Clocking {
+    pub fn main_period_ps(&self) -> u64 {
+        match self {
+            Self::One(period_ps) => *period_ps,
+            Self::Several(tree) => tree.main_period_ps,
+        }
+    }
+}
+
 impl From<u64> for Clocking {
     fn from(period_ps: u64) -> Self {
         Self::One(period_ps)
@@ -29,8 +38,9 @@ pub struct Relation {
 }
 
 /// Clocks by the pin that drives them, as in [`ClockEdge::source`].
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ClockTree {
+    main_period_ps: u64,
     clocks: BTreeMap<usize, Clock>,
 }
 
@@ -42,6 +52,15 @@ struct Clock {
 }
 
 impl ClockTree {
+    /// `main_period_ps` is only for reports and the log.
+    pub fn new(main_period_ps: u64) -> Self {
+        let clocks = BTreeMap::new();
+        Self {
+            main_period_ps,
+            clocks,
+        }
+    }
+
     /// Add a clock that comes from outside, and is high for half its period.
     pub fn add_input(&mut self, source: usize, period_ps: u64) {
         let moves_on = None;
@@ -138,7 +157,7 @@ mod tests {
 
     /// The clocks of `tests/derived_clock_crossing`, and a separate one.
     fn tree() -> ClockTree {
-        let mut tree = ClockTree::default();
+        let mut tree = ClockTree::new(100);
         tree.add_input(CLK, 100);
         tree.add_divided(DIV, 200, [rise(CLK); 2]);
         tree.add_divided(DIV_N, 200, [fall(CLK); 2]);

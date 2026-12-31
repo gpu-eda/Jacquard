@@ -21,7 +21,7 @@ use cell_model_ir::ArcSense;
 use indexmap::IndexMap;
 use netlistdb::{Direction, GeneralHierName, NetlistDB};
 
-use crate::aig::AIG;
+use crate::aig::{ClockEdge, AIG};
 use crate::liberty_parser::{CellTiming, TimingLibrary};
 use crate::timing_report::ViolationKind;
 
@@ -338,6 +338,43 @@ impl<'a> Fanin<'a> {
         self.netlistdb.pindirect[pin] == Direction::O && cell != 0 && self.sequential[cell]
     }
 
+    /// The arcs from a flop's or RAM's clock to one of its outputs. Arcs from set and
+    /// reset pins aren't launches.
+    fn launch_arcs(&self, pin: usize) -> impl Iterator<Item = &Arc> {
+        let cell = self.netlistdb.pin2cell[pin];
+        let checks = self.tables.checks.get(&cell).map_or(&[][..], Vec::as_slice);
+        let is_clock = |pin| checks.is_empty() || checks.iter().any(|c| c.clock_pin == pin);
+        (self.tables.arcs[pin].iter()).filter(move |arc| is_clock(arc.from_pin))
+    }
+
+    /// When a flop or RAM output changes: the clock's arrival plus clock-to-Q. Only
+    /// counts the clock pins that `from` accepts.
+    fn launch(&self, pin: usize, from: impl Fn(usize) -> bool) -> Arrival {
+        self.launch_arcs(pin)
+            .filter(|arc| from(arc.from_pin))
+            .map(|arc| {
+                let clock = self.tables.clock_arrivals.get(&arc.from_pin);
+                let clock = Edges::both(clock.copied().unwrap_or_default());
+                clock.zip(arc.delay, |clock, delay| Some(clock.after(delay)))
+            })
+            .fold(Arrival::default(), merge)
+    }
+
+    /// The arrivals at every pin of what one clock edge launches. `order` is [`Walk::order`].
+    fn arrivals_from(&self, order: &[usize], from: impl Fn(usize) -> bool) -> Vec<Arrival> {
+        let mut arrival = vec![Arrival::default(); order.len()];
+        let mut arcs = Vec::new();
+        for &pin in order {
+            arrival[pin] = if self.is_launch(pin) {
+                self.launch(pin, &from)
+            } else {
+                self.arcs(pin, &mut arcs);
+                arrival_through(&arcs, &arrival)
+            };
+        }
+        arrival
+    }
+
     /// The arcs that decide a pin's arrival. For a load pin they are its wires.
     fn arcs(&self, pin: usize, out: &mut Vec<Arc>) {
         out.clear();
@@ -369,23 +406,7 @@ struct Walk {
 /// Work out the arrivals at every pin. Paths from primary inputs don't count,
 /// because nothing says when an input changes.
 fn propagate(fanin: &Fanin) -> Walk {
-    let (netlistdb, tables) = (fanin.netlistdb, fanin.tables);
-    // When a flop or RAM output changes: the clock's arrival plus clock-to-Q.
-    // Arcs from set and reset pins aren't launches.
-    let launch = |pin: usize| -> Arrival {
-        let cell = netlistdb.pin2cell[pin];
-        let checks = tables.checks.get(&cell).map_or(&[][..], Vec::as_slice);
-        tables.arcs[pin]
-            .iter()
-            .filter(|arc| checks.is_empty() || checks.iter().any(|c| c.clock_pin == arc.from_pin))
-            .map(|arc| {
-                let clock = tables.clock_arrivals.get(&arc.from_pin);
-                let clock = Edges::both(clock.copied().unwrap_or_default());
-                clock.zip(arc.delay, |clock, delay| Some(clock.after(delay)))
-            })
-            .fold(Arrival::default(), merge)
-    };
-
+    let netlistdb = fanin.netlistdb;
     #[derive(Clone, Copy, PartialEq)]
     enum Mark {
         New,
@@ -406,7 +427,7 @@ fn propagate(fanin: &Fanin) -> Walk {
                 continue;
             }
             if fanin.is_launch(pin) {
-                arrival[pin] = launch(pin);
+                arrival[pin] = fanin.launch(pin, |_| true);
                 mark[pin] = Mark::Done;
                 order.push(pin);
                 stack.pop();
@@ -450,13 +471,15 @@ pub struct EndpointCheck {
 }
 
 impl SetupHold {
-    /// The worst setup and hold for data that arrives when `data` says.
+    /// The worst setup and hold for data that arrives when `data` says. There's no hold if
+    /// the clocks never come together.
     fn check(
         &self,
         data: Arrival,
         clock: Span,
-        clock_period_ps: u64,
+        clocks: Relation,
     ) -> (Option<EndpointCheck>, Option<EndpointCheck>) {
+        let time_ps = clocks.setup_ps as i64;
         let (mut worst_setup, mut worst_hold) = (None, None);
         for (data, setup, hold) in [
             (data.rise, self.setup.rise, self.hold.rise),
@@ -466,16 +489,19 @@ impl SetupHold {
             // Round the slack down, so that a failure stays one, and make
             // the arrival agree with it.
             let latest = data.latest - clock.earliest;
-            let slack = clock_period_ps as i64 * FS_PER_PS - latest - setup;
+            let slack = time_ps * FS_PER_PS - latest - setup;
             let (slack_ps, setup_ps) = (slack.div_euclid(FS_PER_PS), to_ps(setup));
             keep_worst(
                 &mut worst_setup,
                 EndpointCheck {
-                    arrival_ps: clock_period_ps as i64 - setup_ps - slack_ps,
+                    arrival_ps: time_ps - setup_ps - slack_ps,
                     constraint_ps: setup_ps,
                     slack_ps,
                 },
             );
+            if !clocks.hold {
+                continue;
+            }
             let slack = data.earliest - clock.latest - hold;
             let (slack_ps, hold_ps) = (slack.div_euclid(FS_PER_PS), to_ps(hold));
             keep_worst(
@@ -520,9 +546,10 @@ fn fails(check: &Option<EndpointCheck>) -> bool {
     check.is_some_and(|c| c.slack_ps < 0)
 }
 
-/// Every arrival and check of a design, for one clock period.
+/// Every arrival and check of a design.
 #[derive(Debug, Clone, Default)]
 pub struct PathTiming {
+    /// The main clock's period.
     pub clock_period_ps: u64,
     /// Flops by state word, in bit order.
     flops: BTreeMap<u32, Vec<FlopTiming>>,
@@ -539,14 +566,14 @@ impl PathTiming {
         netlistdb: &NetlistDB,
         input_map: &IndexMap<usize, u32>,
         library: &TimingLibrary,
-        clock_period_ps: u64,
+        clocking: impl Into<Clocking>,
     ) -> Self {
         let mut tables = DelayTables::new(netlistdb);
         for cell in 1..netlistdb.num_cells {
             tables.add_library_cell(netlistdb, cell, library, is_sequential(aig, cell));
         }
         handle_untimed(&mut tables, netlistdb, aig);
-        Self::new(aig, netlistdb, input_map, &tables, clock_period_ps)
+        Self::new(aig, netlistdb, input_map, &tables, &clocking.into())
     }
 
     /// Timing from a timing-IR document, at one corner. Cells that the document
@@ -557,7 +584,7 @@ impl PathTiming {
         netlistdb: &NetlistDB,
         input_map: &IndexMap<usize, u32>,
         ir: &timing_ir::TimingIR<'_>,
-        clock_period_ps: u64,
+        clocking: impl Into<Clocking>,
         corner_index: u32,
         fallback: Option<&TimingLibrary>,
         debug: bool,
@@ -681,7 +708,7 @@ impl PathTiming {
             covered.iter().filter(|&&c| c).count()
         );
         handle_untimed(&mut tables, netlistdb, aig);
-        Self::new(aig, netlistdb, input_map, &tables, clock_period_ps)
+        Self::new(aig, netlistdb, input_map, &tables, &clocking.into())
     }
 
     fn new(
@@ -689,17 +716,51 @@ impl PathTiming {
         netlistdb: &NetlistDB,
         input_map: &IndexMap<usize, u32>,
         tables: &DelayTables,
-        clock_period_ps: u64,
+        clocking: &Clocking,
     ) -> Self {
+        let clock_period_ps = clocking.main_period_ps();
         let sequential: Vec<bool> = (0..netlistdb.num_cells)
             .map(|cell| is_sequential(aig, cell))
             .collect();
         let fanin = Fanin::new(netlistdb, tables, &sequential);
         let walk = propagate(&fanin);
         let arrival = &walk.arrival;
+        // What each clock edge launches, and how the edge relates to the capturing one.
+        let edge_of = |clock_pin: usize| aig.clock_edges.get(&clock_pin).copied();
+        let launches: Vec<(Option<ClockEdge>, Vec<Arrival>)> = match clocking {
+            Clocking::One(_) => vec![],
+            Clocking::Several(_) => {
+                let pins = walk.order.iter().filter(|&&pin| fanin.is_launch(pin));
+                let arcs = pins.flat_map(|&pin| fanin.launch_arcs(pin));
+                let edges: BTreeSet<_> = arcs.map(|arc| edge_of(arc.from_pin)).collect();
+                let arrivals = |edge| fanin.arrivals_from(&walk.order, |pin| edge_of(pin) == edge);
+                edges.into_iter().map(|e| (e, arrivals(e))).collect()
+            }
+        };
+        // Each arrival at a check's data pin, with what it has to meet.
+        let paths = |check: &SetupHold| -> Vec<(Arrival, Option<Relation>)> {
+            let tree = match clocking {
+                Clocking::One(period_ps) => {
+                    let relation = Relation {
+                        setup_ps: *period_ps,
+                        hold: true,
+                    };
+                    return vec![(arrival[check.data_pin], Some(relation))];
+                }
+                Clocking::Several(tree) => tree,
+            };
+            let capture = edge_of(check.clock_pin);
+            launches
+                .iter()
+                .map(|(launch, arrival)| {
+                    let relation = launch.zip(capture).and_then(|(l, c)| tree.relation(l, c));
+                    (arrival[check.data_pin], relation)
+                })
+                .collect()
+        };
 
         let mut flops = Vec::with_capacity(aig.dffs.len());
-        let (mut unplaced, mut unskewed) = (0usize, 0usize);
+        let (mut unplaced, mut unskewed, mut unrelated) = (0usize, 0usize, 0usize);
         for (&cell, dff) in &aig.dffs {
             // Look the flop up by its output. Flops with the same input but
             // different enables have a state bit each. One with a constant input
@@ -715,23 +776,33 @@ impl PathTiming {
                 setup: None,
                 hold: None,
             };
+            let mut is_unrelated = false;
             for check in tables.checks.get(&cell).into_iter().flatten() {
-                let data = arrival[check.data_pin];
-                if data == Arrival::default() {
+                if arrival[check.data_pin] == Arrival::default() {
                     continue;
                 }
                 let clock = tables.clock_arrivals.get(&check.clock_pin).copied();
                 unskewed += usize::from(clock.is_none());
                 let clock = clock.unwrap_or_default();
 
-                let (setup, hold) = check.check(data, clock, clock_period_ps);
-                if let Some(setup) = setup {
-                    keep_worst(&mut flop.setup, setup);
-                }
-                if let Some(hold) = hold {
-                    keep_worst(&mut flop.hold, hold);
+                for (data, relation) in paths(check) {
+                    if data == Arrival::default() {
+                        continue;
+                    }
+                    let Some(relation) = relation else {
+                        is_unrelated = true;
+                        continue;
+                    };
+                    let (setup, hold) = check.check(data, clock, relation);
+                    if let Some(setup) = setup {
+                        keep_worst(&mut flop.setup, setup);
+                    }
+                    if let Some(hold) = hold {
+                        keep_worst(&mut flop.hold, hold);
+                    }
                 }
             }
+            unrelated += usize::from(is_unrelated);
             flops.push(flop);
         }
         if unplaced > 0 {
@@ -744,11 +815,20 @@ impl PathTiming {
             );
         }
 
+        if unrelated > 0 {
+            clilog::info!(
+                "Path timing: {unrelated} flops have paths from clocks that aren't related \
+                 to their own, which aren't checked"
+            );
+        }
+
         let latest = arrival
             .iter()
             .map(|a| either(a.rise, a.fall).map_or(0, |s| to_ps(s.latest).max(0) as u64))
             .collect();
-        let failing = flops.iter().filter(|f| f.fails());
+        // The value check only follows one clock so far. Without a cone, a report is kept.
+        let one_clock = matches!(clocking, Clocking::One(_));
+        let failing = flops.iter().filter(|f| one_clock && f.fails());
         let cones = Cones::new(aig, input_map, &fanin, &walk, failing, clock_period_ps);
         let timing = Self {
             clock_period_ps,
