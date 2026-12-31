@@ -594,7 +594,7 @@ fn load_timing(
     if let Some(ref ir_path) = args.timing_ir {
         let clocking = match &args.testbench {
             Some(config) => super::clocking::from_config(aig, netlistdb, config),
-            None => clock_period_or_default(args.clock_period_ps).into(),
+            None => one_period(aig, args.clock_period_ps).into(),
         };
         load_timing_ir(
             script,
@@ -645,7 +645,7 @@ fn load_timing(
             args.corner.as_deref(),
             args.liberty.as_deref(),
         );
-        let clock_ps = clock_period_or_default(args.clock_period_ps);
+        let clock_ps = one_period(aig, args.clock_period_ps);
         clilog::info!(
             "Loading pre-layout timing '{}' (clock_period={}ps)",
             lib.name,
@@ -663,6 +663,17 @@ fn load_timing(
 
 /// The clock period for timing checks, if the user didn't give one.
 const DEFAULT_CLOCK_PERIOD_PS: u64 = 25_000;
+
+/// The period that `sim` checks every path against.
+fn one_period(aig: &AIG, clock_period_ps: Option<u64>) -> u64 {
+    if !aig.derived_clocks.is_empty() {
+        clilog::warn!(
+            "The design divides its own clocks, but `sim` checks every path against one period, \
+             so timing reports can be false or missing. `cosim` gives each clock its own"
+        );
+    }
+    clock_period_or_default(clock_period_ps)
+}
 
 fn clock_period_or_default(clock_period_ps: Option<u64>) -> u64 {
     clock_period_ps.unwrap_or_else(|| {

@@ -120,7 +120,7 @@ impl EdgeSkipPlan {
 
         // An asynchronous set or reset acts between clock edges. On a divider
         // that makes a clock edge, so nothing but the CPU may drive it.
-        for divider in aig.derived_clocks.values().flatten() {
+        for divider in aig.derived_clocks.values() {
             let id = divider.cellid;
             let mut cone = design.async_control_cone(&aig.dffs[&id], &mut design.unvisited());
             if !cone.all(|pin| design.is_cpu_input(pin, pins)) {
@@ -283,7 +283,6 @@ impl Design<'_> {
         let dividers: std::collections::BTreeMap<usize, (usize, usize)> = aig
             .derived_clocks
             .values()
-            .flatten()
             .map(|d| &aig.dffs[&d.cellid])
             .filter(|dff| dff.en_iv >> 1 != dff.clock_en_iv >> 1)
             .map(|dff| (dff.en_iv >> 1, (dff.en_iv, dff.clock_en_iv)))

@@ -121,12 +121,14 @@ fn a_longer_divide_ratio_has_to_be_given() {
         let Clocking::Several(tree) = from_config(&aig, &netlistdb, &config) else {
             panic!("it has two clocks");
         };
-        let mut found = aig.derived_clocks.iter().filter(|(_, flop)| flop.is_some());
-        let (&net, _) = found.next().unwrap();
+        let (&net, _) = aig.derived_clocks.first().unwrap();
         tree.period_ps(AIG::net_driver_pin(&netlistdb, net).unwrap())
     };
     let spare = r#"{"gpio": 5, "period_ps": 7000, "name": "spare"}"#;
     assert_eq!(own_period(spare), Some(20_000));
     let given = r#"{"net": "b", "derived_from": "clk", "divide_by": 4}"#;
     assert_eq!(own_period(given), Some(40_000));
+    // The ratio means nothing without its parent, so take the shortest period.
+    let lost = r#"{"net": "b", "derived_from": "typo", "divide_by": 4}"#;
+    assert_eq!(own_period(lost), Some(20_000));
 }
