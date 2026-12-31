@@ -19,6 +19,9 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 - **`jacquard cosim --backend cpu`.** The same compiled backend, with every peripheral model that cosim
   has. The C64 tapeout runs at 0.7 µs per edge on an M4 Pro, about 25 times faster than on its GPU. It
   supports `--xprop` and `--timing-ir`, and refuses checkpoints and `reg_init`.
+- **Timing reports from cosim.** `jacquard cosim` takes `--timing-report`, `--timing-summary` and
+  `--timing-report-max-violations`, on every backend, with `--timing-ir`. So setup and hold are checked in
+  the cycles that a design runs with its peripherals. All clocks must have one period for now.
 - **Video frames from cosim.** `raster_sinks` in `sim_config.json` assembles frames from a
   design's pixel strobe, sync and data nets on the GPU. Each frame goes to a UNIX socket, a
   log of checksums, or both, and `scripts/raster_view.py` shows them live. Unlike a signal
@@ -63,6 +66,8 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Fixed
 
+- **`cosim --clock-period` now sets the speed of the clock.** It only changed the UART's baud and the slacks, so
+  UART input ran at the wrong rate, and short periods crashed. A config with a `clocks` list keeps its own periods.
 - **Netlists with `signed` ports or wires are accepted.** Yosys writes them for designs that use signed ports.
 - **`sim` misread vector inputs that were written without their leading zeros.** VCD writers may drop them, and
   Icarus Verilog does, so `b101` for a 16-bit input set its top three bits and left the rest as they were.

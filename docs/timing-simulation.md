@@ -13,10 +13,10 @@ Phase 1 closed 2026-05-02; see [`plans/archive/post-phase-0-roadmap.md`](plans/a
 | Liberty parsing | ✅ |
 | SDF back-annotation via `opensta-to-ir` | ✅ |
 | Clock arrival at each flop, for launch and capture | ✅ |
-| GPU-side setup/hold violation detection | ✅ Metal, CUDA, HIP (`sim`); the `cosim` path is a follow-up |
-| **Symbolic violation messages** (`top/cpu/regs[7][bit 22] [word=42]`) | ✅ Metal, CUDA, HIP (`sim`) |
-| **`--timing-report <path.json>`** structured end-of-run report | ✅ Metal, CUDA, HIP (`sim`); not yet wired for `cosim` |
-| **`--timing-summary`** human-readable text summary | ✅ Metal, CUDA, HIP (`sim`); not yet wired for `cosim` |
+| Setup/hold violation detection | ✅ every backend, in `sim` and `cosim` |
+| **Symbolic violation messages** (`top/cpu/regs[7][bit 22] [word=42]`) | ✅ every backend, in `sim` and `cosim` |
+| **`--timing-report <path.json>`** structured end-of-run report | ✅ every backend, in `sim` and `cosim` |
+| **`--timing-summary`** human-readable text summary | ✅ every backend, in `sim` and `cosim` |
 | OpenSTA detection + version check | ✅ |
 | Multi-corner timing IR (`--timing-corner <name>`) | ✅ |
 | `--sdf-corner` (min/typ/max selection from one SDF) | ⚠ One corner at a time |

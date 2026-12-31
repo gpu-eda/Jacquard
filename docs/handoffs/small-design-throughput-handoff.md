@@ -42,15 +42,9 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
   65,536 edges.
 - `TestbenchConfig::one_clock_period` refuses derived clocks and different periods until Phase 2.
 - `CompiledBackend` copies its flops into the snapshots with `write_watched`.
-- The code is committed, with unit tests for the history. Metal and the CPU backend give the same 1,148 violations on
-  `multi_mem` (3,000 edges, `--clock-period 26000`).
-- **Open:** `sim` gives 1,153 on the same stimulus, with 5 more setup reports that `cosim` rules out. `sim` has a slot only for
-  edges that a flop uses, so 1,500 of them. `cosim` also has the falling edges, so it knows better when an input changed
-  (`Origin::Input` in `value_check.rs`). That's a guess until the 5 are checked.
-- **Open:** no test fails if `on_edge` takes the last edge's inputs from the wrong side (`input_words`).
-- Still to do: a CI check of `multi_mem` on every
-  backend against the CPU's, the exit checks in the plan (batches of 1, the MCU SoC at 25 and 15 ns, the cost), docs and CHANGELOG,
-  then the two reviews.
+- The exit checks are done, with results in the plan. For the SoC, use a timing file with a propagated clock, as
+  `scripts/ci/opensta_slack_check.sh` makes. CI's `mcu-soc-jtir` has none, and gives thousands of false hold reports.
+- Still to do: the two reviews, then the PR.
 
 **Timing on the CPU backend** is described in `docs/architecture/simulation-engine.md`, with its results in the plan. It can
 still differ from the GPU in three ways:

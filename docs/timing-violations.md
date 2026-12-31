@@ -45,8 +45,8 @@ if the flop fails setup. [Timing simulation](timing-simulation.md) describes the
        --timing-summary
    ```
 
-   For NVIDIA use `--features cuda`, and for AMD `--features hip`. `cosim` doesn't check for
-   violations.
+   For NVIDIA use `--features cuda`, and for AMD `--features hip`. `cosim` checks for violations
+   too: see [Violations in `cosim`](#violations-in-cosim).
 
 ### CLI Flags Reference
 
@@ -55,12 +55,26 @@ if the flop fails setup. [Timing simulation](timing-simulation.md) describes the
 | `--sdf <path>` | `jacquard sim`, `cosim` | Path to SDF file with back-annotated delays |
 | `--sdf-corner <min\|typ\|max>` | all | Which SDF corner to use (default: `typ`) |
 | `--sdf-debug` | all | Print unmatched SDF instances for debugging |
-| `--clock-period <ps>` | `jacquard sim` | Clock period that setup is checked against. Without it, Jacquard uses 25,000 ps and warns. |
+| `--clock-period <ps>` | `jacquard sim`, `cosim` | Clock period that setup is checked against. Without it, `sim` uses 25,000 ps and warns, and `cosim` uses the config's. In `cosim` it also sets the speed of the clock. |
 | `--enable-timing` | `jacquard sim` | Print a separate critical-path summary after the run, from library delays only. It doesn't affect violation checks. `--timing-clock-period <ps>` and `--timing-report-violations` belong to it. |
-| `--timing-report <path.json>` | `jacquard sim` | Write a structured end-of-run JSON report (schema in `src/timing_report.rs`, Decision 0008). |
-| `--timing-summary` | `jacquard sim` | Print a human-readable text summary at end of run. Independent of `--timing-report`; both can be combined. |
-| `--timing-report-max-violations <N>` | `jacquard sim` | Cap on the per-cycle violations list in `--timing-report`. Default 100k. `0` = unbounded. Totals + worst-slack always reflect every event. |
+| `--timing-report <path.json>` | `jacquard sim`, `cosim` | Write a structured end-of-run JSON report (schema in `src/timing_report.rs`, Decision 0008). |
+| `--timing-summary` | `jacquard sim`, `cosim` | Print a human-readable text summary at end of run. Independent of `--timing-report`; both can be combined. |
+| `--timing-report-max-violations <N>` | `jacquard sim`, `cosim` | Cap on the per-cycle violations list in `--timing-report`. Default 100k. `0` = unbounded. Totals + worst-slack always reflect every event. |
 | `--liberty <path>` | `jacquard sim` | Liberty library for timing data (optional, falls back to AIGPDK defaults) |
+
+### Violations in `cosim`
+
+`cosim --timing-ir design.jtir --timing-summary` checks the cycles that the design runs with its peripherals. The options and the
+report are the same as `sim`'s, on every backend, with these differences:
+
+- **It needs `--timing-ir`.** Convert an SDF file with `opensta-to-ir` first, with an SDC file that propagates the clock.
+  Without clock arrivals the hold slacks are wrong.
+- **All clocks must have one period.** It refuses clocks with different periods, and clocks with a `derived_from`.
+- **`cycle` counts every scheduler edge,** falling ones too. In `sim` it counts the edges that a flop uses.
+- **It can rule out a few more reports than `sim`,** because it also sees inputs that change at a falling edge.
+- **After `--restore`** the first reports on each clock are kept, because the edges before the checkpoint aren't there to
+  check them against.
+- **Edges aren't skipped** while it's on, so a design that's mostly idle runs slower on a GPU.
 
 ### Example: inv_chain_pnr Test Case
 
@@ -194,9 +208,7 @@ then by word_id. Flops that share a state word have a row each, told apart by `s
   captured a new value isn't in it.
 - CUDA and HIP keep at most 1,024 events per run, and each event is one state
   word in one cycle. `stats.events_dropped` counts the rest.
-- `--timing-report` is wired on all three `sim` backends (Metal, CUDA,
-  HIP). The `cosim` path does not yet route runtime violations through
-  `process_events` — bringing it in is independent plumbing.
+- `--timing-report` works in `sim` and `cosim`, on every backend.
 - The `violations` array is capped at 100,000 records by default
   (~8 MB JSON). Override or disable the cap with
   `--timing-report-max-violations <N>` (`0` = unbounded). Setup/hold
