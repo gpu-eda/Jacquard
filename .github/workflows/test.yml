@@ -512,6 +512,11 @@ jobs:
     if: inputs.code == 'true' && inputs.build_result == 'success'
     name: CUDA Blackwell Tests
     runs-on: [self-hosted, cuda, blackwell]
+    # This job and the HIP one share a host, and take turns there
+    # (ci/amd-runner/README.md, "Lost updates").
+    concurrency:
+      group: nvidia1-gpu
+      queue: max
     steps:
       - uses: actions/checkout@v6
         with:
@@ -541,6 +546,11 @@ jobs:
     # launch, so `sim` takes the non-cooperative fallback
     # (csrc/kernel_v1.hip.cpp); this job is the only standing guard on that path.
     runs-on: [self-hosted, amd, rocm]
+    # This job and the Blackwell one share a host, and take turns there
+    # (ci/amd-runner/README.md, "Lost updates").
+    concurrency:
+      group: nvidia1-gpu
+      queue: max
     timeout-minutes: 30
     steps:
       - name: Gate on the build
