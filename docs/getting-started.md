@@ -60,7 +60,8 @@ your GPU's SM/CU count.
 
 **No GPU?** Build without a GPU feature (`cargo build -r --bin jacquard`) and replace the `1` with
 `--backend cpu`. This compiles the design to machine code and runs it on one CPU thread. It's often
-the faster choice for a small or mostly idle design.
+the faster choice for a small or mostly idle design. For a long run of a busy design, `--threads 4` lets `sim` use
+up to four threads where they help.
 
 ---
 

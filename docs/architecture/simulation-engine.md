@@ -226,8 +226,16 @@ outputs in the state buffer, and of what timing reports read, which the VCD code
   model compares the words that were woken with their old values. A failing flop that changed is reported, in state
   order. The reports' code is shared with the GPU backends. `cosim` reports no violations on any backend.
 
-It runs on one thread. Tests compare it with a plain AIG
-interpreter on random designs, with and without X, and CI compares its VCDs and timing reports with each GPU backend's. [Cosim runtime](cosim-runtime.md#backends) covers its
+- **Threads.** `sim --threads N` can divide the design between two steps, when busy chunks are due to merge
+  ([Decision 0034](decisions/0034-cpu-threads-own-state.md)). `divide.rs` gives each flop, RAM and output to one part, by the
+  counts of what ran, and moves the state to a model for each part. A part has a copy of the logic that it needs, and publishes
+  its flops that others read. In `threads.rs` each thread runs a batch of steps and records its outputs. The calling thread
+  joins the records in step order, and handles assertions, `$display` and timing reports as with one thread. It divides
+  only if a step has 1 µs of work for each thread and the run is long enough to repay the time to divide. After five slow
+  batches in a row, the design goes back to one model.
+
+`cosim` runs on one thread, and so does `sim` by default. Tests compare the backend with a plain AIG
+interpreter on random designs, with and without X, and divided at several points of a run. CI compares one to four threads, and its VCDs and timing reports with each GPU backend's. [Cosim runtime](cosim-runtime.md#backends) covers its
 part in cosim. A flop whose data
 input is constant 1 reads 1 after its first enabled edge, and X before it with `--xprop`. The GPU script holds it
 at a known 0.
