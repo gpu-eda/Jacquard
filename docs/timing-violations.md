@@ -55,7 +55,7 @@ if the flop fails setup. [Timing simulation](timing-simulation.md) describes the
 | `--sdf <path>` | `jacquard sim`, `cosim` | Path to SDF file with back-annotated delays |
 | `--sdf-corner <min\|typ\|max>` | all | Which SDF corner to use (default: `typ`) |
 | `--sdf-debug` | all | Print unmatched SDF instances for debugging |
-| `--clock-period <ps>` | `jacquard sim`, `cosim` | Clock period that setup is checked against. Without it, `sim` uses 25,000 ps and warns, and `cosim` uses the config's. In `cosim` it also sets the speed of the clock. |
+| `--clock-period <ps>` | `jacquard sim`, `cosim` | Clock period that setup is checked against. Without it, `sim` uses 25,000 ps and warns, and `cosim` uses the config's. In `cosim` it also sets the speed of the clock. With a `clocks` list, one of those has to have this period. |
 | `--enable-timing` | `jacquard sim` | Print a separate critical-path summary after the run, from library delays only. It doesn't affect violation checks. `--timing-clock-period <ps>` and `--timing-report-violations` belong to it. |
 | `--timing-report <path.json>` | `jacquard sim`, `cosim` | Write a structured end-of-run JSON report (schema in `src/timing_report.rs`, Decision 0008). |
 | `--timing-summary` | `jacquard sim`, `cosim` | Print a human-readable text summary at end of run. Independent of `--timing-report`; both can be combined. |
@@ -69,7 +69,7 @@ report are the same as `sim`'s, on every backend, with these differences:
 
 - **It needs `--timing-ir`.** Convert an SDF file with `opensta-to-ir` first, with an SDC file that propagates the clock.
   Without clock arrivals the hold slacks are wrong.
-- **All clocks must have one period.** It refuses clocks with different periods, and clocks with a `derived_from`.
+- **All clocks must have one period.** It refuses clocks with different periods or phases, and clocks with a `derived_from`.
 - **`cycle` counts every scheduler edge,** falling ones too. In `sim` it counts the edges that a flop uses.
 - **It can rule out a few more reports than `sim`,** because it also sees inputs that change at a falling edge.
 - **After `--restore`** the first reports on each clock are kept, because the edges before the checkpoint aren't there to

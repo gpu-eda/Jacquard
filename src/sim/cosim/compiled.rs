@@ -55,6 +55,8 @@ struct CompiledBackend {
     gcd_ps: u64,
     state_size: usize,
     input_words: usize,
+    /// The flops only leave the model for timing reports, which read snapshots.
+    record_flops: bool,
     /// In a run with X, where the X half of `state` starts, and its input words
     /// before anything drives them.
     x_half: Option<(usize, Vec<u32>)>,
@@ -111,6 +113,7 @@ impl CosimBackend for CompiledBackend {
             gcd_ps: 0,
             state_size,
             input_words,
+            record_flops: false,
             x_half,
         };
         (backend, bus_lanes)
@@ -159,13 +162,12 @@ impl CosimBackend for CompiledBackend {
             }
             peripherals.apply_flash_din(state, x_at);
             let (inputs, outputs) = state.split_at_mut(self.state_size);
-            // The flops only leave the model for timing reports, which read snapshots.
-            if snapshots.is_some() {
+            if self.record_flops {
                 model.write_watched(inputs);
             }
             model.step(inputs);
             model.write_outputs(outputs);
-            if snapshots.is_some() {
+            if self.record_flops && edge + 1 == schedule_offset + batch {
                 model.write_watched(outputs);
             }
             peripherals.step_models(state, self.state_size);
@@ -238,6 +240,9 @@ impl CosimBackend for CompiledBackend {
 
     fn enable_vcd_ring(&mut self) {
         self.run.get_mut().snapshots = Some(Vec::new());
+    }
+    fn record_flops(&mut self) {
+        self.record_flops = true;
     }
     fn vcd_snapshot(&self, edge_in_batch: usize) -> &[u32] {
         let snapshots = self.run().snapshots.as_ref();

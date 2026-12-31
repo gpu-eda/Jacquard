@@ -4,7 +4,7 @@ use crate::event_buffer::{report_violations, ReportingCtx, SimStats, TimingCheck
 use crate::flatten::FlattenedScriptV1;
 use crate::path_timing::{PathTiming, States, ValueCheck};
 use crate::timing_report::{
-    ReportBuilder, ReportStats, RunMetadata, ViolationKind, ViolationRecord, DEFAULT_MAX_VIOLATIONS,
+    ReportBuilder, ReportStats, RunMetadata, ViolationKind, ViolationRecord,
 };
 use std::path::PathBuf;
 
@@ -27,16 +27,6 @@ pub struct TimingReportConfig {
 }
 
 impl TimingReportConfig {
-    /// The cap for `--timing-report-max-violations`: the default if it isn't given, and
-    /// none for 0.
-    pub fn cap(max_violations: Option<usize>) -> Option<usize> {
-        match max_violations {
-            None => Some(DEFAULT_MAX_VIOLATIONS),
-            Some(0) => None,
-            Some(n) => Some(n),
-        }
-    }
-
     pub fn requested(&self) -> bool {
         self.json_path.is_some() || self.text_summary
     }
@@ -116,6 +106,12 @@ impl<'a> Violations<'a> {
             report_cfg,
             builder: report_cfg.make_builder(),
         })
+    }
+
+    /// Whether any flop in a state word fails setup or hold.
+    pub fn can_fail(&self, word: u32) -> bool {
+        let masks = &self.masks[word as usize * 2..][..2];
+        masks[0] | masks[1] != 0
     }
 
     /// `states` ends with the state after `cycle_i`, and `changes` are the flops that

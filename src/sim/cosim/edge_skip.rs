@@ -616,7 +616,6 @@ mod tests {
                 flash_verbose: false,
                 check_with_cpu: false,
                 gpu_profile: false,
-                clock_period: None,
                 stimulus_vcd: None,
                 output_vcd: None,
                 dump_dff: None,

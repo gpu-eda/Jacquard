@@ -140,7 +140,7 @@ backend, and the last two need a source of delays. [Decision 0008](decisions/000
   rising-edge and falling-edge flops are the exception: they get a whole clock
   period, so setup violations on them are missed. See [`../timing-simulation.md`](../timing-simulation.md).
 - **Violation checks in `cosim` need one clock period.** It refuses designs whose clocks have different
-  periods, or are derived from each other.
+  periods or phases, or are derived from each other.
 - **Synchronous, edge-triggered logic only**, inherited from the
   [simulation engine](simulation-engine.md#constraints) — there's no timing
   model for a level-sensitive latch or asynchronous sequential feedback to

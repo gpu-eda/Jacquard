@@ -111,6 +111,63 @@ fn usage_error(message: std::fmt::Arguments) -> ! {
     std::process::exit(1);
 }
 
+/// The timing report options of `sim` and `cosim`.
+#[derive(clap::Args)]
+struct TimingReportArgs {
+    /// Write a structured JSON timing report to <PATH> at end of run. `cosim` needs
+    /// `--timing-ir` for it, and clocks that all have the same period.
+    /// Schema documented in `src/timing_report.rs` and ADR 0008.
+    #[clap(long)]
+    timing_report: Option<PathBuf>,
+
+    /// Print a human-readable text summary at end of run. Independent
+    /// of `--timing-report`; both may be combined. Format is for human
+    /// inspection — not a stable parseable contract; consumers that
+    /// need to script against it should use `--timing-report` JSON.
+    #[clap(long)]
+    timing_summary: bool,
+
+    /// Cap the per-cycle violations list in `--timing-report`. Defaults
+    /// to 100k records (~8 MB JSON). Pass `0` for unbounded — risky on
+    /// long violation-storm runs. Setup/hold totals and worst-slack
+    /// rankings always reflect every observed event regardless of cap.
+    #[clap(long)]
+    timing_report_max_violations: Option<usize>,
+}
+
+impl TimingReportArgs {
+    fn requested(&self) -> bool {
+        self.timing_report.is_some() || self.timing_summary
+    }
+
+    fn config(
+        &self,
+        design: &std::path::Path,
+        vector_source: &std::path::Path,
+        timing_source: Option<&std::path::Path>,
+        clock_period_ps: u64,
+    ) -> TimingReportConfig {
+        let name = |path: &std::path::Path| Some(path.file_name()?.to_str()?.to_string());
+        TimingReportConfig {
+            json_path: self.timing_report.clone(),
+            text_summary: self.timing_summary,
+            max_violations: match self.timing_report_max_violations {
+                None => Some(jacquard::timing_report::DEFAULT_MAX_VIOLATIONS),
+                Some(0) => None,
+                Some(n) => Some(n),
+            },
+            metadata: jacquard::timing_report::RunMetadata {
+                design: name(design),
+                vector_source: name(vector_source),
+                timing_source: timing_source.and_then(name),
+                clock_period_ps,
+                cycles_run: 0,
+                jacquard_version: env!("CARGO_PKG_VERSION").to_string(),
+            },
+        }
+    }
+}
+
 #[derive(Parser)]
 struct SimArgs {
     /// Gate-level Verilog path synthesized with AIGPDK, SKY130, or GF180MCU.
@@ -263,24 +320,8 @@ struct SimArgs {
     #[clap(long)]
     timed: bool,
 
-    /// Write a structured JSON timing report to <PATH> at end of run.
-    /// Schema documented in `src/timing_report.rs` and ADR 0008.
-    #[clap(long)]
-    timing_report: Option<PathBuf>,
-
-    /// Print a human-readable text summary at end of run. Independent
-    /// of `--timing-report`; both may be combined. Format is for human
-    /// inspection — not a stable parseable contract; consumers that
-    /// need to script against it should use `--timing-report` JSON.
-    #[clap(long)]
-    timing_summary: bool,
-
-    /// Cap the per-cycle violations list in `--timing-report`. Defaults
-    /// to 100k records (~8 MB JSON). Pass `0` for unbounded — risky on
-    /// long violation-storm runs. Setup/hold totals and worst-slack
-    /// rankings always reflect every observed event regardless of cap.
-    #[clap(long)]
-    timing_report_max_violations: Option<usize>,
+    #[clap(flatten)]
+    report: TimingReportArgs,
 
     /// Select a specific PVT corner from the timing IR by name.
     /// Defaults to corner index 0 (first declared) when unset. Required
@@ -369,20 +410,8 @@ struct CosimArgs {
     #[clap(long)]
     timing_ir: Option<PathBuf>,
 
-    /// Write a JSON report of setup and hold violations. Needs `--timing-ir`, and
-    /// clocks that all have the same period.
-    #[clap(long, value_name = "PATH")]
-    timing_report: Option<PathBuf>,
-
-    /// Print a summary of setup and hold violations at the end of the run.
-    /// Needs the same as `--timing-report`.
-    #[clap(long)]
-    timing_summary: bool,
-
-    /// The most violations to list in the report. 0 means no limit. The totals always
-    /// count them all.
-    #[clap(long, value_name = "N")]
-    timing_report_max_violations: Option<usize>,
+    #[clap(flatten)]
+    report: TimingReportArgs,
 
     /// Path to write stimulus VCD (all primary inputs driven by cosim).
     /// Per-cycle values are captured via a GPU ring buffer, so batched
@@ -770,8 +799,8 @@ fn cmd_sim(args: SimArgs) {
     // would look as if every flop passed.
     let needs_timing = [
         (args.timed, "--timed"),
-        (args.timing_report.is_some(), "--timing-report"),
-        (args.timing_summary, "--timing-summary"),
+        (args.report.timing_report.is_some(), "--timing-report"),
+        (args.report.timing_summary, "--timing-summary"),
     ];
     if let Some((_, option)) = needs_timing.iter().find(|(given, _)| *given) {
         if design.script.path_timing.is_none() {
@@ -877,23 +906,14 @@ fn cmd_sim(args: SimArgs) {
     let offsets_timestamps = parsed.offsets_timestamps;
     let num_cycles = offsets_timestamps.len();
 
-    let report_cfg = TimingReportConfig {
-        json_path: args.timing_report.clone(),
-        text_summary: args.timing_summary,
-        max_violations: TimingReportConfig::cap(args.timing_report_max_violations),
-        metadata: jacquard::timing_report::RunMetadata {
-            design: file_name(&args.netlist_verilog),
-            vector_source: file_name(&args.input_vcd),
-            timing_source: args
-                .timing_ir
-                .as_ref()
-                .or(args.sdf.as_ref())
-                .and_then(file_name),
-            clock_period_ps: (design.script.path_timing.as_ref()).map_or(0, |t| t.clock_period_ps),
-            cycles_run: 0,
-            jacquard_version: env!("CARGO_PKG_VERSION").to_string(),
-        },
-    };
+    let period = (design.script.path_timing.as_ref()).map_or(0, |t| t.clock_period_ps);
+    let source = args.timing_ir.as_deref().or(args.sdf.as_deref());
+    let report_cfg = (args.report).config(
+        &args.netlist_verilog,
+        args.input_vcd.as_ref(),
+        source,
+        period,
+    );
 
     let mut write_output = |script: &jacquard::flatten::FlattenedScriptV1, states: &[u32]| {
         if !args.timed {
@@ -1136,10 +1156,6 @@ fn drain_timing_events(
         );
     });
     violations.report(num_cycles);
-}
-
-fn file_name(path: impl AsRef<std::path::Path>) -> Option<String> {
-    Some(path.as_ref().file_name()?.to_str()?.to_string())
 }
 
 /// Log how the simulation ended.
@@ -2091,10 +2107,11 @@ fn cmd_cosim(args: CosimArgs) {
         let reader = std::io::BufReader::new(file);
         let mut config: TestbenchConfig =
             serde_json::from_reader(reader).expect("Failed to parse config JSON");
-        if args.clock_period.is_some() {
-            // The clock has to run at it too, or peripherals would be out of step with it.
-            // A `clocks` list has its own periods, and comes before this one.
-            config.clock_period_ps = args.clock_period;
+        if let Some(period) = args.clock_period {
+            if let Err(e) = config.set_clock_period(period) {
+                eprintln!("Error: --clock-period: {e}");
+                std::process::exit(1);
+            }
         }
         clilog::info!("Loaded testbench config: {:?}", config);
 
@@ -2137,13 +2154,6 @@ fn cmd_cosim(args: CosimArgs) {
             }
         }
 
-        // Determine clock period (CLI > config root > config.timing > first clock).
-        let clock_period_ps = args
-            .clock_period
-            .or(config.clock_period_ps)
-            .or(config.timing.as_ref().map(|t| t.clock_period_ps))
-            .or(config.effective_clocks().first().and_then(|c| c.period_ps));
-
         // Derived (on-die divided) clocks (gpu-eda/Jacquard#185): collect the
         // `net` of every `clocks[]` entry that declares one, so the clock
         // tracer stops there and takes the clock's edges from its divider.
@@ -2183,7 +2193,7 @@ fn cmd_cosim(args: CosimArgs) {
             sdf: None,
             sdf_corner: "typ".to_string(),
             sdf_debug: false,
-            clock_period_ps,
+            clock_period_ps: Some(config.system_clock_period_ps()),
             xprop: args.xprop,
             xprop_undriven_inputs: args.xprop,
             liberty: None,
@@ -2208,36 +2218,27 @@ fn cmd_cosim(args: CosimArgs) {
             setup::load_design(&design_args)
         };
 
-        let timing_report = (args.timing_report.is_some() || args.timing_summary).then(|| {
+        let timing_report = args.report.requested().then(|| {
+            let refuse = |why: &str| -> ! {
+                eprintln!("Error: --timing-report and --timing-summary {why}");
+                std::process::exit(1);
+            };
             let Some(timing) = &design.script.path_timing else {
-                eprintln!("Error: --timing-report and --timing-summary need --timing-ir, with a file that loads");
-                std::process::exit(1);
+                refuse("need --timing-ir, with a file that loads");
             };
+            if args.gpu_profile {
+                refuse("don't work with --gpu-profile");
+            }
             let slack_period = timing.clock_period_ps;
-            let problem = match config.one_clock_period() {
-                Err(e) => Some(e),
-                Ok(Some(period)) if period != slack_period => Some(format!(
-                    "the clocks have a period of {period} ps, but slacks would use {slack_period} ps"
+            match config.one_clock_period() {
+                Ok(period) if period == slack_period => {}
+                Ok(period) => refuse(&format!(
+                    "need slacks for the clocks' period of {period} ps, not {slack_period} ps"
                 )),
-                Ok(_) => None,
-            };
-            if let Some(problem) = problem {
-                eprintln!("Error: --timing-report and --timing-summary: {problem}");
-                std::process::exit(1);
+                Err(e) => refuse(&format!("need a single clock period: {e}")),
             }
-            TimingReportConfig {
-                json_path: args.timing_report.clone(),
-                text_summary: args.timing_summary,
-                max_violations: TimingReportConfig::cap(args.timing_report_max_violations),
-                metadata: jacquard::timing_report::RunMetadata {
-                    design: file_name(&args.netlist_verilog),
-                    vector_source: file_name(&args.config),
-                    timing_source: args.timing_ir.as_ref().and_then(file_name),
-                    clock_period_ps: timing.clock_period_ps,
-                    cycles_run: 0,
-                    jacquard_version: env!("CARGO_PKG_VERSION").to_string(),
-                },
-            }
+            let source = args.timing_ir.as_deref();
+            (args.report).config(&args.netlist_verilog, &args.config, source, slack_period)
         });
 
         let opts = CosimOpts {
@@ -2247,7 +2248,6 @@ fn cmd_cosim(args: CosimArgs) {
             flash_verbose: args.flash_verbose,
             check_with_cpu: args.check_with_cpu,
             gpu_profile: args.gpu_profile,
-            clock_period: args.clock_period,
             stimulus_vcd: args.stimulus_vcd.clone(),
             output_vcd: args.output_vcd.clone(),
             dump_dff: args.dump_dff.clone(),

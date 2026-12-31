@@ -57,19 +57,15 @@ impl<'a> States<'a> {
         }
     }
 
-    fn bit(&self, edge: usize, pos: u32) -> bool {
-        self.bit_from(0, edge, pos)
-    }
-
-    fn bit_from(&self, start: usize, edge: usize, pos: u32) -> bool {
+    pub(crate) fn bit(&self, edge: usize, pos: u32) -> bool {
         let word = pos as usize / 32;
         let place = self.places.map_or(word, |places| places[word] as usize);
-        self.words[edge * self.slot + start + place] >> (pos % 32) & 1 != 0
+        self.words[(edge - self.first_edge) * self.slot + place] >> (pos % 32) & 1 != 0
     }
 
     fn is_x(&self, edge: usize, pos: u32) -> bool {
         self.xmask
-            .is_some_and(|mask| self.bit_from(mask, edge, pos))
+            .is_some_and(|mask| self.bit(edge, pos + mask as u32 * 32))
     }
 }
 
@@ -443,8 +439,7 @@ struct Window {
 
 /// One cycle's arrivals. Many flops can be reported in the same cycle.
 struct Cycle {
-    /// With the first edge that the states had, because a window counts from there.
-    window: Option<(usize, Window)>,
+    window: Option<Window>,
     nodes: Vec<Value>,
     arrival: Vec<Arrival>,
 }
@@ -474,8 +469,6 @@ impl<'a> ValueCheck<'a> {
         flop: &FlopTiming,
         kind: ViolationKind,
     ) -> bool {
-        // From here on, edges count from the first slot.
-        let edge = edge - states.first_edge;
         // The kernel's own condition. If it doesn't hold here, the state is being read
         // from the wrong place, and real reports could be dropped.
         let captured = |edge| {
@@ -506,7 +499,11 @@ impl<'a> ValueCheck<'a> {
         if !applies || !states.bit(edge, clock_pos) {
             return false;
         }
-        let edge_before = |edge: usize| (0..edge).rev().find(|&e| states.bit(e, clock_pos));
+        let edge_before = |edge: usize| {
+            (states.first_edge..edge)
+                .rev()
+                .find(|&e| states.bit(e, clock_pos))
+        };
         let Some(previous) = edge_before(edge) else {
             return false;
         };
@@ -517,10 +514,16 @@ impl<'a> ValueCheck<'a> {
                 quiet_from: previous + 1,
             }
         } else {
+            let quiet_from = match edge_before(previous) {
+                Some(edge) => edge + 1,
+                None if states.first_edge == 0 => 0,
+                // Something could have changed in the edges that aren't there.
+                None => return false,
+            };
             Window {
                 launch: previous,
                 end: edge,
-                quiet_from: edge_before(previous).map_or(0, |e| e + 1),
+                quiet_from,
             }
         };
         let cycle = self
@@ -531,7 +534,7 @@ impl<'a> ValueCheck<'a> {
                 nodes: vec![Value::default(); cones.num_nodes],
                 arrival: vec![Arrival::default(); cones.pins.len()],
             });
-        if cycle.window != Some((states.first_edge, window)) {
+        if cycle.window != Some(window) {
             cycle.evaluate(cones, states, window);
         }
 
@@ -554,7 +557,7 @@ impl Cycle {
     }
 
     fn evaluate(&mut self, cones: &Cones, states: &States, window: Window) {
-        self.window = Some((states.first_edge, window));
+        self.window = Some(window);
         let Window {
             launch,
             end,
@@ -577,7 +580,10 @@ impl Cycle {
                     before,
                     after,
                     // An input may have changed just after the edge that saw it change.
-                    moves: !steady(launch.saturating_sub(usize::from(is_input)), end),
+                    moves: !steady(
+                        (launch - usize::from(is_input && launch > states.first_edge)),
+                        end,
+                    ),
                     unsure: !on_time || (quiet_from..=end).any(|e| states.is_x(e, pos)),
                 }
             });

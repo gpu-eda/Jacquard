@@ -67,7 +67,10 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 ### Fixed
 
 - **`cosim --clock-period` now sets the speed of the clock.** It only changed the UART's baud and the slacks, so
-  UART input ran at the wrong rate, and short periods crashed. A config with a `clocks` list keeps its own periods.
+  UART input ran at the wrong rate, and short periods crashed. With a `clocks` list, one of the clocks must
+  have that period.
+- **A cosim config with no clock period now holds reset.** The clock ran at 40 ns, but the reset and UARTs assumed
+  1 ns, so the reset lasted no time.
 - **Netlists with `signed` ports or wires are accepted.** Yosys writes them for designs that use signed ports.
 - **`sim` misread vector inputs that were written without their leading zeros.** VCD writers may drop them, and
   Icarus Verilog does, so `b101` for a 16-bit input set its top three bits and left the rest as they were.

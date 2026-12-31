@@ -44,15 +44,19 @@ the GPU backends.
 - **Batches:** `multi_mem` gives byte-identical reports with batches of 1 and 1,024, on Metal and the CPU backend.
 - **Against `sim`:** on `multi_mem`, `sim` keeps five setup reports that `cosim` rules out. Reset ends at a falling edge, which `sim`
   has no copy of, so it has to assume that reset moved later. With reset ending a cycle earlier, `sim` rules them out as well.
-- **Cost at 25 ns, on an idle M2:** the CPU backend goes from 1.0 to 1.7 µs per edge. On Metal it's too small to see, at 57 µs
-  per edge with and without. Checking a report against the values costs far more: at 15 ns the boot takes 241 µs per edge on an
+- **Cost at 25 ns, on an idle M2:** the CPU backend goes from 0.9 to 1.0 µs per edge, and Metal from 56.3 to 56.7 µs, which is
+  close to the noise. Checking a report against the values costs far more: at 15 ns the boot takes 241 µs per edge on an
   M4 Pro, with 2.5 failing flops checked per edge.
 
 **Where Phase 1 departed from the plan:**
 
-- It refuses clocks with different periods even if no flop with timing uses one of them.
+- It refuses clocks with different periods even if no flop with timing uses one of them. It also refuses different
+  phases, because the time from one clock to the other isn't a whole period then.
+- The history has a second limit, 256 MB.
 - `--clock-period` used to change the UART's baud and the slacks, but not the speed of the clock itself. Now it does for a config with
-  one clock. For a `clocks` list, a period that differs from the clocks' own is refused.
+  one clock. With a `clocks` list, one of the clocks has to have that period.
+- The clock, the reset, the UARTs and the slacks now take the main clock's period from one rule,
+  `TestbenchConfig::system_clock_period_ps`. Each had its own. A config with no period ran its clock at 40 ns, but its reset lasted no time.
 
 ## Phase 2 — several clocks
 

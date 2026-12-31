@@ -40,11 +40,11 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 - Its history has only the words that reports read (`PathTiming::report_bits`). `States::places` maps a state word to its
   place there, and `States::first_edge` says where the history starts. It goes back to the second-last rise of each clock, up to
   65,536 edges.
-- `TestbenchConfig::one_clock_period` refuses derived clocks and different periods until Phase 2.
-- `CompiledBackend` copies its flops into the snapshots with `write_watched`.
+- `TestbenchConfig::one_clock_period` refuses derived clocks, and different periods or phases, until Phase 2.
+- `CompiledBackend` copies its flops into the snapshots with `write_watched`, if `record_flops` was called.
 - The exit checks are done, with results in the plan. For the SoC, use a timing file with a propagated clock, as
   `scripts/ci/opensta_slack_check.sh` makes. CI's `mcu-soc-jtir` has none, and gives thousands of false hold reports.
-- Still to do: the two reviews, then the PR.
+- Reviewed, and in a PR on top of #311. It can merge after #311 once CI is green, since the plan is approved.
 
 **Timing on the CPU backend** is described in `docs/architecture/simulation-engine.md`, with its results in the plan. It can
 still differ from the GPU in three ways:
