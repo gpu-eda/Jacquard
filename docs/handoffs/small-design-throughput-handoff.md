@@ -22,6 +22,8 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 1. **Merge Phase 2 of [#247](https://github.com/gpu-eda/Jacquard/issues/247)**, `feat/clock-pair-slack`, once CI is green. It's reviewed
    and closes #247. Results are in the [plan](../plans/cosim-timing-reports.md).
+   It's [#315](https://github.com/gpu-eda/Jacquard/pull/315). Then, if Rob approves it, the plan for taking clocks from the netlist and SDC, with
+   Decision 0037, on branch `docs/clocks-from-sdc` (worktree `clock-plan`).
 2. **[#314](https://github.com/gpu-eda/Jacquard/pull/314)**, Rocket running Dhrystone in CI's speed job. CI is green, and the job took 17
    minutes of its 30. **Rob has to agree first,** because it adds a 55 KB recording to a public repo, and GEM-dataset has no licence.
 3. **Rob was asked** whether Phase 4 of the CPU backend plan should profile Rocket running Dhrystone before `sha256`. The CPU
