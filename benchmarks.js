@@ -41,4 +41,5 @@ const show = async (design) => {
   );
 };
 show("rocket");
+show("rocket-dhrystone");
 show("fft");
