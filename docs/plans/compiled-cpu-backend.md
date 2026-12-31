@@ -86,6 +86,25 @@ With large chunks, `fft` goes from 1.7 times slower than Verilator to slightly f
 
 **Exit:** `fft` no slower than Verilator on one thread; Rocket and the C64 no slower than now; the same outputs.
 
+**Done.** On the M4 Pro, medians of interleaved runs on one thread, in µs per cycle:
+
+| | Before | Once merged | Verilator |
+|---|---|---|---|
+| `fft` | 42.9 | 24.9 | 25.1 |
+| `sha256` | 5.8 | 4.1 | 1.4, from an earlier run |
+| Rocket, 50,000 cycles | 1.45 | 1.47 | |
+
+The C64 takes 10.6 s before and 10.8 s after for 15 million edges, which is within the noise. All outputs are the same.
+
+- The run loop counts how often each chunk runs, and how often it runs in the same step as the one before it. A merge
+  goes ahead once it would have saved 300 times the design's gates. Only chunks that run in a quarter of the steps
+  merge, because every chunk runs once at power-up and quiet ones would look alike. Rocket became three times slower
+  when it merged on that evidence.
+- Joining the merged chunks' flop ranges gave the last 5% on `fft`. Closing the gaps that merging leaves in the state
+  gained 1% to 3%, so it was left out.
+- Compiling again takes under 0.1 s for these designs. The whole `fft` recording, 10,000 cycles, averages 33 µs per
+  cycle. A run that ends just after the merge loses that time: `sha256`, 0.12 s in all, averages 8.2 µs.
+
 This comes before X and timing because it is small, and because it changes what a chunk is. X and timing code are
 generated for each chunk, so their costs are only worth measuring afterwards.
 
