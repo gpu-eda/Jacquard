@@ -32,6 +32,10 @@ pub struct States<'a> {
     pub slot: usize,
     /// Where the X mask starts in a slot, if there is one.
     pub xmask: Option<usize>,
+    /// The edge that the first slot belongs to.
+    pub first_edge: usize,
+    /// Where a slot has each word of the state, if it doesn't have them all.
+    pub places: Option<&'a [u32]>,
 }
 
 impl<'a> States<'a> {
@@ -48,16 +52,24 @@ impl<'a> States<'a> {
             xmask: script
                 .xprop_enabled
                 .then_some(script.xprop_state_offset as usize),
+            first_edge: 0,
+            places: None,
         }
     }
 
     fn bit(&self, edge: usize, pos: u32) -> bool {
-        self.words[edge * self.slot + pos as usize / 32] >> (pos % 32) & 1 != 0
+        self.bit_from(0, edge, pos)
+    }
+
+    fn bit_from(&self, start: usize, edge: usize, pos: u32) -> bool {
+        let word = pos as usize / 32;
+        let place = self.places.map_or(word, |places| places[word] as usize);
+        self.words[edge * self.slot + start + place] >> (pos % 32) & 1 != 0
     }
 
     fn is_x(&self, edge: usize, pos: u32) -> bool {
         self.xmask
-            .is_some_and(|mask| self.bit(edge, pos + mask as u32 * 32))
+            .is_some_and(|mask| self.bit_from(mask, edge, pos))
     }
 }
 
@@ -126,8 +138,14 @@ pub(super) struct Cones {
 impl Cones {
     /// Every place in the simulation state that the check reads.
     pub(super) fn state_bits(&self) -> impl Iterator<Item = u32> + '_ {
-        let clocks = self.endpoints.values().map(|e| e.clock_pos);
-        self.sources.iter().filter_map(|s| s.pos).chain(clocks)
+        self.sources
+            .iter()
+            .filter_map(|s| s.pos)
+            .chain(self.clocks())
+    }
+
+    pub(super) fn clocks(&self) -> impl Iterator<Item = u32> + '_ {
+        self.endpoints.values().map(|e| e.clock_pos)
     }
 
     pub(super) fn move_state_bits(&mut self, place: &HashMap<u32, u32>) {
@@ -425,7 +443,8 @@ struct Window {
 
 /// One cycle's arrivals. Many flops can be reported in the same cycle.
 struct Cycle {
-    window: Option<Window>,
+    /// With the first edge that the states had, because a window counts from there.
+    window: Option<(usize, Window)>,
     nodes: Vec<Value>,
     arrival: Vec<Arrival>,
 }
@@ -455,6 +474,8 @@ impl<'a> ValueCheck<'a> {
         flop: &FlopTiming,
         kind: ViolationKind,
     ) -> bool {
+        // From here on, edges count from the first slot.
+        let edge = edge - states.first_edge;
         // The kernel's own condition. If it doesn't hold here, the state is being read
         // from the wrong place, and real reports could be dropped.
         let captured = |edge| {
@@ -510,7 +531,7 @@ impl<'a> ValueCheck<'a> {
                 nodes: vec![Value::default(); cones.num_nodes],
                 arrival: vec![Arrival::default(); cones.pins.len()],
             });
-        if cycle.window != Some(window) {
+        if cycle.window != Some((states.first_edge, window)) {
             cycle.evaluate(cones, states, window);
         }
 
@@ -533,7 +554,7 @@ impl Cycle {
     }
 
     fn evaluate(&mut self, cones: &Cones, states: &States, window: Window) {
-        self.window = Some(window);
+        self.window = Some((states.first_edge, window));
         let Window {
             launch,
             end,

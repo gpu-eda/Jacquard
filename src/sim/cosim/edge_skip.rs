@@ -610,6 +610,7 @@ mod tests {
             let mut design = load(root.join("shared_bus_dut_synth.gv"), Vec::new(), false);
             let out = dir.path().join(format!("{edge_skipping:?}"));
             let opts = CosimOpts {
+                timing_report: None,
                 max_clock_edges: Some(200),
                 num_blocks: 1,
                 flash_verbose: false,

@@ -435,6 +435,26 @@ impl TestbenchConfig {
         }
     }
 
+    /// Whether one period describes every clock. If not, says why.
+    pub fn one_clock_period(&self) -> Result<(), String> {
+        let clocks = self.effective_clocks();
+        let name = |c: &ClockConfig| c.name.clone().unwrap_or("unnamed".to_string());
+        if let Some(clock) = clocks.iter().find(|c| c.is_derived()) {
+            return Err(format!(
+                "clock {} is derived from another, and slacks can only use one period so far",
+                name(clock)
+            ));
+        }
+        match clocks.iter().find(|c| c.period_ps != clocks[0].period_ps) {
+            None => Ok(()),
+            Some(clock) => Err(format!(
+                "clocks {} and {} have different periods, and slacks can only use one so far",
+                name(&clocks[0]),
+                name(clock)
+            )),
+        }
+    }
+
     /// Return the effective UART configurations (ADR 0013).
     ///
     /// Merges legacy singular `uart` (prepended) with the plural `uarts`

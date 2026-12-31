@@ -132,6 +132,8 @@ impl Bench {
             words: &words,
             slot: SLOT,
             xmask: self.xmask,
+            first_edge: 0,
+            places: None,
         };
         let mut check = self.timing.value_check();
         check.rules_out(&states, edge, capture, kind)
@@ -291,6 +293,8 @@ fn a_report_for_a_flop_that_did_not_change_is_a_mistake() {
         words: &bench.words,
         slot: SLOT,
         xmask: None,
+        first_edge: 0,
+        places: None,
     };
     let capture = flop(&bench.timing, "capture");
     let mut check = bench.timing.value_check();
@@ -315,6 +319,8 @@ fn the_next_cycle_is_worked_out_again() {
         words: &words,
         slot: SLOT,
         xmask: None,
+        first_edge: 0,
+        places: None,
     };
     let mut check = bench.timing.value_check();
     let mut at = |edge| check.rules_out(&states, edge, capture, ViolationKind::Setup);

@@ -22,4 +22,5 @@ pub mod sram_preload;
 pub mod timing_ir_loader;
 pub mod trace_signals;
 pub mod vcd_io;
+pub mod violations;
 pub mod x_sources;

@@ -21,6 +21,7 @@ use netlistdb::NetlistDB;
 use rayon::prelude::*;
 
 /// Parameters for loading a design.
+#[derive(Default)]
 pub struct DesignArgs {
     pub netlist_verilog: PathBuf,
     pub top_module: Option<String>,

@@ -787,6 +787,11 @@ impl PathTiming {
         failing.chain(self.cones.state_bits()).collect()
     }
 
+    /// The state bits that say when each clock of a checked flop rises.
+    pub fn report_clocks(&self) -> BTreeSet<u32> {
+        self.cones.clocks().collect()
+    }
+
     /// Move the state bits to `place`, which has to know all of
     /// [`report_bits`](Self::report_bits). Drops the flops that pass.
     pub fn move_report_bits(&mut self, place: &HashMap<u32, u32>) {

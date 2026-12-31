@@ -5,81 +5,10 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
+use jacquard::path_timing::States;
 use jacquard::sim::setup::DesignArgs;
 use jacquard::sim::vcd_io::InputsAtEdge;
-
-/// `--timing-report` / `--timing-summary` plumbing for `sim`.
-/// The report is built whenever either flag is requested; the
-/// flags then choose whether to write JSON, print text, or both.
-struct TimingReportConfig<'a> {
-    json_path: Option<&'a std::path::Path>,
-    text_summary: bool,
-    /// Per-cycle violations cap. `None` = unbounded, `Some(n)` = cap.
-    max_violations: Option<usize>,
-    metadata: jacquard::timing_report::RunMetadata,
-}
-
-impl TimingReportConfig<'_> {
-    fn requested(&self) -> bool {
-        self.json_path.is_some() || self.text_summary
-    }
-
-    /// Build a `ReportBuilder` when a report was requested (else `None`).
-    /// Shared by every sim backend so the construction stays in one place.
-    fn make_builder(&self) -> Option<jacquard::timing_report::ReportBuilder> {
-        // Top-N for worst-slack ranking; small constant per ADR 0008 § 4.
-        const WORST_SLACK_TOP_N: usize = 10;
-        self.requested().then(|| {
-            jacquard::timing_report::ReportBuilder::new(
-                self.metadata.clone(),
-                WORST_SLACK_TOP_N,
-                self.max_violations,
-            )
-        })
-    }
-
-    /// Finalize `builder` against `stats` and emit JSON / text per the flags.
-    /// `cycles_run` is the number of cycles whose violations were observed.
-    fn emit_report(
-        &self,
-        builder: jacquard::timing_report::ReportBuilder,
-        stats: &jacquard::event_buffer::SimStats,
-        cycles_run: u32,
-    ) {
-        let report_stats = jacquard::timing_report::ReportStats {
-            setup_violations: stats.setup_violations,
-            hold_violations: stats.hold_violations,
-            setup_ruled_out: stats.setup_ruled_out,
-            hold_ruled_out: stats.hold_ruled_out,
-            events_dropped: stats.events_dropped,
-            // violations_truncated + the TNS/THS totals are filled in by
-            // builder.finalize(); default the rest so new report fields
-            // don't have to be threaded through here.
-            ..Default::default()
-        };
-        let report = builder.finalize(cycles_run, report_stats);
-        if let Some(json_path) = self.json_path {
-            if let Err(e) = report.write_to_path(json_path) {
-                clilog::error!(
-                    "Failed to write timing report to {}: {}",
-                    json_path.display(),
-                    e
-                );
-            } else {
-                clilog::info!(
-                    "Timing report ({} violations) written to {}",
-                    report.violations.len(),
-                    json_path.display()
-                );
-            }
-        }
-        if self.text_summary {
-            // stdout (not stderr/clilog) so the summary stays separable
-            // from the violation/info noise that goes through clilog.
-            print!("{}", report.format_summary());
-        }
-    }
-}
+use jacquard::sim::violations::{log_ruled_out, TimingReportConfig, Violations};
 
 #[derive(Parser)]
 #[command(
@@ -438,6 +367,21 @@ struct CosimArgs {
     /// `docs/plans/ws3-cosim-sdf-followup.md`; not release-gating.
     #[clap(long)]
     timing_ir: Option<PathBuf>,
+
+    /// Write a JSON report of setup and hold violations. Needs `--timing-ir`, and
+    /// clocks that all have the same period.
+    #[clap(long, value_name = "PATH")]
+    timing_report: Option<PathBuf>,
+
+    /// Print a summary of setup and hold violations at the end of the run.
+    /// Needs the same as `--timing-report`.
+    #[clap(long)]
+    timing_summary: bool,
+
+    /// The most violations to list in the report. 0 means no limit. The totals always
+    /// count them all.
+    #[clap(long, value_name = "N")]
+    timing_report_max_violations: Option<usize>,
 
     /// Path to write stimulus VCD (all primary inputs driven by cosim).
     /// Per-cycle values are captured via a GPU ring buffer, so batched
@@ -933,32 +877,17 @@ fn cmd_sim(args: SimArgs) {
     let num_cycles = offsets_timestamps.len();
 
     let report_cfg = TimingReportConfig {
-        json_path: args.timing_report.as_deref(),
+        json_path: args.timing_report.clone(),
         text_summary: args.timing_summary,
-        // Translate the CLI sentinel: unset → use builder default,
-        // `Some(0)` → unbounded (None), `Some(n)` → cap at n.
-        max_violations: match args.timing_report_max_violations {
-            None => Some(jacquard::timing_report::DEFAULT_MAX_VIOLATIONS),
-            Some(0) => None,
-            Some(n) => Some(n),
-        },
+        max_violations: TimingReportConfig::cap(args.timing_report_max_violations),
         metadata: jacquard::timing_report::RunMetadata {
-            design: args
-                .netlist_verilog
-                .file_name()
-                .and_then(|s| s.to_str())
-                .map(String::from),
-            vector_source: std::path::Path::new(&args.input_vcd)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .map(String::from),
+            design: file_name(&args.netlist_verilog),
+            vector_source: file_name(&args.input_vcd),
             timing_source: args
                 .timing_ir
-                .as_deref()
-                .or(args.sdf.as_deref())
-                .and_then(|p| p.file_name())
-                .and_then(|s| s.to_str())
-                .map(String::from),
+                .as_ref()
+                .or(args.sdf.as_ref())
+                .and_then(file_name),
             clock_period_ps: (design.script.path_timing.as_ref()).map_or(0, |t| t.clock_period_ps),
             cycles_run: 0,
             jacquard_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -1176,17 +1105,6 @@ fn log_speed(cycles: usize, start: std::time::Instant) {
     );
 }
 
-/// Say how many timing reports the values of their cycle ruled out.
-fn log_ruled_out(stats: &jacquard::event_buffer::SimStats) {
-    if stats.setup_ruled_out + stats.hold_ruled_out > 0 {
-        clilog::info!(
-            "Timing reports ruled out by the values of their cycle: {} setup, {} hold",
-            stats.setup_ruled_out,
-            stats.hold_ruled_out
-        );
-    }
-}
-
 /// Report the timing violations of a run whose kernel gathered all of its events in
 /// one buffer. The bulk launch always runs every cycle, so there is nothing to stop.
 #[cfg(any(feature = "cuda", feature = "hip"))]
@@ -1194,7 +1112,7 @@ fn drain_timing_events(
     script: &jacquard::flatten::FlattenedScriptV1,
     states: &[u32],
     events: &jacquard::event_buffer::EventBuffer,
-    report_cfg: &TimingReportConfig<'_>,
+    report_cfg: &TimingReportConfig,
     num_cycles: usize,
 ) {
     use jacquard::event_buffer::{process_events, AssertConfig, MAX_EVENTS};
@@ -1207,7 +1125,7 @@ fn drain_timing_events(
             MAX_EVENTS
         );
     }
-    violations.with_reporting(states, |stats, reporting| {
+    violations.with_reporting(States::new(script, states), |stats, reporting| {
         process_events(
             events,
             &AssertConfig::default(),
@@ -1217,6 +1135,10 @@ fn drain_timing_events(
         );
     });
     violations.report(num_cycles);
+}
+
+fn file_name(path: impl AsRef<std::path::Path>) -> Option<String> {
+    Some(path.as_ref().file_name()?.to_str()?.to_string())
 }
 
 /// Log how the simulation ended.
@@ -1296,95 +1218,6 @@ impl<'a> StateEvents<'a> {
     }
 }
 
-/// Reports the timing violations of a backend that doesn't mix them with other events.
-struct Violations<'a> {
-    script: &'a jacquard::flatten::FlattenedScriptV1,
-    timing: &'a jacquard::path_timing::PathTiming,
-    value_check: jacquard::path_timing::ValueCheck<'a>,
-    /// For each state word, the flops that fail setup and those that fail hold.
-    masks: Vec<u32>,
-    stats: jacquard::event_buffer::SimStats,
-    report_cfg: &'a TimingReportConfig<'a>,
-    builder: Option<jacquard::timing_report::ReportBuilder>,
-}
-
-impl<'a> Violations<'a> {
-    /// `None` if the run has no timing.
-    fn new(
-        script: &'a jacquard::flatten::FlattenedScriptV1,
-        report_cfg: &'a TimingReportConfig<'a>,
-    ) -> Option<Self> {
-        let timing = script.path_timing.as_ref()?;
-        Some(Self {
-            script,
-            timing,
-            value_check: timing.value_check(),
-            masks: timing.violation_masks(script.reg_io_state_size as usize),
-            stats: Default::default(),
-            report_cfg,
-            builder: report_cfg.make_builder(),
-        })
-    }
-
-    /// `states` ends with the state after `cycle_i`, and `changes` are the flops that
-    /// took a new value in it, by state word.
-    fn check(&mut self, states: &[u32], cycle_i: usize, changes: &[(u32, u32)]) {
-        use jacquard::timing_report::ViolationKind;
-        let masks = std::mem::take(&mut self.masks);
-        self.with_reporting(states, |stats, mut reporting| {
-            for &(word, changed) in changes {
-                let kinds = [ViolationKind::Setup, ViolationKind::Hold];
-                for (kind, mask) in kinds.into_iter().zip(&masks[word as usize * 2..]) {
-                    let bits = changed & mask;
-                    if bits != 0 {
-                        jacquard::event_buffer::report_violations(
-                            &mut reporting,
-                            stats,
-                            kind,
-                            cycle_i as u32,
-                            word,
-                            bits,
-                        );
-                    }
-                }
-            }
-        });
-        self.masks = masks;
-    }
-
-    fn with_reporting(
-        &mut self,
-        states: &[u32],
-        report: impl FnOnce(
-            &mut jacquard::event_buffer::SimStats,
-            jacquard::event_buffer::ReportingCtx<'_, '_>,
-        ),
-    ) {
-        use jacquard::event_buffer::{ReportingCtx, TimingChecks};
-        use jacquard::timing_report::ViolationRecord;
-        let mut observer = (self.builder.as_mut()).map(|b| move |v: ViolationRecord| b.observe(v));
-        let reporting = ReportingCtx {
-            timing: Some(TimingChecks {
-                timing: self.timing,
-                value_check: &mut self.value_check,
-                states: jacquard::path_timing::States::new(self.script, states),
-            }),
-            violation_observer: observer
-                .as_mut()
-                .map(|f| f as &mut dyn FnMut(ViolationRecord)),
-        };
-        report(&mut self.stats, reporting);
-    }
-
-    fn report(self, cycles: usize) {
-        log_ruled_out(&self.stats);
-        if let Some(builder) = self.builder {
-            self.report_cfg
-                .emit_report(builder, &self.stats, cycles as u32);
-        }
-    }
-}
-
 /// Simulate on the CPU, with code compiled from the AIG (Decision 0030).
 ///
 /// `states` holds the inputs. The result adds each cycle's outputs to the next
@@ -1393,7 +1226,7 @@ fn sim_cpu(
     design: &jacquard::sim::setup::LoadedDesign,
     mut states: Vec<u32>,
     num_cycles: usize,
-    report_cfg: &TimingReportConfig<'_>,
+    report_cfg: &TimingReportConfig,
 ) -> Vec<u32> {
     let script = &design.script;
     let start = std::time::Instant::now();
@@ -1428,7 +1261,8 @@ fn sim_cpu(
         model.write_watched(after);
         cycles_completed = cycle_i + 1;
         if let Some(violations) = &mut violations {
-            violations.check(&states[..(cycle_i + 2) * slot], cycle_i, model.changes());
+            let states = States::new(script, &states[..(cycle_i + 2) * slot]);
+            violations.check(states, cycle_i, model.changes());
         }
         if !events.check(&states[(cycle_i + 1) * slot..][..slot], cycle_i) {
             break;
@@ -1447,7 +1281,7 @@ fn sim_metal(
     design: &jacquard::sim::setup::LoadedDesign,
     input_states: &[u32],
     offsets_timestamps: &[(usize, u64)],
-    report_cfg: &TimingReportConfig<'_>,
+    report_cfg: &TimingReportConfig,
 ) -> Vec<u32> {
     use jacquard::event_buffer::{
         process_events, AssertConfig, EventBuffer, ReportingCtx, SimControl, SimStats, TimingChecks,
@@ -1712,7 +1546,7 @@ fn sim_cuda(
     design: &jacquard::sim::setup::LoadedDesign,
     input_states: &[u32],
     offsets_timestamps: &[(usize, u64)],
-    report_cfg: &TimingReportConfig<'_>,
+    report_cfg: &TimingReportConfig,
 ) -> Vec<u32> {
     use jacquard::event_buffer::{AssertConfig, SimStats};
     use ulib::{AsUPtrMut, Device, UVec};
@@ -1843,7 +1677,7 @@ fn sim_hip(
     design: &jacquard::sim::setup::LoadedDesign,
     input_states: &[u32],
     offsets_timestamps: &[(usize, u64)],
-    report_cfg: &TimingReportConfig<'_>,
+    report_cfg: &TimingReportConfig,
 ) -> Vec<u32> {
     use jacquard::event_buffer::{AssertConfig, SimStats};
     use ulib::{AsUPtrMut, Device, UVec};
@@ -2368,7 +2202,32 @@ fn cmd_cosim(args: CosimArgs) {
             setup::load_design(&design_args)
         };
 
+        let timing_report = (args.timing_report.is_some() || args.timing_summary).then(|| {
+            let Some(timing) = &design.script.path_timing else {
+                eprintln!("Error: --timing-report and --timing-summary need --timing-ir");
+                std::process::exit(1);
+            };
+            if let Err(e) = config.one_clock_period() {
+                eprintln!("Error: --timing-report and --timing-summary: {e}");
+                std::process::exit(1);
+            }
+            TimingReportConfig {
+                json_path: args.timing_report.clone(),
+                text_summary: args.timing_summary,
+                max_violations: TimingReportConfig::cap(args.timing_report_max_violations),
+                metadata: jacquard::timing_report::RunMetadata {
+                    design: file_name(&args.netlist_verilog),
+                    vector_source: file_name(&args.config),
+                    timing_source: args.timing_ir.as_ref().and_then(file_name),
+                    clock_period_ps: timing.clock_period_ps,
+                    cycles_run: 0,
+                    jacquard_version: env!("CARGO_PKG_VERSION").to_string(),
+                },
+            }
+        });
+
         let opts = CosimOpts {
+            timing_report,
             max_clock_edges: args.max_clock_edges,
             num_blocks: args.num_blocks,
             flash_verbose: args.flash_verbose,

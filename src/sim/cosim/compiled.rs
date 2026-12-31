@@ -159,8 +159,15 @@ impl CosimBackend for CompiledBackend {
             }
             peripherals.apply_flash_din(state, x_at);
             let (inputs, outputs) = state.split_at_mut(self.state_size);
+            // The flops only leave the model for timing reports, which read snapshots.
+            if snapshots.is_some() {
+                model.write_watched(inputs);
+            }
             model.step(inputs);
             model.write_outputs(outputs);
+            if snapshots.is_some() {
+                model.write_watched(outputs);
+            }
             peripherals.step_models(state, self.state_size);
             peripherals.step_io(state, self.state_size);
             if let Some(snapshots) = snapshots {
