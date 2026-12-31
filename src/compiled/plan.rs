@@ -5,7 +5,7 @@
 //! used only inside its chunk stays in a register. The rest get a slot in the
 //! state: flops first, then other sources, then shared gates.
 
-use crate::aig::{DriverType, RAMBlock, AIG};
+use crate::aig::{DriverType, RAMBlock, AIG, DFF};
 use crate::aigpdk::AIGPDK_SRAM_ADDR_WIDTH;
 use crate::flatten::FlattenedScriptV1;
 use std::ops::Range;
@@ -74,12 +74,16 @@ pub struct Program {
     pub chunk_of: Vec<u32>,
     /// Slot of each pin, [`NONE`] if it's only used inside its chunk.
     pub slot_of: Vec<u32>,
+    /// Whether each pin can be X. Empty in a run without X.
+    pub x_capable: Vec<bool>,
 }
 
 /// The layout of the state, and what wakes what.
 pub struct Plan {
     pub num_slots: usize,
     pub num_flops: usize,
+    /// Slot of each flop, in the order of `AIG::dffs`.
+    pub flop_slots: Vec<u32>,
     pub num_gates: usize,
     pub ranges: Vec<FlopRange>,
     /// The part of `ranges` that each chunk computes.
@@ -121,6 +125,11 @@ fn order_gates(aig: &AIG, roots: &[usize]) -> Vec<usize> {
         }
     }
     order
+}
+
+/// A flop that is 0 from power-up on. It's never X, as on the GPU backends.
+fn is_constant(flop: &DFF) -> bool {
+    flop.d_iv == 0
 }
 
 fn ram_inputs(ram: &RAMBlock) -> impl Iterator<Item = usize> + '_ {
@@ -185,8 +194,16 @@ impl Plan {
 
     /// Plan the logic behind the script's outputs, the flops and the RAMs.
     /// `script` gives only the place of each input and output in the state buffer.
-    pub fn new(aig: &AIG, script: &FlattenedScriptV1) -> (Self, Program) {
+    /// `x_capable` says which pins can be X, and is empty in a run without X.
+    pub fn new(aig: &AIG, script: &FlattenedScriptV1, mut x_capable: Vec<bool>) -> (Self, Program) {
         let num_pins = aig.drivers.len();
+        let xprop = !x_capable.is_empty();
+        if xprop {
+            assert_eq!(x_capable.len(), num_pins);
+            for flop in aig.dffs.values().filter(|f| is_constant(f)) {
+                x_capable[flop.q] = false;
+            }
+        }
         let mut outputs: Vec<(usize, u32)> =
             script.output_map.iter().map(|(&iv, &p)| (iv, p)).collect();
         outputs.sort_unstable_by_key(|&(_, pos)| pos);
@@ -236,6 +253,8 @@ impl Plan {
             .values()
             .enumerate()
             .map(|(i, f)| match domain_ivs.binary_search(&f.en_iv) {
+                // An X enable makes its whole domain X, but not a constant flop.
+                _ if xprop && is_constant(f) => (gate_chunk(f.en_iv), always, i),
                 Ok(domain) => (gate_chunk(f.d_iv), domain, i),
                 Err(_) => (gate_chunk(f.d_iv).max(gate_chunk(f.en_iv)), always, i),
             })
@@ -405,6 +424,7 @@ impl Plan {
         let plan = Plan {
             num_slots,
             num_flops: flops.len(),
+            flop_slots: aig.dffs.values().map(|f| slot_of[f.q]).collect(),
             num_gates: order.len(),
             domains: domain_ivs.iter().map(|&iv| slot_iv(iv)).collect(),
             num_wakes: output_wake_base + outputs.len(),
@@ -422,6 +442,7 @@ impl Plan {
             chunks,
             chunk_of,
             slot_of,
+            x_capable,
         };
         (plan, program)
     }

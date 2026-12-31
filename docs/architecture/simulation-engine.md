@@ -215,11 +215,16 @@ outputs in the state buffer, which the VCD code shares with the GPU backends.
   logic, so an idle clock edge is cheap.
 - **Code.** `codegen.rs` compiles each chunk with Cranelift, in parallel. `plan.rs` knows nothing about
   Cranelift, so another code generator could be added.
+- **X.** A signal fills a 64-bit word. With `--xprop` the word has three lanes, described in `lanes.rs`: whether the
+  signal can be 1, its value, and whether it's surely 1. An AND gate is still one AND instruction. An inversion also
+  reverses the bytes, which swaps the outer lanes. The state doesn't grow, and a change of value or of X wakes the
+  same logic. Pins that can never be X skip the swap.
 
-It runs on one thread, in two states, without timing checks. Tests compare it with a plain AIG
-interpreter on random designs, and CI compares its VCDs with each GPU backend's. [Cosim runtime](cosim-runtime.md#backends) covers its
+It runs on one thread, without timing checks. Tests compare it with a plain AIG
+interpreter on random designs, with and without X, and CI compares its VCDs with each GPU backend's. [Cosim runtime](cosim-runtime.md#backends) covers its
 part in cosim. A flop whose data
-input is constant 1 reads 1 after its first enabled edge, where the GPU script holds it at 0.
+input is constant 1 reads 1 after its first enabled edge, and X before it with `--xprop`. The GPU script holds it
+at a known 0.
 
 ## Selective X-propagation
 

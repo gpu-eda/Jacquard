@@ -122,6 +122,21 @@ Several threads come later, in Phase 5, but this phase has to leave room for the
   small today ([#281](https://github.com/gpu-eda/Jacquard/issues/281)), so fix that first and agree on
   the right values against OpenSTA.
 
+**X is done** (2026-12-31). A value and its X share one word, so the state doesn't grow and most gates stay one
+instruction. The code is in `src/compiled/lanes.rs`. Values and X match `--xprop` on Metal for every design that
+`sim_backend_check.sh` and `cosim_backend_check.sh` run, and for 3,000 edges of `fft`, 6,000 of `sha256` and 4,000 of
+Rocket. The cost, in µs per edge on an idle M2, median of three runs:
+
+| | Without X | With X | Ratio | Ratio in the spike |
+|---|---|---|---|---|
+| Rocket | 1.9 | 2.2 | 1.2 | 2.8 |
+| `fft` | 32 | 42 | 1.3 | not run |
+| C64 | 0.92 | 1.33 | 1.5 | 4.0 |
+| `sha256` | 4.9 | 7.7 | 1.6 | not run |
+
+The spike kept X in a second word, and needed several instructions for each gate. A run without `--xprop` is as fast as
+before.
+
 **Exit:** X-masks identical to `--xprop`; violations identical to the corrected kernel; the cost of
 each on the C64 recorded here.
 

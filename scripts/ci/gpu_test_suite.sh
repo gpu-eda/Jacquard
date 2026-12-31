@@ -52,7 +52,9 @@ echo "::group::[$PREFIX] assertions and \$display"
 bash scripts/ci/sim_event_check.sh
 bash scripts/ci/sim_event_check.sh --backend cpu
 bash scripts/ci/sim_backend_check.sh
-bash scripts/ci/cosim_backend_check.sh
+no_x_for_rams=1
+[ "$PREFIX" != metal ] || no_x_for_rams=0
+NO_X_FOR_RAMS=$no_x_for_rams bash scripts/ci/cosim_backend_check.sh
 echo "::endgroup::"
 
 # #104: exercise the timed path (timed launcher + EventBuffer drain + report

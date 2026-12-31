@@ -473,7 +473,7 @@ fn input_layout(aig: &AIG) -> Vec<usize> {
 /// script holds only the layout of the inputs and outputs.
 pub fn load_design_io_only(args: &DesignArgs) -> LoadedDesign {
     let (netlistdb, aig, json_path) = load_aig(args);
-    let script = FlattenedScriptV1::io_only(&aig, input_layout(&aig));
+    let script = FlattenedScriptV1::io_only(&aig, input_layout(&aig), args.xprop);
     LoadedDesign {
         netlistdb,
         aig,

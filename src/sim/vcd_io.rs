@@ -1501,7 +1501,7 @@ mod timing_arrival_tests {
         let pins = crate::aigpdk::AIGPDKLeafPins();
         let netlistdb = NetlistDB::from_sverilog_source(&source, None, &pins).unwrap();
         let aig = AIG::from_netlistdb(&netlistdb);
-        let script = FlattenedScriptV1::io_only(&aig, (1..=aig.num_aigpins).collect());
+        let script = FlattenedScriptV1::io_only(&aig, (1..=aig.num_aigpins).collect(), false);
 
         let header = format!(
             "$timescale 1ps $end\n$scope module top $end\n$var wire 1 ! clk $end\n{vars}\n\

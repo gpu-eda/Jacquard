@@ -14,11 +14,11 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 - **`jacquard sim --backend cpu`.** Compiles a gate-level design to machine code and runs it
   on one CPU thread, with no GPU, compiler or partitioning. It skips logic whose inputs
   haven't changed, so it suits small or mostly idle designs. On an M4 Pro a cycle of the
-  Rocket benchmark takes 1.7 µs. It doesn't support `--xprop`, `--timed` or the timing
+  Rocket benchmark takes 1.7 µs. It supports `--xprop`, but not `--timed` or the timing
   checks yet, and says so. `NUM_BLOCKS` isn't needed. See Decision 0030.
 - **`jacquard cosim --backend cpu`.** The same compiled backend, with every peripheral model that cosim
   has. The C64 tapeout runs at 0.7 µs per edge on an M4 Pro, about 25 times faster than on its GPU. It
-  refuses `--xprop`, `--timing-ir`, checkpoints and `reg_init`.
+  supports `--xprop`, and refuses `--timing-ir`, checkpoints and `reg_init`.
 - **Video frames from cosim.** `raster_sinks` in `sim_config.json` assembles frames from a
   design's pixel strobe, sync and data nets on the GPU. Each frame goes to a UNIX socket, a
   log of checksums, or both, and `scripts/raster_view.py` shows them live. Unlike a signal

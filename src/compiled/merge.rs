@@ -223,6 +223,7 @@ mod tests {
             chunks: (0..chunks).map(|_| chunk()).collect(),
             chunk_of: Vec::new(),
             slot_of: Vec::new(),
+            x_capable: Vec::new(),
         });
         for step in 0..100 {
             (0..chunks)

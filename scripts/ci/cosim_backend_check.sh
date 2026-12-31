@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks that `jacquard cosim` gives the same results by default and with
 # `--backend cpu`. The default is the GPU, or the CPU reference backend in a binary
-# built without one.
+# built without one. Only Metal has X for RAMs in cosim. Set NO_X_FOR_RAMS=1 on the
+# others, and designs with RAMs run only without --xprop.
 #
 #   JACQUARD_BIN=target/release/jacquard bash scripts/ci/cosim_backend_check.sh
 set -euo pipefail
@@ -11,8 +12,19 @@ OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 mkdir -p target/test-out
 
+# With and without --xprop.
 # check <edges> <file that the run writes, or ""> <netlist> <cosim options>
 check() {
+  compare "$@"
+  if [ "${NO_X_FOR_RAMS:-0}" = 1 ] && grep -q "RAMGEM" "$3"; then
+    echo "same on both backends, without --xprop: $3"
+    return
+  fi
+  compare "$@" --xprop
+  echo "same on both backends: $3"
+}
+
+compare() {
   local edges="$1" extra="$2"
   shift 2
   for backend in gpu cpu; do
@@ -33,7 +45,6 @@ check() {
       exit 1
     }
   done
-  echo "same on both backends: $1"
 }
 
 T=tests

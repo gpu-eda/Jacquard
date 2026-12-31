@@ -5,12 +5,14 @@
 //!   It knows nothing about machine code.
 //! - [`codegen`] turns a plan's chunks into functions with Cranelift.
 //! - [`merge`] counts which chunks run, and merges the busy ones.
+//! - [`lanes`] says how a signal and its X fit in one word.
 //! - [`model`] holds the state and evaluates one clock edge at a time.
 //!
 //! A chunk runs only when one of its inputs changed. Flops that share an enable
 //! form a clock domain: the enable decides when they commit, and wakes no gates.
 
 pub mod codegen;
+pub mod lanes;
 pub mod merge;
 pub mod model;
 pub mod plan;

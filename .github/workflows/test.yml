@@ -131,7 +131,7 @@ jobs:
       - name: Run sim on the compiled CPU backend
         run: JACQUARD_BIN=target/release/jacquard bash scripts/ci/sim_event_check.sh --backend cpu
       - name: Compare cosim on the compiled and reference CPU backends
-        run: JACQUARD_BIN=target/release/jacquard bash scripts/ci/cosim_backend_check.sh
+        run: NO_X_FOR_RAMS=1 JACQUARD_BIN=target/release/jacquard bash scripts/ci/cosim_backend_check.sh
       - name: Run cosim CpuBackend regression
         run: bash scripts/ci/cosim_cpu_check.sh
       # Phase 2 Stage C (#105): the mcu_soc flash cosim (kept out of the fast
