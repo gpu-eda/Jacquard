@@ -5,7 +5,7 @@
 # Usage: LIBERTY=<sky130_fd_sc_hd__tt_025C_1v80.lib> \
 #          bash scripts/ci/opensta_slack_check.sh [output directory]
 #
-# OPENSTA_TO_IR and FLOP_SLACK name prebuilt binaries. OpenSTA is found the way
+# OPENSTA_TO_IR, FLOP_SLACK and JACQUARD_BIN name prebuilt binaries. OpenSTA is found the way
 # opensta-to-ir finds it.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -14,6 +14,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 export LIBERTY
 OPENSTA_TO_IR="${OPENSTA_TO_IR:-crates/opensta-to-ir/target/release/opensta-to-ir}"
 FLOP_SLACK="${FLOP_SLACK:-target/release/examples/flop_slack}"
+JACQUARD_BIN="${JACQUARD_BIN:-target/release/jacquard}"
 STA="${JACQUARD_OPENSTA_BIN:-$(bash scripts/build-opensta.sh --print-binary || command -v sta)}"
 OUT_DIR="${1:-target/opensta-slack}"
 mkdir -p "$OUT_DIR"
@@ -46,6 +47,11 @@ wait "$opensta" || { failed=1; tail -20 "$OUT_DIR/opensta.log"; }
 "$FLOP_SLACK" "$NETLIST" "$TOP" "$OUT_DIR/soc.jtir" "${PERIOD_NS}000" > "$OUT_DIR/jacquard.tsv"
 uv run scripts/compare_slack.py "$OUT_DIR/jacquard.tsv" "$OUT_DIR/opensta.tsv" \
   | tee "$OUT_DIR/comparison.txt"
+# dump-paths has the same slacks, and a path for each.
+"$JACQUARD_BIN" dump-paths "$NETLIST" --top-module "$TOP" --timing-ir "$OUT_DIR/soc.jtir" \
+  --clock-period "${PERIOD_NS}000" --limit 1000000 --json \
+  > "$OUT_DIR/paths.json" 2> "$OUT_DIR/paths.log" || { tail -20 "$OUT_DIR/paths.log"; exit 1; }
+uv run scripts/check_worst_paths.py "$OUT_DIR/paths.json" "$OUT_DIR/jacquard.tsv"
 
 # Paths between the edges of one clock, and of clocks divided from it.
 EDGES="$PWD/tests/clock_edge_slack"

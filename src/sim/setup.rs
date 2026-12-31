@@ -36,7 +36,9 @@ pub struct DesignArgs {
     pub sdf: Option<PathBuf>,
     pub sdf_corner: String,
     pub sdf_debug: bool,
-    /// Clock period in picoseconds for SDF timing. Defaults to 25000 if not set.
+    /// How many of the worst timing paths to keep for reading.
+    pub worst_paths: usize,
+    /// Clock period in picoseconds, for a design with a source of delays.
     pub clock_period_ps: Option<u64>,
     /// Enable selective X-propagation.
     pub xprop: bool,
@@ -585,7 +587,7 @@ pub fn load_design(args: &DesignArgs) -> LoadedDesign {
     use std::hash::{Hash, Hasher};
     let mut s = DefaultHasher::new();
     script.blocks_data.hash(&mut s);
-    println!("Script hash: {}", s.finish());
+    clilog::info!("Script hash: {}", s.finish());
 
     LoadedDesign {
         netlistdb,
@@ -696,6 +698,7 @@ fn load_timing(
             args.cell_descriptor.as_deref(),
             args.bundled_descriptor.as_deref(),
             args.corner.as_deref(),
+            args.worst_paths,
             args.sdf_debug,
         );
     } else if let Some(ref sdf_path) = args.sdf {
@@ -717,6 +720,7 @@ fn load_timing(
             args.cell_descriptor.as_deref(),
             args.bundled_descriptor.as_deref(),
             args.corner.as_deref(),
+            args.worst_paths,
             args.sdf_debug,
         );
     } else {
@@ -746,6 +750,7 @@ fn load_timing(
             &script.input_map,
             &lib,
             clock_ps,
+            args.worst_paths,
         ));
     }
 }
@@ -807,6 +812,7 @@ pub fn load_sdf_via_opensta_to_ir(
     cell_descriptor: Option<&Path>,
     bundled_descriptor: Option<&str>,
     l4_corner: Option<&str>,
+    worst_paths: usize,
     debug: bool,
 ) {
     let liberty_path = liberty_path.unwrap_or_else(|| {
@@ -878,6 +884,7 @@ pub fn load_sdf_via_opensta_to_ir(
         cell_descriptor,
         bundled_descriptor,
         l4_corner,
+        worst_paths,
         debug,
     );
 }
@@ -924,6 +931,7 @@ fn apply_timing_ir(
     cell_descriptor: Option<&Path>,
     bundled_descriptor: Option<&str>,
     l4_corner: Option<&str>,
+    worst_paths: usize,
     debug: bool,
 ) {
     // ADR 0019 D5: cells absent from the timing IR fall back to the cell-model-
@@ -948,6 +956,7 @@ fn apply_timing_ir(
         clocking,
         corner_index,
         liberty_fallback.as_ref(),
+        worst_paths,
         debug,
     ));
 }

@@ -58,7 +58,7 @@ impl Bench {
         // A flop with a set and reset has the same timing.
         let dff = library.cells["DFF"].clone();
         library.cells.insert("DFFSR".to_string(), dff);
-        let timing = PathTiming::from_library(&aig, &netlistdb, &map, &library, clock_period_ps);
+        let timing = PathTiming::from_library(&aig, &netlistdb, &map, &library, clock_period_ps, 0);
         let mut bench = Self {
             aig,
             netlistdb,
@@ -569,7 +569,7 @@ fn a_real_violation_is_never_ruled_out() {
             .filter(|&pin| !matches!(aig.drivers[pin], DriverType::AndGate(..)));
         let map: IndexMap<usize, u32> = held.zip(0..).collect();
         let clocking = Clocking::Several(tree);
-        let timing = PathTiming::from_library(&aig, &netlistdb, &map, &library, clocking);
+        let timing = PathTiming::from_library(&aig, &netlistdb, &map, &library, clocking, 0);
 
         // The sources change at some of their clock's edges.
         let initial: Vec<bool> = circuit.sources.iter().map(|_| rng.gen()).collect();

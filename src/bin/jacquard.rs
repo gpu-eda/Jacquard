@@ -38,10 +38,10 @@ enum Commands {
     /// Requires building with `--features metal`.
     Cosim(CosimArgs),
 
-    /// Dump AIG critical paths with timing details.
+    /// List the paths with the least setup and hold slack.
     ///
-    /// Analyzes the AIG timing and shows the critical paths from source to sink,
-    /// including cell origins (synthesis cells), gate delays, and cumulative arrivals.
+    /// Uses the same delays and checks as the timing reports of `sim` and `cosim`, without a
+    /// simulation. Shows each cell and wire on the path, with its delay.
     DumpPaths(DumpPathsArgs),
 
     /// Emit the design's X-source set as JSON (for `cosim --xprop` debugging).
@@ -661,9 +661,18 @@ struct DumpPathsArgs {
     #[clap(long = "corner", value_name = "NAME")]
     corner: Option<String>,
 
-    /// Number of critical paths to dump (default: 5).
+    /// Verilog file with the pins of cells that Jacquard doesn't know. May be repeated. The same as
+    /// in `sim` and `cosim`.
+    #[clap(long = "cell-library", value_name = "PATH")]
+    cell_library: Vec<PathBuf>,
+
+    /// How many paths to list, for setup and again for hold.
     #[clap(long, default_value = "5")]
     limit: usize,
+
+    /// Print the paths as JSON.
+    #[clap(long)]
+    json: bool,
 }
 
 #[derive(Parser)]
@@ -786,6 +795,7 @@ fn cmd_sim(args: SimArgs) {
         sdf: args.sdf.clone(),
         sdf_corner: args.sdf_corner.clone(),
         sdf_debug: args.sdf_debug,
+        worst_paths: 0,
         // Checks that --enable-timing's delays bring with them have its period.
         clock_period_ps: args
             .clock_period
@@ -1942,60 +1952,39 @@ fn cmd_dump_paths(args: DumpPathsArgs) {
         sdf: args.sdf.clone(),
         sdf_corner: args.sdf_corner.clone(),
         sdf_debug: false,
+        worst_paths: args.limit,
         clock_period_ps: args.clock_period,
         xprop: false,
         xprop_undriven_inputs: false,
         liberty: args.liberty.clone(),
         timing_ir: args.timing_ir.clone(),
         timing_corner: None,
-        cell_library: Vec::new(),
+        cell_library: args.cell_library.clone(),
         cell_descriptor: args.cell_descriptor.clone(),
         bundled_descriptor: args.bundled_descriptor.clone(),
         trace_signals: None,
         extra_observable_signals: Vec::new(),
         corner: args.corner.clone(),
-        timed: false,
+        // Without a file of delays, take the library's.
+        timed: true,
         // dump-paths is static timing analysis; no reactive scheduler, so no
         // derived-clock cut.
         derived_clock_nets: Vec::new(),
         testbench: None,
     };
 
-    let mut design = setup::load_design(&design_args);
+    // Nothing runs, so there is no need to partition the design.
+    let design = setup::load_design_io_only(&design_args);
     clilog::finish!(timer);
 
-    clilog::info!("Loading timing library...");
-    // ADR 0019 D5: descriptor L4 (explicit > bundled > netlist-prefix
-    // auto-select) → `--liberty` override → AIGPDK default, via the shared
-    // `resolve_timing_library` — same precedence as `run_timing_analysis`.
-    let lib = jacquard::liberty_parser::resolve_timing_library(
-        design.netlistdb.celltypes.iter().map(|s| s.as_str()),
-        args.cell_descriptor.as_deref(),
-        args.bundled_descriptor.as_deref(),
-        args.corner.as_deref(),
-        args.liberty.as_deref(),
-    );
-    clilog::info!("Loaded Liberty library: {}", lib.name);
-
-    // `load_design` stops if a source of delays comes without a period.
-    let from_timing = || Some(design.script.path_timing.as_ref()?.clock_period_ps);
-    let Some(clock_period_ps) = args.clock_period.or_else(from_timing) else {
-        eprintln!("Error: dump-paths needs --clock-period <ps>");
-        std::process::exit(1);
-    };
-
-    let aig = &mut design.aig;
-    aig.load_timing_library(&lib);
-    aig.clock_period_ps = clock_period_ps;
-
-    clilog::info!("Computing timing analysis...");
-    let timer_timing = clilog::stimer!("compute_timing");
-    let _report = aig.compute_timing();
-    clilog::finish!(timer_timing);
-
-    // Dump critical paths
-    let output = aig.dump_critical_paths_detailed(args.limit);
-    println!("{}", output);
+    let timing = design.script.path_timing.as_ref();
+    let paths = timing.expect("`timed` loads delays").worst_paths();
+    if args.json {
+        let json = serde_json::to_string_pretty(paths).expect("paths as JSON");
+        println!("{json}");
+    } else {
+        print!("{paths}");
+    }
 }
 
 /// Emit the design's X-source set as JSON. No GPU — builds only the static
@@ -2224,6 +2213,7 @@ fn cmd_cosim(args: CosimArgs) {
             sdf: None,
             sdf_corner: "typ".to_string(),
             sdf_debug: false,
+            worst_paths: 0,
             clock_period_ps: None,
             xprop: args.xprop,
             xprop_undriven_inputs: args.xprop,
