@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-d068d104.js";
+            window.path_to_searchindex_js = "searchindex-46ce1562.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-ae8a9102.js"></script>
@@ -16115,6 +16115,39 @@ an M2, raster sink included. Its VCD matches Metal’s over 20,000 edges. From p
 prompt, 281.8 million edges, all 111 frames have the CRCs that Metal gave. That run took 4 minutes 16
 seconds on the M2, at 0.9 µs per edge with a CI job alongside, against about two hours on the M4 Pro’s
 GPU.</p>
+<h3 id="phase-3a--chunk-size-to-suit-the-design"><a class="header" href="#phase-3a--chunk-size-to-suit-the-design">Phase 3a — chunk size to suit the design</a></h3>
+<p>A chunk is 200 gates today. Each chunk loads its inputs from memory, stores what later chunks need, and checks
+whether those values changed. Small chunks let an idle design skip more. On a busy design they skip little, and the
+loads, stores and checks are a cost.</p>
+<p>Two designs from <a href="https://github.com/zeroasiccorp/logikbench">LogikBench</a>, fed random data on every cycle, show it.
+These are µs per cycle on the M4 Pro, on one thread, each the fastest of several runs:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Gates per chunk</th><th><code>fft</code>, 61,000 cells</th><th><code>sha256</code>, 19,000 cells</th><th>Rocket</th></tr>
+</thead>
+<tbody>
+<tr><td>50</td><td>64</td><td>8.7</td><td>1.6</td></tr>
+<tr><td>200</td><td>43</td><td>5.8</td><td>1.7</td></tr>
+<tr><td>600</td><td>32</td><td>5.4</td><td>2.2</td></tr>
+<tr><td>2,000</td><td>26</td><td>4.7</td><td>3.8</td></tr>
+<tr><td>6,000</td><td>23</td><td>6.8</td><td>6.2</td></tr>
+<tr><td>20,000</td><td>23</td><td>4.1</td><td>17</td></tr>
+<tr><td>Verilator on the same netlist</td><td>25</td><td>1.4</td><td>about 106, on another machine</td></tr>
+</tbody>
+</table>
+</div>
+<p>With large chunks, <code>fft</code> goes from 1.7 times slower than Verilator to slightly faster. The outputs match the RTL at
+200 gates and at the largest sizes. Rocket needs small chunks, so no fixed size suits every design.</p>
+<ul>
+<li>Start with small chunks and count how often each runs. After some cycles, merge neighbours that nearly always run
+together, and compile those again. A design can then have large chunks in its busy parts only.</li>
+<li>Keep the counts out of the generated code, so that an idle design pays nothing for them.</li>
+<li>Compiling again takes time. Do it once, and only on runs long enough to repay it.</li>
+</ul>
+<p><strong>Exit:</strong> <code>fft</code> no slower than Verilator on one thread; Rocket and the C64 no slower than now; the same outputs.</p>
+<p>This comes before X and timing because it is small, and because it changes what a chunk is. X and timing code are
+generated for each chunk, so their costs are only worth measuring afterwards.</p>
 <h3 id="phase-3--x-and-timing"><a class="header" href="#phase-3--x-and-timing">Phase 3 — X and timing</a></h3>
 <ul>
 <li>X as a compile-time variant. The spike built X only through C++, so measure it with Cranelift first.</li>
@@ -16125,14 +16158,17 @@ the right values against OpenSTA.</li>
 <p><strong>Exit:</strong> X-masks identical to <code>--xprop</code>; violations identical to the corrected kernel; the cost of
 each on the C64 recorded here.</p>
 <h3 id="phase-4--busy-designs"><a class="header" href="#phase-4--busy-designs">Phase 4 — busy designs</a></h3>
-<p>The spike’s code is slower than Verilator’s when everything is active.</p>
+<p>Phase 3a deals with the largest cost. <code>sha256</code> stays about three times slower than Verilator even with large chunks,
+and the reason isn’t known yet.</p>
 <ul>
-<li>Recover XOR and multiplexer operations from the AIG.</li>
+<li>Profile <code>sha256</code> first.</li>
+<li>Recover XOR and multiplexer operations from the AIG. This is worth less than expected: a count of the simple cases
+finds 8% fewer operations on <code>fft</code>, 15% on <code>sha256</code> and 19% on Rocket.</li>
 <li>Lay out state so that a chunk’s values sit together.</li>
 <li>Run islands on several threads.</li>
 </ul>
-<p><strong>Exit:</strong> no slower than one-thread Verilator on Rocket with every chunk running, or a recorded reason
-why not.</p>
+<p><strong>Exit:</strong> no slower than one-thread Verilator on <code>sha256</code>, and on Rocket with every chunk running, or a
+recorded reason why not.</p>
 <h3 id="later"><a class="header" href="#later">Later</a></h3>
 <ul>
 <li><strong>Fault simulation.</strong> 128 to 512 faulty copies per word already work in the spike. The CPU beat both
@@ -16141,8 +16177,8 @@ GPUs at it.</li>
 </ul>
 <h2 id="risks"><a class="header" href="#risks">Risks</a></h2>
 <ul>
-<li><strong>Activity.</strong> Every measured workload was quiet. Find a busy one before Phase 4, because that
-decides how much Phase 4 matters.</li>
+<li><strong>Activity.</strong> Rocket, NVDLA, Gemmini and the C64 are mostly quiet. <code>fft</code> and <code>sha256</code> are fully busy, but random data
+on every cycle is an extreme too. Real workloads lie between, and none of those has been measured.</li>
 <li><strong>Cranelift is unproven here beyond two-state on Apple silicon.</strong> Check X, 128-bit words and x86 early.</li>
 <li><strong>Two engines.</strong> Each feature needs an equivalence test, or they will drift apart.</li>
 </ul>
