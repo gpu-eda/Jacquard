@@ -30,7 +30,15 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
      - `overrides_sdc` in `ClockConfig`, `--override-sdc-period`, and overrides in the log and the timing report.
      - Periods from the timing file, where the config has none. No hold checks on a clock that isn't propagated.
      - `warn_if_outdated` for files older than 0.4.0: clocks can't be compared.
+     - **No default clock periods** (Rob, 2026-12-31). If the flag, config and timing file give none, stop with an error. Today `sim` uses 25,000 ps,
+       `cosim` 40,000 (`src/testbench.rs`), and `dump-paths` and `--timing-clock-period` 1,000. `sim` without timing needs none. Of the 19 configs in
+       the repo, only `tests/dff_edge_test/sim_config.json` has no period. This departs from the plan, so record it there.
+     - The `--help` of `--timing-report` still says that `cosim` needs clocks with the same period, and the flags table in
+       `docs/timing-violations.md` says that `cosim` takes `--sdf`. Both are wrong.
    - CI scripts and tests that pass `--clock-period` with a timing file may need `--override-sdc-period`.
+   - **Tidying the timing flags:** Rob says they're a mess. Proposed in chat, waiting for an answer: one `--clock-period`, one `--corner`, the same timing
+     flags for `sim` and `cosim`, and `dump-paths` instead of `--enable-timing`. It changes the CLI, so it needs a plan first. A reference page
+     generated from `--help`, with a CI check, was offered too.
 3. **[#314](https://github.com/gpu-eda/Jacquard/pull/314)**, Rocket running Dhrystone in CI's speed job. Rob approved it, and it's in the merge
    queue. Check the benchmarks page afterwards, and that the speed job stays under its 30 minutes.
 4. Phase 4 of the CPU backend plan profiles Rocket running Dhrystone before `sha256` (Rob, 2026-12-31).
