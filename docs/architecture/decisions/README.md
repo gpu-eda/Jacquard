@@ -118,6 +118,7 @@ retired as the records are reframed to the immutable model.*
 | [0035](0035-cosim-violations-on-the-host.md) | Cosim finds timing violations on the host | Accepted |
 | [0036](0036-slack-per-clock-pair.md) | Slack is worked out for each pair of clocks | Accepted |
 | [0037](0037-clocks-from-the-design-and-sdc.md) | Clocks come from the design and its SDC | Accepted |
+| [0038](0038-one-meaning-for-each-timing-option.md) | One meaning for each timing option | Accepted |
 
 ## How the decisions relate
 
