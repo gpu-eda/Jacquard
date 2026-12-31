@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2026-12-31
-**Branch:** `feat/compiled-xprop` in `.claude/worktrees/rocket-bench`. Start new work from `main`.
+**Branch:** `feat/compiled-timing` in `.claude/worktrees/rocket-bench`. Start new work from `main`.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -20,13 +20,31 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 **Next session should pick up:** these, in order.
 
-1. Merge [#307](https://github.com/gpu-eda/Jacquard/pull/307), the threads spike and Decision 0034, which Rob approved on
-   2026-12-31. Then merge the pull request for `feat/compiled-xprop`, which puts X on the CPU backend. It's code for an
-   approved plan, so it needs only green CI.
-2. **Timing on the CPU backend,** the rest of Phase 3. Rob approved starting. Follow the rules for timing in
-   [Decision 0034](../architecture/decisions/0034-cpu-threads-own-state.md): check setup and hold where a flop commits, and
-   record each violation with its step and flop. The GPU's rules are in Decisions 0031 and 0033.
-3. Then Phase 4, starting with a profile of `sha256`, and Phase 5, threads.
+1. Check that [#307](https://github.com/gpu-eda/Jacquard/pull/307) merged. It's approved, and was put in the merge queue on
+   2026-12-31. The queue drops a pull request if a job fails, so read its state. #306 was dropped once that way.
+2. Then rebase [#308](https://github.com/gpu-eda/Jacquard/pull/308), X on the CPU backend, onto `main`, point it at `main`, and
+   merge it once CI is green. It's code for an approved plan, so it doesn't need Rob.
+3. **Timing on the CPU backend,** the rest of Phase 3, is in progress on `feat/compiled-timing`, which sits on
+   `feat/compiled-xprop`. Rob approved starting. The design is below.
+4. Then Phase 4, starting with a profile of `sha256`, and Phase 5, threads.
+
+**How timing on the CPU backend works:**
+
+- `PathTiming` is computed as for the GPU. `load_design_io_only` first gives every flop and RAM output a place in the
+  state buffer (`place_flops`), then keeps only what reports read (`keep_report_bits`): the failing flops, and the flops,
+  RAM outputs and clocks that `ValueCheck` looks at.
+- `Plan::watched` holds those words, with wake flags of their own. After each commit `Model::compare_watched` compares the
+  woken words with their old values. `Model::changes` gives the changed bits, by the kernel's rule: X to X isn't a change.
+- `sim_cpu` applies `PathTiming::violation_masks` to the changes and raises the same events as the GPU, so
+  `process_events`, `ValueCheck` and the report code stay shared. The state history gets the watched words too. Its first
+  slot comes from `Model::write_watched` before the first step.
+- Events come in word order within a step, so a report is the same on every run. More than 1,024 in one step have to be
+  processed in several batches.
+- `sim` should then refuse only `--check-with-cpu`. `cosim` can take `--timing-ir`, which only sets the arrival times in its
+  VCD; no backend reports violations there (#247).
+- **Exit check:** run `scripts/ci/kernel_variant_check.sh` with `--backend cpu`, for the same violation counts and `--timed`
+  output. When comparing reports with the GPU, ignore the word and bit in a flop's site, because the layouts differ.
+  Then measure the cost on the C64 or Rocket, on `macos-runner-1`, and record it in the plan.
 
 **Known differences in X from the GPU,** found in review:
 
@@ -86,7 +104,8 @@ $J cosim --backend cpu --config $K/c64_raster.json \
 
 | PR | What | State |
 |---|---|---|
-| [#307](https://github.com/gpu-eda/Jacquard/pull/307) | Threads spike, Decision 0034, plan Phase 5 | Approved. Merge once CI passes |
+| [#307](https://github.com/gpu-eda/Jacquard/pull/307) | Threads spike, Decision 0034, plan Phase 5 | Approved, in the merge queue |
+| [#308](https://github.com/gpu-eda/Jacquard/pull/308) | X on the CPU backend | Merge after #307, once CI passes |
 | [#291](https://github.com/gpu-eda/Jacquard/pull/291) | Open questions on SDF simulation | Don't merge. Rob has asked outside reviewers |
 
 Merged: #285, #288 to #290, #292 to #306, and c64-tapeout #1 to #4.
