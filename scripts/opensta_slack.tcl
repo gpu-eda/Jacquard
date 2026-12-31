@@ -1,9 +1,10 @@
 # Write the worst setup and hold slack of every register, in picoseconds, for
 # scripts/compare_slack.py. Run by OpenSTA, with these environment variables:
-#   LIBERTY, VERILOG, TOP, SDC: the design, as given to opensta-to-ir
+#   LIBERTY, VERILOG, TOP, SDC: the design, as given to opensta-to-ir. LIBERTY can be a
+#                               list of files, separated by spaces
 #   SDF:                        its delays, if they don't come from the library
 #   OUT:                        the file to write
-read_liberty $::env(LIBERTY)
+foreach liberty $::env(LIBERTY) { read_liberty $liberty }
 read_verilog $::env(VERILOG)
 link_design $::env(TOP)
 if { [info exists ::env(SDF)] } { read_sdf $::env(SDF) }
