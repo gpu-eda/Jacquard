@@ -15,8 +15,8 @@ again from the values around that clock edge, through only the signals that can 
 then passes, there's no report, and the run counts it as ruled out. A report therefore means that a late
 signal was possible in that cycle, glitches included.
 
-A report always stays where that check has no answer: a path longer than two periods, a set or reset that
-is active, an X, a flop on the falling edge, or a flop that another clock edge changed. A hold report also stays
+A report always stays where that check has no answer, such as a set or reset that is active, or an X. In `sim` that
+includes a path longer than two periods, a flop on the falling edge, and a flop that another clock edge changed. A hold report also stays
 if the flop fails setup. [Timing simulation](timing-simulation.md) describes the model and what it leaves out.
 
 ## Enabling Timing Checks
@@ -69,7 +69,9 @@ report are the same as `sim`'s, on every backend, with these differences:
 
 - **It needs `--timing-ir`.** Convert an SDF file with `opensta-to-ir` first, with an SDC file that propagates the clock.
   Without clock arrivals the hold slacks are wrong.
-- **All clocks must have one period.** It refuses clocks with different periods or phases, and clocks with a `derived_from`.
+- **It allows for several clocks.** A path has the time between the edge that launches it and the one that captures it, from the
+  config's `clocks`. Paths between clocks that aren't derived from each other, or from a common one, aren't checked, and the
+  log says how many flops have one. The SDC file has to define the divided clocks too, with `create_generated_clock`.
 - **`cycle` counts every scheduler edge,** falling ones too. In `sim` it counts the edges that a flop uses.
 - **It can rule out a few more reports than `sim`,** because it also sees inputs that change at a falling edge.
 - **After `--restore`** the first reports on each clock are kept, because the edges before the checkpoint aren't there to
@@ -101,7 +103,7 @@ cargo run -r --features metal --bin jacquard -- sim \
 | **name** | The flop, then its bit and word in the simulation state |
 | **arrival** | Latest arrival at the flop's data input, after its own clock edge (ps) |
 | **setup** | The flop's setup time (ps) |
-| **slack** | `clock period - arrival - setup`. Negative is the size of the violation |
+| **slack** | `clock period - arrival - setup`, or in `cosim` the time between the path's two clock edges instead of the period. Negative is the size of the violation |
 
 ### Hold Violation Format
 

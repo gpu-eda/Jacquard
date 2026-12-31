@@ -21,7 +21,8 @@ the public contracts in `docs/release-process.md` follow stricter rules).
   supports `--xprop` and `--timing-ir`, and refuses checkpoints and `reg_init`.
 - **Timing reports from cosim.** `jacquard cosim` takes `--timing-report`, `--timing-summary` and
   `--timing-report-max-violations`, on every backend, with `--timing-ir`. So setup and hold are checked in
-  the cycles that a design runs with its peripherals. All clocks must have one period for now.
+  the cycles that a design runs with its peripherals. A path between two related clocks, or between a clock's
+  two edges, has the time between those edges. Paths between unrelated clocks aren't checked.
 - **Video frames from cosim.** `raster_sinks` in `sim_config.json` assembles frames from a
   design's pixel strobe, sync and data nets on the GPU. Each frame goes to a UNIX socket, a
   log of checksums, or both, and `scripts/raster_view.py` shows them live. Unlike a signal

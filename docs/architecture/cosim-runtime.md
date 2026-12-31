@@ -310,7 +310,7 @@ A clock that the config leaves out never ticks, and cosim warns about it.
 - A CPU-side model cannot observe intra-batch state; anything needing per-edge
   visibility must set `is_active()` and pay the single-edge dispatch.
 - The scheduler rejects clock sets that don't repeat within one million ticks.
-- Timing reports need clocks that all have one period, and stop edges from being skipped.
+- Timing reports stop edges from being skipped.
 
 ## Implementation status
 

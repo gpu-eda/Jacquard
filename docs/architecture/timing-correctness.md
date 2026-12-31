@@ -136,11 +136,12 @@ backend, and the last two need a source of delays. [Decision 0008](decisions/000
   netlist can share a module name while differing by orders of magnitude in
   cell count. [Decision 0009](decisions/0009-opensta-verilog-reader-inputs.md).
 - **The timing model is conservative, with one exception.** Slack is the same as
-  OpenSTA's or lower, and CI checks this on the MCU SoC. Paths between
-  rising-edge and falling-edge flops are the exception: they get a whole clock
-  period, so setup violations on them are missed. See [`../timing-simulation.md`](../timing-simulation.md).
-- **Violation checks in `cosim` need one clock period.** It refuses designs whose clocks have different
-  periods or phases, or are derived from each other.
+  OpenSTA's or lower, and CI checks this on the MCU SoC. The exception is `sim`
+  with paths between different clock edges, such as rising to falling: they get a
+  whole clock period, so setup violations on them are missed. `cosim` gives them the
+  right time. See [`../timing-simulation.md`](../timing-simulation.md).
+- **Only paths between related clocks are checked.** Clocks are related if one is derived from the
+  other, or both from a third. [Decision 0036](decisions/0036-slack-per-clock-pair.md).
 - **Synchronous, edge-triggered logic only**, inherited from the
   [simulation engine](simulation-engine.md#constraints) — there's no timing
   model for a level-sensitive latch or asynchronous sequential feedback to

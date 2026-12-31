@@ -279,9 +279,12 @@ inputs change on the edge.
   Every gate is then treated this way, which reports many paths as slower than they are.
 - **Glitches aren't modelled.** If a late signal glitches and settles back to the value the flop
   already held, nothing is reported.
-- **Every path gets one clock period.** A path from a rising-edge flop to a falling-edge one really
-  has half a period. Jacquard misses setup violations on it, and can report hold violations that
-  aren't there. A design with several clocks is checked against one period for all of them.
+- **In `sim`, every path gets one clock period,** because a VCD doesn't say which clocks a design has. A path from
+  a rising-edge flop to a falling-edge one really has half a period. So `sim` misses setup violations on it, and can
+  report hold violations that aren't there. `cosim` knows the clocks from its config, and gives each path the time
+  between its own two clock edges ([Decision 0036](architecture/decisions/0036-slack-per-clock-pair.md)).
+- **Paths between unrelated clocks aren't checked,** such as from a JTAG clock to the system clock. The log says how
+  many flops have one.
 - **Paths from inputs aren't checked,** because nothing says when an input changes. OpenSTA does the
   same without input delays.
 - **Reset recovery and removal aren't checked.**
