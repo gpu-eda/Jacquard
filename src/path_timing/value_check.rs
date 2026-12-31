@@ -9,18 +9,24 @@
 //! A pin can move if some order of the changes at its inputs moves it, even if it
 //! settles back to the same value. That allows for every glitch.
 //!
+//! With several clocks, data can be launched by one clock's edge and captured on another's.
+//! All of them tick with the clock that they're derived from. So the check looks back over as
+//! many of its ticks as the slowest path needs, and times each change from its own tick. One
+//! clock is the same with one tick.
+//!
 //! The simulation state has a slot per clock edge: the inputs that the edge sees,
 //! and the flops as the edge before left them. So the changes that an edge
 //! launches are the differences between its slot and the next one.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use indexmap::IndexMap;
 
 use super::{
-    arrival_through, fails, Arc, Arrival, Edges, Fanin, FlopTiming, Relation, SetupHold, Span, Walk,
+    arrival_through, fails, Arc, Arrival, Clocking, Edges, Fanin, FlopTiming, Relation, SetupHold,
+    Span, Walk, FS_PER_PS,
 };
-use crate::aig::{DriverType, TopoTraverser, AIG};
+use crate::aig::{ClockEdge, DriverType, TopoTraverser, AIG};
 use crate::flatten::FlattenedScriptV1;
 use crate::timing_report::ViolationKind;
 
@@ -100,6 +106,72 @@ struct ConePin {
     arcs: std::ops::Range<usize>,
 }
 
+/// The ticks of the clock that others are derived from, and how far to look back.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Ticks {
+    /// Where the state says that it ticks.
+    pub pos: Vec<u32>,
+    /// The time from one tick to the next.
+    step_ps: u64,
+    /// How many ticks before a report's edge can launch data that arrives after it.
+    count: usize,
+}
+
+impl Ticks {
+    /// How many ticks before an edge its check needs. One more than it looks at shows that
+    /// nothing changed in between.
+    pub fn history(&self) -> usize {
+        self.count + 1
+    }
+
+    fn at(&self, states: &States, edge: usize) -> bool {
+        self.pos.iter().any(|&pos| states.bit(edge, pos))
+    }
+
+    /// The edges to look at for a report at `edge`. `None` if the state doesn't go back far
+    /// enough.
+    fn window(&self, states: &States, edge: usize, is_hold: bool) -> Option<Window> {
+        // `edge` is one too, unless the clock has edges that no flop uses.
+        if !self.at(states, edge) {
+            return None;
+        }
+        let wanted = if is_hold { self.count } else { self.history() };
+        let before = (states.first_edge..edge).rev();
+        let ticks: Vec<usize> = (before.filter(|&e| self.at(states, e)))
+            .take(wanted)
+            .collect();
+        let from = match ticks.last()? {
+            last if ticks.len() == wanted => last + 1,
+            _ if states.first_edge == 0 => 0,
+            // Something could have changed in the edges that aren't there.
+            _ => return None,
+        };
+        let mut times = vec![Time::Unknown; edge + 1 - from];
+        for (i, &tick) in ticks.iter().enumerate().filter(|&(_, &tick)| tick >= from) {
+            times[tick - from] = if is_hold {
+                Time::Settled
+            } else {
+                Time::Launched((i as u64 + 1) * self.step_ps)
+            };
+        }
+        let end = if is_hold {
+            times[edge - from] = Time::Launched(0);
+            edge + 1
+        } else {
+            times.pop();
+            edge
+        };
+        let is_launch = |time: &Time| matches!(time, Time::Launched(_));
+        let first = from + times.iter().position(is_launch)?;
+        Some(Window {
+            from,
+            first,
+            end,
+            times,
+        })
+    }
+}
+
 /// A failing flop whose reports can be checked.
 #[derive(Debug, Clone)]
 struct Endpoint {
@@ -107,8 +179,10 @@ struct Endpoint {
     checks: Vec<(usize, Span, SetupHold)>,
     /// The clock edge, set or reset that makes it capture.
     enable: usize,
-    /// Where the state says that its clock rises.
+    /// Where the state says that its clock's edge comes, or the edge that a divided clock
+    /// moves on.
     clock_pos: u32,
+    ticks: Ticks,
     /// Whether the check holds for each kind of report.
     setup: bool,
     hold: bool,
@@ -118,7 +192,6 @@ struct Endpoint {
 /// that a cycle only touches what matters. Node 0 is constant 0.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Cones {
-    clock_period_ps: u64,
     /// In an order where every pin comes after the pins that decide it.
     pins: Vec<ConePin>,
     /// `from_pin` is a position in `pins`.
@@ -140,8 +213,13 @@ impl Cones {
             .chain(self.clocks())
     }
 
-    pub(super) fn clocks(&self) -> impl Iterator<Item = u32> + '_ {
-        self.endpoints.values().map(|e| e.clock_pos)
+    fn clocks(&self) -> impl Iterator<Item = u32> + '_ {
+        let ticks = self.ticks().flat_map(|ticks| ticks.pos.iter().copied());
+        ticks.chain(self.endpoints.values().map(|e| e.clock_pos))
+    }
+
+    pub(super) fn ticks(&self) -> impl Iterator<Item = &Ticks> + '_ {
+        self.endpoints.values().map(|e| &e.ticks)
     }
 
     pub(super) fn move_state_bits(&mut self, place: &HashMap<u32, u32>) {
@@ -150,6 +228,9 @@ impl Cones {
         }
         for endpoint in self.endpoints.values_mut() {
             endpoint.clock_pos = place[&endpoint.clock_pos];
+            for pos in &mut endpoint.ticks.pos {
+                *pos = place[pos];
+            }
         }
     }
 
@@ -158,21 +239,18 @@ impl Cones {
         input_map: &IndexMap<usize, u32>,
         fanin: &Fanin,
         walk: &Walk,
-        failing: impl Iterator<Item = &'a FlopTiming>,
-        clock_period_ps: u64,
+        failing: impl Iterator<Item = (&'a FlopTiming, u64)>,
+        clocking: &Clocking,
     ) -> Self {
-        let mut cones = Cones {
-            clock_period_ps,
-            ..Default::default()
-        };
+        let mut cones = Cones::default();
         // The failing flops whose reports the check could rule out, with their endpoints.
         let mut clocks = Clocks::new(aig);
-        let failing: Vec<(&FlopTiming, u32)> = failing
-            .filter_map(|flop| {
-                let flag = clocks.rising(aig.dffs[&flop.cell].clock_en_iv)?;
-                Some((flop, *input_map.get(&flag)?))
+        let failing: Vec<(&FlopTiming, u32, Ticks)> = failing
+            .filter_map(|(flop, longest_ps)| {
+                let flag = clocks.only_edge(aig.dffs[&flop.cell].clock_en_iv)?;
+                let ticks = clocks.ticks(flag, input_map, clocking, flop, longest_ps)?;
+                Some((flop, *input_map.get(&flag)?, ticks))
             })
-            .filter(|(flop, _)| applies(flop, clock_period_ps) != (false, false))
             .collect();
         let checks = |flop: &FlopTiming| {
             let checks = fanin.tables.checks.get(&flop.cell);
@@ -181,7 +259,7 @@ impl Cones {
 
         // The pins that reach a failing flop's data input.
         let mut wanted = vec![false; aig.pin2aigpin_iv.len()];
-        for (flop, _) in &failing {
+        for (flop, ..) in &failing {
             checks(flop).for_each(|c| wanted[c.data_pin] = true);
         }
         let mut arcs = Vec::new();
@@ -224,7 +302,7 @@ impl Cones {
         }
 
         let mut wanted_flops = Vec::new();
-        for (flop, clock_pos) in failing {
+        for (flop, clock_pos, ticks) in failing {
             let dff = &aig.dffs[&flop.cell];
             let checks: Vec<_> = checks(flop)
                 .map(|check| {
@@ -236,13 +314,20 @@ impl Cones {
             if checks.iter().any(|&(pin, ..)| opaque[pin]) {
                 continue;
             }
-            let (setup, hold) = applies(flop, clock_period_ps);
+            // With one clock, only the last launch has a known time.
+            let setup = ticks.count == 1 || matches!(clocking, Clocking::Several(_));
+            // Setup has to pass, or the logic may still be settling when the edge comes.
+            let hold = flop.setup.is_none_or(|setup| setup.slack_ps >= 0);
+            if !setup && !hold {
+                continue;
+            }
             let endpoint = Endpoint {
                 checks,
                 enable: nodes.want(dff.en_iv),
                 clock_pos,
                 setup,
                 hold,
+                ticks,
             };
             wanted_flops.push((flop.cell, endpoint));
         }
@@ -339,43 +424,86 @@ impl<'a> Nodes<'a> {
     }
 }
 
-/// Whether the check holds for a flop's setup and hold reports.
-fn applies(flop: &FlopTiming, clock_period_ps: u64) -> (bool, bool) {
-    let slack = flop.setup.map_or(0, |setup| setup.slack_ps);
-    // Past two periods, a change from the launch before could be late too. For hold,
-    // setup has to pass, or the logic may still be settling when the edge comes.
-    (slack >= -(clock_period_ps as i64), slack >= 0)
-}
-
 /// Finds the clock edge that an enable waits for. Many flops share one.
 struct Clocks<'a> {
     aig: &'a AIG,
     traverser: TopoTraverser,
     known: HashMap<usize, Option<usize>>,
+    /// The flags of each clock pin.
+    flags: BTreeMap<usize, Vec<usize>>,
 }
 
 impl<'a> Clocks<'a> {
     fn new(aig: &'a AIG) -> Self {
+        let mut flags: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (flag, driver) in aig.drivers.iter().enumerate() {
+            if let DriverType::InputClockFlag(source, _) = driver {
+                flags.entry(*source).or_default().push(flag);
+            }
+        }
         Self {
             aig,
+            flags,
             traverser: TopoTraverser::new(aig.num_aigpins),
             known: HashMap::new(),
         }
     }
 
-    /// The flag for the only clock edge that `clock_en_iv` depends on, if it's a
-    /// rising one.
-    fn rising(&mut self, clock_en_iv: usize) -> Option<usize> {
+    fn edge(&self, flag: usize) -> ClockEdge {
+        let DriverType::InputClockFlag(source, falling) = self.aig.drivers[flag] else {
+            panic!("{flag} isn't a clock edge");
+        };
+        let falling = falling != 0;
+        ClockEdge { source, falling }
+    }
+
+    /// How far to look back for a flop that captures at `flag`. `longest_ps` is the most time
+    /// that any path to it has.
+    fn ticks(
+        &self,
+        flag: usize,
+        input_map: &IndexMap<usize, u32>,
+        clocking: &Clocking,
+        flop: &FlopTiming,
+        longest_ps: u64,
+    ) -> Option<Ticks> {
+        let edge = self.edge(flag);
+        let (flags, step_ps) = match clocking {
+            // There may be a falling edge whose time isn't known.
+            Clocking::One(period_ps) => ((!edge.falling).then_some(vec![flag])?, *period_ps),
+            Clocking::Several(tree) => {
+                let (root, period_ps) = tree.root(edge)?;
+                let flags = self.flags.get(&root)?.clone();
+                let both = |f: &usize| self.edge(*f).falling != self.edge(flags[0]).falling;
+                let ticks = if flags.iter().any(both) { 2 } else { 1 };
+                (flags, period_ps / ticks)
+            }
+        };
+        let pos = flags.iter().map(|flag| input_map.get(flag).copied());
+        // Data launched longer ago than this is in time, even down the slowest path.
+        let late_ps = flop
+            .setup
+            .map_or(0, |setup| (-setup.slack_ps).max(0) as u64);
+        let count = (longest_ps + late_ps).div_ceil(step_ps).max(2) - 1;
+        Some(Ticks {
+            pos: pos.collect::<Option<_>>()?,
+            step_ps,
+            count: count as usize,
+        })
+    }
+
+    /// The flag for the only clock edge that `clock_en_iv` depends on.
+    fn only_edge(&mut self, clock_en_iv: usize) -> Option<usize> {
         let aig = self.aig;
         *self.known.entry(clock_en_iv >> 1).or_insert_with(|| {
             let enable = vec![clock_en_iv >> 1];
             let logic = self.traverser.topo_traverse(aig, Some(&enable), None);
             let mut flags = logic.into_iter().filter_map(|pin| match aig.drivers[pin] {
-                DriverType::InputClockFlag(_, falling) => Some((pin, falling != 0)),
+                DriverType::InputClockFlag(..) => Some(pin),
                 _ => None,
             });
             match (flags.next(), flags.next()) {
-                (Some((flag, false)), None) => Some(flag),
+                (Some(flag), None) => Some(flag),
                 _ => None,
             }
         })
@@ -392,6 +520,11 @@ struct Value {
     moves: bool,
     /// Whether it depends on something that the check has no answer for.
     unsure: bool,
+    /// How long before the report's edge the last change in front of it was launched, in ps.
+    launched_ps: Option<u64>,
+    /// Whether something in front of it changes more than once, so that `before` and
+    /// `after` don't say which way it moves.
+    repeats: bool,
 }
 
 impl Value {
@@ -404,7 +537,10 @@ impl Value {
     }
 
     fn and(self, other: Self) -> Self {
+        let last = |v: Self| v.launched_ps.filter(|_| v.moves);
         Self {
+            launched_ps: last(self).into_iter().chain(last(other)).min(),
+            repeats: self.repeats || other.repeats,
             before: self.before && other.before,
             after: self.after && other.after,
             // A steady 0 on one side holds the output, whatever the other does.
@@ -425,16 +561,27 @@ impl Value {
     }
 }
 
-/// The edges that decide a report.
+/// What it means for a report if a flop changes at an edge.
 #[derive(Debug, Clone, Copy, PartialEq)]
+enum Time {
+    /// Its change was launched this long before the report's edge, in ps.
+    Launched(u64),
+    /// Its change can't matter any more.
+    Settled,
+    /// It wasn't launched when the static check assumes.
+    Unknown,
+}
+
+/// The edges that decide a report.
+#[derive(Debug, Clone, PartialEq)]
 struct Window {
-    /// The edge whose changes are followed.
-    launch: usize,
-    /// The slot in which they show.
+    from: usize,
+    /// The first edge whose changes are followed.
+    first: usize,
+    /// The slot after the last one.
     end: usize,
-    /// A flop that changes after this edge, other than at `launch`, wasn't
-    /// launched when the static check assumes.
-    quiet_from: usize,
+    /// For each edge from `from` until `end`.
+    times: Vec<Time>,
 }
 
 /// One cycle's arrivals. Many flops can be reported in the same cycle.
@@ -447,9 +594,9 @@ struct Cycle {
 /// Checks reports, in the order that the run makes them.
 pub struct ValueCheck<'a> {
     cones: &'a Cones,
-    /// The last cycle for each kind of report (hold is true) and each clock, by its
-    /// place in the state. Clocks that share an edge have windows of their own.
-    cycles: HashMap<(bool, u32), Cycle>,
+    /// The last cycle for each kind of report (hold is true), each clock, by its place in the
+    /// state, and each number of ticks. Clocks that share an edge have windows of their own.
+    cycles: HashMap<(bool, u32, usize), Cycle>,
 }
 
 impl<'a> ValueCheck<'a> {
@@ -499,42 +646,18 @@ impl<'a> ValueCheck<'a> {
         if !applies || !states.bit(edge, clock_pos) {
             return false;
         }
-        let edge_before = |edge: usize| {
-            (states.first_edge..edge)
-                .rev()
-                .find(|&e| states.bit(e, clock_pos))
-        };
-        let Some(previous) = edge_before(edge) else {
+        let Some(window) = endpoint.ticks.window(states, edge, is_hold) else {
             return false;
-        };
-        let window = if is_hold {
-            Window {
-                launch: edge,
-                end: edge + 1,
-                quiet_from: previous + 1,
-            }
-        } else {
-            let quiet_from = match edge_before(previous) {
-                Some(edge) => edge + 1,
-                None if states.first_edge == 0 => 0,
-                // Something could have changed in the edges that aren't there.
-                None => return false,
-            };
-            Window {
-                launch: previous,
-                end: edge,
-                quiet_from,
-            }
         };
         let cycle = self
             .cycles
-            .entry((is_hold, clock_pos))
+            .entry((is_hold, clock_pos, endpoint.ticks.count))
             .or_insert_with(|| Cycle {
                 window: None,
                 nodes: vec![Value::default(); cones.num_nodes],
                 arrival: vec![Arrival::default(); cones.pins.len()],
             });
-        if cycle.window != Some(window) {
+        if cycle.window.as_ref() != Some(&window) {
             cycle.evaluate(cones, states, window);
         }
 
@@ -546,7 +669,8 @@ impl<'a> ValueCheck<'a> {
                 return false;
             }
             let clocks = Relation {
-                setup_ps: cones.clock_period_ps,
+                // The arrivals already count from the report's edge.
+                setup_ps: 0,
                 hold: true,
             };
             let (setup, hold) = check.check(cycle.arrival[pin], clock, clocks);
@@ -561,12 +685,10 @@ impl Cycle {
     }
 
     fn evaluate(&mut self, cones: &Cones, states: &States, window: Window) {
-        self.window = Some(window);
-        let Window {
-            launch,
-            end,
-            quiet_from,
-        } = window;
+        let (first, end) = (window.first, window.end);
+        let Time::Launched(first_ps) = window.times[first - window.from] else {
+            panic!("nothing is launched at edge {first}");
+        };
         for source in &cones.sources {
             let unknown = Value {
                 moves: true,
@@ -574,22 +696,32 @@ impl Cycle {
                 ..Default::default()
             };
             self.nodes[source.node] = source.pos.map_or(unknown, |pos| {
-                let (before, after) = (states.bit(launch, pos), states.bit(end, pos));
-                let steady = |from: usize, to: usize| {
-                    (from..to).all(|e| states.bit(e, pos) == states.bit(e + 1, pos))
-                };
+                let changes = |edge: usize| states.bit(edge, pos) != states.bit(edge + 1, pos);
                 let is_input = source.origin == Origin::Input;
-                let on_time = is_input || steady(quiet_from, launch) && steady(launch + 1, end);
-                Value {
-                    before,
-                    after,
+                let mut value = Value {
+                    before: states.bit(first, pos),
+                    after: states.bit(end, pos),
                     // An input may have changed just after the edge that saw it change.
-                    moves: !steady(
-                        (launch - usize::from(is_input && launch > states.first_edge)),
-                        end,
-                    ),
-                    unsure: !on_time || (quiet_from..=end).any(|e| states.is_x(e, pos)),
+                    moves: is_input && first > states.first_edge && changes(first - 1),
+                    unsure: (window.from..=end).any(|e| states.is_x(e, pos)),
+                    ..Default::default()
+                };
+                for (edge, time) in (window.from..).zip(&window.times) {
+                    if !changes(edge) {
+                        continue;
+                    }
+                    value.moves |= edge >= first;
+                    match time {
+                        _ if is_input => {}
+                        Time::Launched(ps) => {
+                            value.repeats |= value.launched_ps.is_some();
+                            value.launched_ps = Some(*ps);
+                        }
+                        Time::Settled => {}
+                        Time::Unknown => value.unsure = true,
+                    }
                 }
+                value
             });
         }
         self.evaluate_gates(cones);
@@ -613,13 +745,20 @@ impl Cycle {
             let value = self.value(pin.value);
             self.arrival[i] = match pin.launch {
                 _ if !value.moves => Arrival::default(),
-                Some(launch) => Edges {
-                    rise: launch.rise.filter(|_| value.after || !value.before),
-                    fall: launch.fall.filter(|_| !value.after || value.before),
-                },
+                Some(launch) => {
+                    let ago = value.launched_ps.unwrap_or(first_ps) as i64 * FS_PER_PS;
+                    let launched = |span: Span| Span::new(span.earliest - ago, span.latest - ago);
+                    let rises = value.after || !value.before || value.repeats;
+                    let falls = !value.after || value.before || value.repeats;
+                    Edges {
+                        rise: launch.rise.filter(|_| rises).map(launched),
+                        fall: launch.fall.filter(|_| falls).map(launched),
+                    }
+                }
                 None => arrival_through(&cones.arcs[pin.arcs.clone()], &self.arrival),
             };
         }
+        self.window = Some(window);
     }
 
     fn evaluate_gates(&mut self, cones: &Cones) {
