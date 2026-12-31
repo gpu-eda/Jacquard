@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["changed_bits","log_ruled_out"],"struct":["TimingReportConfig","Violations"]};

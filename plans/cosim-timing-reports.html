@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-37f47d3b.js";
+            window.path_to_searchindex_js = "../searchindex-623968b1.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-b1fd24c5.js"></script>
@@ -206,6 +206,38 @@ stopped for longer than that, keep the report instead of ruling it out.</li>
 <li>The MCU SoC on SKY130 gives no reports at 25 ns, as the
 <a href="../architecture/decisions/spikes/false-timing-reports.html">false-reports spike</a> found offline. At 15 ns it gives some.</li>
 <li>The cost on the SoC is recorded here, for Metal and the CPU backend.</li>
+</ul>
+<p><strong>Measured (2026-12-31),</strong> with the SoC booting for 250,000 edges:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>Reports</th><th>Ruled out</th></tr>
+</thead>
+<tbody>
+<tr><td>25 ns</td><td>0</td><td>1,819</td></tr>
+<tr><td>15 ns</td><td>1,522</td><td>615,585</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li><code>sim</code> gave the same reports from a recording of this boot, and six fewer ruled out at 15 ns
+(<a href="rise-fall-timing.html">Phase 2 there</a>).</li>
+<li><strong>Batches:</strong> <code>multi_mem</code> gives byte-identical reports with batches of 1 and 1,024, on Metal and the CPU backend.</li>
+<li><strong>Against <code>sim</code>:</strong> on <code>multi_mem</code>, <code>sim</code> keeps five setup reports that <code>cosim</code> rules out. Reset ends at a falling edge, which <code>sim</code>
+has no copy of, so it has to assume that reset moved later. With reset ending a cycle earlier, <code>sim</code> rules them out as well.</li>
+<li><strong>Cost at 25 ns, on an idle M2:</strong> the CPU backend goes from 0.9 to 1.0 µs per edge, and Metal from 56.3 to 56.7 µs, which is
+close to the noise. Checking a report against the values costs far more: at 15 ns the boot takes 241 µs per edge on an
+M4 Pro, with 2.5 failing flops checked per edge.</li>
+</ul>
+<p><strong>Where Phase 1 departed from the plan:</strong></p>
+<ul>
+<li>It refuses clocks with different periods even if no flop with timing uses one of them. It also refuses different
+phases, because the time from one clock to the other isn’t a whole period then.</li>
+<li>The history has a second limit, 256 MB.</li>
+<li><code>--clock-period</code> used to change the UART’s baud and the slacks, but not the speed of the clock itself. Now it does for a config with
+one clock. With a <code>clocks</code> list, one of the clocks has to have that period.</li>
+<li>The clock, the reset, the UARTs and the slacks now take the main clock’s period from one rule,
+<code>TestbenchConfig::system_clock_period_ps</code>. Each had its own. A config with no period ran its clock at 40 ns, but its reset lasted no time.</li>
 </ul>
 <h2 id="phase-2--several-clocks"><a class="header" href="#phase-2--several-clocks">Phase 2 — several clocks</a></h2>
 <ol>

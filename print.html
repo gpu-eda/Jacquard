@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-37f47d3b.js";
+            window.path_to_searchindex_js = "searchindex-623968b1.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-b1fd24c5.js"></script>
@@ -1517,10 +1517,10 @@ python3 benchmarks/ci/run.py fft /tmp/fft --jacquard target/release/jacquard --v
 <tr><td>Liberty parsing</td><td>✅</td></tr>
 <tr><td>SDF back-annotation via <code>opensta-to-ir</code></td><td>✅</td></tr>
 <tr><td>Clock arrival at each flop, for launch and capture</td><td>✅</td></tr>
-<tr><td>GPU-side setup/hold violation detection</td><td>✅ Metal, CUDA, HIP (<code>sim</code>); the <code>cosim</code> path is a follow-up</td></tr>
-<tr><td><strong>Symbolic violation messages</strong> (<code>top/cpu/regs[7][bit 22] [word=42]</code>)</td><td>✅ Metal, CUDA, HIP (<code>sim</code>)</td></tr>
-<tr><td><strong><code>--timing-report &lt;path.json&gt;</code></strong> structured end-of-run report</td><td>✅ Metal, CUDA, HIP (<code>sim</code>); not yet wired for <code>cosim</code></td></tr>
-<tr><td><strong><code>--timing-summary</code></strong> human-readable text summary</td><td>✅ Metal, CUDA, HIP (<code>sim</code>); not yet wired for <code>cosim</code></td></tr>
+<tr><td>Setup/hold violation detection</td><td>✅ every backend, in <code>sim</code> and <code>cosim</code></td></tr>
+<tr><td><strong>Symbolic violation messages</strong> (<code>top/cpu/regs[7][bit 22] [word=42]</code>)</td><td>✅ every backend, in <code>sim</code> and <code>cosim</code></td></tr>
+<tr><td><strong><code>--timing-report &lt;path.json&gt;</code></strong> structured end-of-run report</td><td>✅ every backend, in <code>sim</code> and <code>cosim</code></td></tr>
+<tr><td><strong><code>--timing-summary</code></strong> human-readable text summary</td><td>✅ every backend, in <code>sim</code> and <code>cosim</code></td></tr>
 <tr><td>OpenSTA detection + version check</td><td>✅</td></tr>
 <tr><td>Multi-corner timing IR (<code>--timing-corner &lt;name&gt;</code>)</td><td>✅</td></tr>
 <tr><td><code>--sdf-corner</code> (min/typ/max selection from one SDF)</td><td>⚠ One corner at a time</td></tr>
@@ -1808,8 +1808,8 @@ ls my_build/6_final.sdf
     --clock-period 1200 \
     --timing-summary
 </code></pre>
-<p>For NVIDIA use <code>--features cuda</code>, and for AMD <code>--features hip</code>. <code>cosim</code> doesn’t check for
-violations.</p>
+<p>For NVIDIA use <code>--features cuda</code>, and for AMD <code>--features hip</code>. <code>cosim</code> checks for violations
+too: see <a href="#violations-in-cosim">Violations in <code>cosim</code></a>.</p>
 </li>
 </ol>
 <h3 id="cli-flags-reference"><a class="header" href="#cli-flags-reference">CLI Flags Reference</a></h3>
@@ -1822,15 +1822,28 @@ violations.</p>
 <tr><td><code>--sdf &lt;path&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Path to SDF file with back-annotated delays</td></tr>
 <tr><td><code>--sdf-corner &lt;min|typ|max&gt;</code></td><td>all</td><td>Which SDF corner to use (default: <code>typ</code>)</td></tr>
 <tr><td><code>--sdf-debug</code></td><td>all</td><td>Print unmatched SDF instances for debugging</td></tr>
-<tr><td><code>--clock-period &lt;ps&gt;</code></td><td><code>jacquard sim</code></td><td>Clock period that setup is checked against. Without it, Jacquard uses 25,000 ps and warns.</td></tr>
+<tr><td><code>--clock-period &lt;ps&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Clock period that setup is checked against. Without it, <code>sim</code> uses 25,000 ps and warns, and <code>cosim</code> uses the config’s. In <code>cosim</code> it also sets the speed of the clock. With a <code>clocks</code> list, one of those has to have this period.</td></tr>
 <tr><td><code>--enable-timing</code></td><td><code>jacquard sim</code></td><td>Print a separate critical-path summary after the run, from library delays only. It doesn’t affect violation checks. <code>--timing-clock-period &lt;ps&gt;</code> and <code>--timing-report-violations</code> belong to it.</td></tr>
-<tr><td><code>--timing-report &lt;path.json&gt;</code></td><td><code>jacquard sim</code></td><td>Write a structured end-of-run JSON report (schema in <code>src/timing_report.rs</code>, Decision 0008).</td></tr>
-<tr><td><code>--timing-summary</code></td><td><code>jacquard sim</code></td><td>Print a human-readable text summary at end of run. Independent of <code>--timing-report</code>; both can be combined.</td></tr>
-<tr><td><code>--timing-report-max-violations &lt;N&gt;</code></td><td><code>jacquard sim</code></td><td>Cap on the per-cycle violations list in <code>--timing-report</code>. Default 100k. <code>0</code> = unbounded. Totals + worst-slack always reflect every event.</td></tr>
+<tr><td><code>--timing-report &lt;path.json&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Write a structured end-of-run JSON report (schema in <code>src/timing_report.rs</code>, Decision 0008).</td></tr>
+<tr><td><code>--timing-summary</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Print a human-readable text summary at end of run. Independent of <code>--timing-report</code>; both can be combined.</td></tr>
+<tr><td><code>--timing-report-max-violations &lt;N&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Cap on the per-cycle violations list in <code>--timing-report</code>. Default 100k. <code>0</code> = unbounded. Totals + worst-slack always reflect every event.</td></tr>
 <tr><td><code>--liberty &lt;path&gt;</code></td><td><code>jacquard sim</code></td><td>Liberty library for timing data (optional, falls back to AIGPDK defaults)</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="violations-in-cosim"><a class="header" href="#violations-in-cosim">Violations in <code>cosim</code></a></h3>
+<p><code>cosim --timing-ir design.jtir --timing-summary</code> checks the cycles that the design runs with its peripherals. The options and the
+report are the same as <code>sim</code>’s, on every backend, with these differences:</p>
+<ul>
+<li><strong>It needs <code>--timing-ir</code>.</strong> Convert an SDF file with <code>opensta-to-ir</code> first, with an SDC file that propagates the clock.
+Without clock arrivals the hold slacks are wrong.</li>
+<li><strong>All clocks must have one period.</strong> It refuses clocks with different periods or phases, and clocks with a <code>derived_from</code>.</li>
+<li><strong><code>cycle</code> counts every scheduler edge,</strong> falling ones too. In <code>sim</code> it counts the edges that a flop uses.</li>
+<li><strong>It can rule out a few more reports than <code>sim</code>,</strong> because it also sees inputs that change at a falling edge.</li>
+<li><strong>After <code>--restore</code></strong> the first reports on each clock are kept, because the edges before the checkpoint aren’t there to
+check them against.</li>
+<li><strong>Edges aren’t skipped</strong> while it’s on, so a design that’s mostly idle runs slower on a GPU.</li>
+</ul>
 <h3 id="example-inv_chain_pnr-test-case"><a class="header" href="#example-inv_chain_pnr-test-case">Example: inv_chain_pnr Test Case</a></h3>
 <pre><code class="language-bash"># Run with SDF timing
 cargo run -r --features metal --bin jacquard -- sim \
@@ -1948,9 +1961,7 @@ in the file includes them. <code>RUST_LOG=debug</code> logs each one.</li>
 captured a new value isn’t in it.</li>
 <li>CUDA and HIP keep at most 1,024 events per run, and each event is one state
 word in one cycle. <code>stats.events_dropped</code> counts the rest.</li>
-<li><code>--timing-report</code> is wired on all three <code>sim</code> backends (Metal, CUDA,
-HIP). The <code>cosim</code> path does not yet route runtime violations through
-<code>process_events</code> — bringing it in is independent plumbing.</li>
+<li><code>--timing-report</code> works in <code>sim</code> and <code>cosim</code>, on every backend.</li>
 <li>The <code>violations</code> array is capped at 100,000 records by default
 (~8 MB JSON). Override or disable the cap with
 <code>--timing-report-max-violations &lt;N&gt;</code> (<code>0</code> = unbounded). Setup/hold
@@ -6121,8 +6132,8 @@ cell count. <a href="#decision-0009--opensta-verilog-reader-input-constraints">D
 OpenSTA’s or lower, and CI checks this on the MCU SoC. Paths between
 rising-edge and falling-edge flops are the exception: they get a whole clock
 period, so setup violations on them are missed. See <a href="#timing-simulation-in-gem"><code>../timing-simulation.md</code></a>.</li>
-<li><strong>Violation checks and <code>--timing-report</code> are <code>sim</code>-only.</strong> Timed VCDs work in
-<code>cosim</code> on every backend.</li>
+<li><strong>Violation checks in <code>cosim</code> need one clock period.</strong> It refuses designs whose clocks have different
+periods or phases, or are derived from each other.</li>
 <li><strong>Synchronous, edge-triggered logic only</strong>, inherited from the
 <a href="#constraints-2">simulation engine</a> — there’s no timing
 model for a level-sensitive latch or asynchronous sequential feedback to
@@ -6148,10 +6159,8 @@ and wire delay per receiver, which is half of Pillar C Tier 1, have also landed.
 OpenSTA subprocess from the shipped runtime entirely. No longer
 release-gating; deferred indefinitely until bandwidth or commercial demand
 reopens it. <a href="#decision-0006--sdf-preprocessing-model-and-interim-to-release-cutover">Decision 0006</a>.</li>
-<li><strong><code>cosim</code>’s violation checks and structured timing report.</strong> None of the
-<code>--timing-report</code>/<code>--timing-summary</code> surface reaches <code>cosim</code>
-(<a href="https://github.com/gpu-eda/Jacquard/issues/247">#247</a>).
-<a href="#decision-0008--structured-timing-output-as-first-class-deliverable">Decision 0008</a>.</li>
+<li><strong>Slack between different clocks in <code>cosim</code></strong> (<a href="https://github.com/gpu-eda/Jacquard/issues/247">#247</a>).
+<a href="#decision-0036--slack-is-worked-out-for-each-pair-of-clocks">Decision 0036</a>.</li>
 <li><strong>The cell-model IR follow-ups</strong> (Decision 0019). The descriptor path is
 built; the remaining literal and per-PDK code paths are
 <a href="https://github.com/gpu-eda/Jacquard/issues/246">#246</a>.
@@ -6737,10 +6746,14 @@ they see the design’s output state only at batch boundaries.</p>
 <p><code>sim</code> sets aside the whole history first and fills in the inputs. Each edge reads one copy and writes the next, so afterwards the
 host can look at any edge. In <code>cosim</code> an edge’s inputs don’t exist until the edge before it has run, and runs can be long: with
 1 KB of state, 10 million edges would need 10 GB. So each edge overwrites the last one’s copies.</p>
-<p>Anything in <code>cosim</code> that needs the state at every edge has to ask for it. The output VCD and signal streams do: the backend then
-records both copies after each edge, for one batch at a time (<a href="#gpucpu-ring-buffers">ring buffers</a>). The value check for timing
-reports looks back over several edges, which is why <code>cosim</code> has no violation reports yet
-(<a href="https://github.com/gpu-eda/Jacquard/issues/247">#247</a>).</p>
+<p>Anything in <code>cosim</code> that needs the state at every edge has to ask for it. The output VCD, signal streams and timing reports do: the
+backend then records both copies after each edge, for one batch at a time (<a href="#gpucpu-ring-buffers">ring buffers</a>).</p>
+<h3 id="timing-violations"><a class="header" href="#timing-violations">Timing violations</a></h3>
+<p><code>violation_watch.rs</code> finds setup and hold violations on the host, from those copies, in the same way for every backend
+(<a href="#decision-0035--cosim-finds-timing-violations-on-the-host">Decision 0035</a>). The kernels get no timing data. The value check looks back two
+rising edges of a flop’s clock, so the watch keeps a history of its own. That has only the words that reports read, and goes back
+only as far as some clock needs, at most 65,536 edges or 256 MB. An edge is checked once the next one has run, because only then
+are the inputs that follow it known. So a report doesn’t depend on how the run is divided into batches.</p>
 <h2 id="batch-dispatch"><a class="header" href="#batch-dispatch">Batch dispatch</a></h2>
 <p>Consecutive scheduler edges are grouped into <strong>batches</strong> of up to
 <code>BATCH_SIZE = 1024</code> and dispatched as one GPU command buffer. Between batches the
@@ -6785,7 +6798,7 @@ Throughput is not its job.</li>
 Flops and RAMs live in the compiled model, so its state buffer holds only the inputs and the nets
 that something outside the design reads. It needs no edge skipping, because an edge that changes
 nothing wakes no logic. A model-driven clock costs it nothing extra, where a GPU makes a round trip
-on every edge. It refuses timing, checkpoints and <code>reg_init</code>.</li>
+on every edge. It refuses checkpoints and <code>reg_init</code>.</li>
 <li><strong>MetalBackend</strong> — runs a batch in one command buffer with GPU peripherals
 inside it. Unified memory makes the pin drives zero-copy: the CPU’s write to
 an edge’s ops <em>is</em> the upload.</li>
@@ -6933,8 +6946,7 @@ to a scheduler domain, and cosim warns that its phase may be wrong.</p>
 <li>A CPU-side model cannot observe intra-batch state; anything needing per-edge
 visibility must set <code>is_active()</code> and pay the single-edge dispatch.</li>
 <li>The scheduler rejects clock sets that don’t repeat within one million ticks.</li>
-<li>Setup and hold checks and the <code>--timing-report</code> JSON are <code>sim</code>-only. Timed VCDs work on
-every backend.</li>
+<li>Timing reports need clocks that all have one period, and stop edges from being skipped.</li>
 </ul>
 <h2 id="implementation-status-3"><a class="header" href="#implementation-status-3">Implementation status</a></h2>
 <p>Built and in use: batch dispatch, the multi-clock scheduler, all four backends
@@ -6952,8 +6964,7 @@ CPU and every GPU backend. <a href="#decision-0017--cosim-execution-model">Decis
 <li><strong>Bus trace beyond APB3</strong> — AHB-Lite/AHB5 decode and annotated-VCD output;
 migrating the hardcoded Wishbone trace onto the config-driven monitor.
 <a href="#decision-0013--cosim-peripheral-model-architecture">Decision 0013</a>.</li>
-<li><strong>Timed cosim on CPU/CUDA/HIP</strong>, and the cosim structured timing report.
-<a href="#decision-0017--cosim-execution-model">Decision 0017</a>.</li>
+<li><strong>Timing reports for several clocks.</strong> <a href="#decision-0036--slack-is-worked-out-for-each-pair-of-clocks">Decision 0036</a>.</li>
 <li><strong>Waveforms by replay from checkpoints</strong> — periodic checkpoints plus a log of
 CPU-model overrides, and a VCD for a window produced by restoring the nearest
 checkpoint and re-running it. Checkpoint and restore are built; replay isn’t.
@@ -16686,6 +16697,38 @@ stopped for longer than that, keep the report instead of ruling it out.</li>
 <li>The MCU SoC on SKY130 gives no reports at 25 ns, as the
 <a href="#spike-which-setup-reports-are-false-and-what-removes-them">false-reports spike</a> found offline. At 15 ns it gives some.</li>
 <li>The cost on the SoC is recorded here, for Metal and the CPU backend.</li>
+</ul>
+<p><strong>Measured (2026-12-31),</strong> with the SoC booting for 250,000 edges:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>Reports</th><th>Ruled out</th></tr>
+</thead>
+<tbody>
+<tr><td>25 ns</td><td>0</td><td>1,819</td></tr>
+<tr><td>15 ns</td><td>1,522</td><td>615,585</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li><code>sim</code> gave the same reports from a recording of this boot, and six fewer ruled out at 15 ns
+(<a href="#rise-and-fall-timing-then-a-value-check">Phase 2 there</a>).</li>
+<li><strong>Batches:</strong> <code>multi_mem</code> gives byte-identical reports with batches of 1 and 1,024, on Metal and the CPU backend.</li>
+<li><strong>Against <code>sim</code>:</strong> on <code>multi_mem</code>, <code>sim</code> keeps five setup reports that <code>cosim</code> rules out. Reset ends at a falling edge, which <code>sim</code>
+has no copy of, so it has to assume that reset moved later. With reset ending a cycle earlier, <code>sim</code> rules them out as well.</li>
+<li><strong>Cost at 25 ns, on an idle M2:</strong> the CPU backend goes from 0.9 to 1.0 µs per edge, and Metal from 56.3 to 56.7 µs, which is
+close to the noise. Checking a report against the values costs far more: at 15 ns the boot takes 241 µs per edge on an
+M4 Pro, with 2.5 failing flops checked per edge.</li>
+</ul>
+<p><strong>Where Phase 1 departed from the plan:</strong></p>
+<ul>
+<li>It refuses clocks with different periods even if no flop with timing uses one of them. It also refuses different
+phases, because the time from one clock to the other isn’t a whole period then.</li>
+<li>The history has a second limit, 256 MB.</li>
+<li><code>--clock-period</code> used to change the UART’s baud and the slacks, but not the speed of the clock itself. Now it does for a config with
+one clock. With a <code>clocks</code> list, one of the clocks has to have that period.</li>
+<li>The clock, the reset, the UARTs and the slacks now take the main clock’s period from one rule,
+<code>TestbenchConfig::system_clock_period_ps</code>. Each had its own. A config with no period ran its clock at 40 ns, but its reset lasted no time.</li>
 </ul>
 <h2 id="phase-2--several-clocks"><a class="header" href="#phase-2--several-clocks">Phase 2 — several clocks</a></h2>
 <ol>

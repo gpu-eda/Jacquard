@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-37f47d3b.js";
+            window.path_to_searchindex_js = "../searchindex-623968b1.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-b1fd24c5.js"></script>
@@ -333,10 +333,14 @@ they see the design’s output state only at batch boundaries.</p>
 <p><code>sim</code> sets aside the whole history first and fills in the inputs. Each edge reads one copy and writes the next, so afterwards the
 host can look at any edge. In <code>cosim</code> an edge’s inputs don’t exist until the edge before it has run, and runs can be long: with
 1 KB of state, 10 million edges would need 10 GB. So each edge overwrites the last one’s copies.</p>
-<p>Anything in <code>cosim</code> that needs the state at every edge has to ask for it. The output VCD and signal streams do: the backend then
-records both copies after each edge, for one batch at a time (<a href="#gpucpu-ring-buffers">ring buffers</a>). The value check for timing
-reports looks back over several edges, which is why <code>cosim</code> has no violation reports yet
-(<a href="https://github.com/gpu-eda/Jacquard/issues/247">#247</a>).</p>
+<p>Anything in <code>cosim</code> that needs the state at every edge has to ask for it. The output VCD, signal streams and timing reports do: the
+backend then records both copies after each edge, for one batch at a time (<a href="#gpucpu-ring-buffers">ring buffers</a>).</p>
+<h3 id="timing-violations"><a class="header" href="#timing-violations">Timing violations</a></h3>
+<p><code>violation_watch.rs</code> finds setup and hold violations on the host, from those copies, in the same way for every backend
+(<a href="decisions/0035-cosim-violations-on-the-host.html">Decision 0035</a>). The kernels get no timing data. The value check looks back two
+rising edges of a flop’s clock, so the watch keeps a history of its own. That has only the words that reports read, and goes back
+only as far as some clock needs, at most 65,536 edges or 256 MB. An edge is checked once the next one has run, because only then
+are the inputs that follow it known. So a report doesn’t depend on how the run is divided into batches.</p>
 <h2 id="batch-dispatch"><a class="header" href="#batch-dispatch">Batch dispatch</a></h2>
 <p>Consecutive scheduler edges are grouped into <strong>batches</strong> of up to
 <code>BATCH_SIZE = 1024</code> and dispatched as one GPU command buffer. Between batches the
@@ -381,7 +385,7 @@ Throughput is not its job.</li>
 Flops and RAMs live in the compiled model, so its state buffer holds only the inputs and the nets
 that something outside the design reads. It needs no edge skipping, because an edge that changes
 nothing wakes no logic. A model-driven clock costs it nothing extra, where a GPU makes a round trip
-on every edge. It refuses timing, checkpoints and <code>reg_init</code>.</li>
+on every edge. It refuses checkpoints and <code>reg_init</code>.</li>
 <li><strong>MetalBackend</strong> — runs a batch in one command buffer with GPU peripherals
 inside it. Unified memory makes the pin drives zero-copy: the CPU’s write to
 an edge’s ops <em>is</em> the upload.</li>
@@ -529,8 +533,7 @@ to a scheduler domain, and cosim warns that its phase may be wrong.</p>
 <li>A CPU-side model cannot observe intra-batch state; anything needing per-edge
 visibility must set <code>is_active()</code> and pay the single-edge dispatch.</li>
 <li>The scheduler rejects clock sets that don’t repeat within one million ticks.</li>
-<li>Setup and hold checks and the <code>--timing-report</code> JSON are <code>sim</code>-only. Timed VCDs work on
-every backend.</li>
+<li>Timing reports need clocks that all have one period, and stop edges from being skipped.</li>
 </ul>
 <h2 id="implementation-status"><a class="header" href="#implementation-status">Implementation status</a></h2>
 <p>Built and in use: batch dispatch, the multi-clock scheduler, all four backends
@@ -548,8 +551,7 @@ CPU and every GPU backend. <a href="decisions/0017-cosim-execution-model.html">D
 <li><strong>Bus trace beyond APB3</strong> — AHB-Lite/AHB5 decode and annotated-VCD output;
 migrating the hardcoded Wishbone trace onto the config-driven monitor.
 <a href="decisions/0013-plural-peripheral-configs.html">Decision 0013</a>.</li>
-<li><strong>Timed cosim on CPU/CUDA/HIP</strong>, and the cosim structured timing report.
-<a href="decisions/0017-cosim-execution-model.html">Decision 0017</a>.</li>
+<li><strong>Timing reports for several clocks.</strong> <a href="decisions/0036-slack-per-clock-pair.html">Decision 0036</a>.</li>
 <li><strong>Waveforms by replay from checkpoints</strong> — periodic checkpoints plus a log of
 CPU-model overrides, and a VCD for a window produced by restoring the nearest
 checkpoint and re-running it. Checkpoint and restore are built; replay isn’t.

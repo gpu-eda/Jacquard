@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-37f47d3b.js";
+            window.path_to_searchindex_js = "../searchindex-623968b1.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-b1fd24c5.js"></script>
@@ -301,8 +301,8 @@ cell count. <a href="decisions/0009-opensta-verilog-reader-inputs.html">Decision
 OpenSTA’s or lower, and CI checks this on the MCU SoC. Paths between
 rising-edge and falling-edge flops are the exception: they get a whole clock
 period, so setup violations on them are missed. See <a href="../timing-simulation.html"><code>../timing-simulation.md</code></a>.</li>
-<li><strong>Violation checks and <code>--timing-report</code> are <code>sim</code>-only.</strong> Timed VCDs work in
-<code>cosim</code> on every backend.</li>
+<li><strong>Violation checks in <code>cosim</code> need one clock period.</strong> It refuses designs whose clocks have different
+periods or phases, or are derived from each other.</li>
 <li><strong>Synchronous, edge-triggered logic only</strong>, inherited from the
 <a href="simulation-engine.html#constraints">simulation engine</a> — there’s no timing
 model for a level-sensitive latch or asynchronous sequential feedback to
@@ -328,10 +328,8 @@ and wire delay per receiver, which is half of Pillar C Tier 1, have also landed.
 OpenSTA subprocess from the shipped runtime entirely. No longer
 release-gating; deferred indefinitely until bandwidth or commercial demand
 reopens it. <a href="decisions/0006-sdf-preprocessing-model.html">Decision 0006</a>.</li>
-<li><strong><code>cosim</code>’s violation checks and structured timing report.</strong> None of the
-<code>--timing-report</code>/<code>--timing-summary</code> surface reaches <code>cosim</code>
-(<a href="https://github.com/gpu-eda/Jacquard/issues/247">#247</a>).
-<a href="decisions/0008-structured-timing-output.html">Decision 0008</a>.</li>
+<li><strong>Slack between different clocks in <code>cosim</code></strong> (<a href="https://github.com/gpu-eda/Jacquard/issues/247">#247</a>).
+<a href="decisions/0036-slack-per-clock-pair.html">Decision 0036</a>.</li>
 <li><strong>The cell-model IR follow-ups</strong> (Decision 0019). The descriptor path is
 built; the remaining literal and per-PDK code paths are
 <a href="https://github.com/gpu-eda/Jacquard/issues/246">#246</a>.

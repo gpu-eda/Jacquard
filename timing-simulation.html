@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-37f47d3b.js";
+            window.path_to_searchindex_js = "searchindex-623968b1.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-b1fd24c5.js"></script>
@@ -194,10 +194,10 @@
 <tr><td>Liberty parsing</td><td>✅</td></tr>
 <tr><td>SDF back-annotation via <code>opensta-to-ir</code></td><td>✅</td></tr>
 <tr><td>Clock arrival at each flop, for launch and capture</td><td>✅</td></tr>
-<tr><td>GPU-side setup/hold violation detection</td><td>✅ Metal, CUDA, HIP (<code>sim</code>); the <code>cosim</code> path is a follow-up</td></tr>
-<tr><td><strong>Symbolic violation messages</strong> (<code>top/cpu/regs[7][bit 22] [word=42]</code>)</td><td>✅ Metal, CUDA, HIP (<code>sim</code>)</td></tr>
-<tr><td><strong><code>--timing-report &lt;path.json&gt;</code></strong> structured end-of-run report</td><td>✅ Metal, CUDA, HIP (<code>sim</code>); not yet wired for <code>cosim</code></td></tr>
-<tr><td><strong><code>--timing-summary</code></strong> human-readable text summary</td><td>✅ Metal, CUDA, HIP (<code>sim</code>); not yet wired for <code>cosim</code></td></tr>
+<tr><td>Setup/hold violation detection</td><td>✅ every backend, in <code>sim</code> and <code>cosim</code></td></tr>
+<tr><td><strong>Symbolic violation messages</strong> (<code>top/cpu/regs[7][bit 22] [word=42]</code>)</td><td>✅ every backend, in <code>sim</code> and <code>cosim</code></td></tr>
+<tr><td><strong><code>--timing-report &lt;path.json&gt;</code></strong> structured end-of-run report</td><td>✅ every backend, in <code>sim</code> and <code>cosim</code></td></tr>
+<tr><td><strong><code>--timing-summary</code></strong> human-readable text summary</td><td>✅ every backend, in <code>sim</code> and <code>cosim</code></td></tr>
 <tr><td>OpenSTA detection + version check</td><td>✅</td></tr>
 <tr><td>Multi-corner timing IR (<code>--timing-corner &lt;name&gt;</code>)</td><td>✅</td></tr>
 <tr><td><code>--sdf-corner</code> (min/typ/max selection from one SDF)</td><td>⚠ One corner at a time</td></tr>

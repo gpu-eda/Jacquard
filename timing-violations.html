@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-37f47d3b.js";
+            window.path_to_searchindex_js = "searchindex-623968b1.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-b1fd24c5.js"></script>
@@ -216,8 +216,8 @@ ls my_build/6_final.sdf
     --clock-period 1200 \
     --timing-summary
 </code></pre>
-<p>For NVIDIA use <code>--features cuda</code>, and for AMD <code>--features hip</code>. <code>cosim</code> doesn’t check for
-violations.</p>
+<p>For NVIDIA use <code>--features cuda</code>, and for AMD <code>--features hip</code>. <code>cosim</code> checks for violations
+too: see <a href="#violations-in-cosim">Violations in <code>cosim</code></a>.</p>
 </li>
 </ol>
 <h3 id="cli-flags-reference"><a class="header" href="#cli-flags-reference">CLI Flags Reference</a></h3>
@@ -230,15 +230,28 @@ violations.</p>
 <tr><td><code>--sdf &lt;path&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Path to SDF file with back-annotated delays</td></tr>
 <tr><td><code>--sdf-corner &lt;min|typ|max&gt;</code></td><td>all</td><td>Which SDF corner to use (default: <code>typ</code>)</td></tr>
 <tr><td><code>--sdf-debug</code></td><td>all</td><td>Print unmatched SDF instances for debugging</td></tr>
-<tr><td><code>--clock-period &lt;ps&gt;</code></td><td><code>jacquard sim</code></td><td>Clock period that setup is checked against. Without it, Jacquard uses 25,000 ps and warns.</td></tr>
+<tr><td><code>--clock-period &lt;ps&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Clock period that setup is checked against. Without it, <code>sim</code> uses 25,000 ps and warns, and <code>cosim</code> uses the config’s. In <code>cosim</code> it also sets the speed of the clock. With a <code>clocks</code> list, one of those has to have this period.</td></tr>
 <tr><td><code>--enable-timing</code></td><td><code>jacquard sim</code></td><td>Print a separate critical-path summary after the run, from library delays only. It doesn’t affect violation checks. <code>--timing-clock-period &lt;ps&gt;</code> and <code>--timing-report-violations</code> belong to it.</td></tr>
-<tr><td><code>--timing-report &lt;path.json&gt;</code></td><td><code>jacquard sim</code></td><td>Write a structured end-of-run JSON report (schema in <code>src/timing_report.rs</code>, Decision 0008).</td></tr>
-<tr><td><code>--timing-summary</code></td><td><code>jacquard sim</code></td><td>Print a human-readable text summary at end of run. Independent of <code>--timing-report</code>; both can be combined.</td></tr>
-<tr><td><code>--timing-report-max-violations &lt;N&gt;</code></td><td><code>jacquard sim</code></td><td>Cap on the per-cycle violations list in <code>--timing-report</code>. Default 100k. <code>0</code> = unbounded. Totals + worst-slack always reflect every event.</td></tr>
+<tr><td><code>--timing-report &lt;path.json&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Write a structured end-of-run JSON report (schema in <code>src/timing_report.rs</code>, Decision 0008).</td></tr>
+<tr><td><code>--timing-summary</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Print a human-readable text summary at end of run. Independent of <code>--timing-report</code>; both can be combined.</td></tr>
+<tr><td><code>--timing-report-max-violations &lt;N&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Cap on the per-cycle violations list in <code>--timing-report</code>. Default 100k. <code>0</code> = unbounded. Totals + worst-slack always reflect every event.</td></tr>
 <tr><td><code>--liberty &lt;path&gt;</code></td><td><code>jacquard sim</code></td><td>Liberty library for timing data (optional, falls back to AIGPDK defaults)</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="violations-in-cosim"><a class="header" href="#violations-in-cosim">Violations in <code>cosim</code></a></h3>
+<p><code>cosim --timing-ir design.jtir --timing-summary</code> checks the cycles that the design runs with its peripherals. The options and the
+report are the same as <code>sim</code>’s, on every backend, with these differences:</p>
+<ul>
+<li><strong>It needs <code>--timing-ir</code>.</strong> Convert an SDF file with <code>opensta-to-ir</code> first, with an SDC file that propagates the clock.
+Without clock arrivals the hold slacks are wrong.</li>
+<li><strong>All clocks must have one period.</strong> It refuses clocks with different periods or phases, and clocks with a <code>derived_from</code>.</li>
+<li><strong><code>cycle</code> counts every scheduler edge,</strong> falling ones too. In <code>sim</code> it counts the edges that a flop uses.</li>
+<li><strong>It can rule out a few more reports than <code>sim</code>,</strong> because it also sees inputs that change at a falling edge.</li>
+<li><strong>After <code>--restore</code></strong> the first reports on each clock are kept, because the edges before the checkpoint aren’t there to
+check them against.</li>
+<li><strong>Edges aren’t skipped</strong> while it’s on, so a design that’s mostly idle runs slower on a GPU.</li>
+</ul>
 <h3 id="example-inv_chain_pnr-test-case"><a class="header" href="#example-inv_chain_pnr-test-case">Example: inv_chain_pnr Test Case</a></h3>
 <pre><code class="language-bash"># Run with SDF timing
 cargo run -r --features metal --bin jacquard -- sim \
@@ -356,9 +369,7 @@ in the file includes them. <code>RUST_LOG=debug</code> logs each one.</li>
 captured a new value isn’t in it.</li>
 <li>CUDA and HIP keep at most 1,024 events per run, and each event is one state
 word in one cycle. <code>stats.events_dropped</code> counts the rest.</li>
-<li><code>--timing-report</code> is wired on all three <code>sim</code> backends (Metal, CUDA,
-HIP). The <code>cosim</code> path does not yet route runtime violations through
-<code>process_events</code> — bringing it in is independent plumbing.</li>
+<li><code>--timing-report</code> works in <code>sim</code> and <code>cosim</code>, on every backend.</li>
 <li>The <code>violations</code> array is capped at 100,000 records by default
 (~8 MB JSON). Override or disable the cap with
 <code>--timing-report-max-violations &lt;N&gt;</code> (<code>0</code> = unbounded). Setup/hold
