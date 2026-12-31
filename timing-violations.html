@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-cd9041f7.js";
+            window.path_to_searchindex_js = "searchindex-8544c392.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-5207092e.js"></script>
@@ -247,7 +247,8 @@ report are the same as <code>sim</code>’s, on every backend, with these differ
 Without clock arrivals the hold slacks are wrong.</li>
 <li><strong>It allows for several clocks.</strong> A path has the time between the edge that launches it and the one that captures it, from the
 config’s <code>clocks</code>. Paths between clocks that aren’t derived from each other, or from a common one, aren’t checked, and the
-log says how many flops have one. The SDC file has to define the divided clocks too, with <code>create_generated_clock</code>.</li>
+log says how many flops have one. The SDC file has to define the divided clocks, with <code>create_generated_clock</code>. The config only
+needs one if it <a href="architecture/cosim-runtime.html#divided-clocks">divides by more than 2</a>.</li>
 <li><strong><code>cycle</code> counts every scheduler edge,</strong> falling ones too. In <code>sim</code> it counts the edges that a flop uses.</li>
 <li><strong>It can rule out a few more reports than <code>sim</code>,</strong> because it also sees inputs that change at a falling edge.</li>
 <li><strong>After <code>--restore</code></strong> the first reports on each clock are kept, because the edges before the checkpoint aren’t there to

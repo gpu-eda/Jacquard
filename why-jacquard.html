@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-cd9041f7.js";
+            window.path_to_searchindex_js = "searchindex-8544c392.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-5207092e.js"></script>
@@ -211,7 +211,7 @@
 <ul>
 <li><strong>Worst-case path enumeration.</strong> STA tells you the top-N critical paths <em>over all possible inputs</em>. Jacquard sees only what your stimulus exercises. If your testbench misses a critical path, Jacquard’s report is silent on it, apart from the count of failing flops in the log. OpenSTA would flag it.</li>
 <li><strong>Separate rise and fall delays.</strong> Jacquard uses the slower of the two for setup and the faster for hold, so long paths look slower than they are. See <a href="timing-simulation.html#how-close-it-is-to-opensta">how close it is to OpenSTA</a>.</li>
-<li><strong>Paths between clock edges and clocks.</strong> Jacquard gives every path one whole clock period, which is wrong between rising-edge and falling-edge flops.</li>
+<li><strong>Paths between clock edges and clocks.</strong> <code>jacquard sim</code> gives every path one whole clock period, which is wrong between rising-edge and falling-edge flops. <code>cosim</code> allows for related clocks.</li>
 <li><strong>CRPR.</strong> OpenSTA removes the pessimism of a clock path that launch and capture share. Jacquard uses each flop’s own clock arrival at both ends, but doesn’t apply that credit.</li>
 <li><strong>SDC-aware constraint handling.</strong> False paths, multi-cycle paths, generated clocks, async groups — OpenSTA reads SDC and respects it. Jacquard doesn’t read SDC at the timing layer.</li>
 <li><strong>Coverage by construction.</strong> STA covers every path by definition. Dynamic sim covers only what’s exercised.</li>

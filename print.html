@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-cd9041f7.js";
+            window.path_to_searchindex_js = "searchindex-8544c392.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-5207092e.js"></script>
@@ -1255,7 +1255,7 @@ recommended interim approach.</p>
 <ul>
 <li><strong>Worst-case path enumeration.</strong> STA tells you the top-N critical paths <em>over all possible inputs</em>. Jacquard sees only what your stimulus exercises. If your testbench misses a critical path, Jacquard’s report is silent on it, apart from the count of failing flops in the log. OpenSTA would flag it.</li>
 <li><strong>Separate rise and fall delays.</strong> Jacquard uses the slower of the two for setup and the faster for hold, so long paths look slower than they are. See <a href="#how-close-it-is-to-opensta">how close it is to OpenSTA</a>.</li>
-<li><strong>Paths between clock edges and clocks.</strong> Jacquard gives every path one whole clock period, which is wrong between rising-edge and falling-edge flops.</li>
+<li><strong>Paths between clock edges and clocks.</strong> <code>jacquard sim</code> gives every path one whole clock period, which is wrong between rising-edge and falling-edge flops. <code>cosim</code> allows for related clocks.</li>
 <li><strong>CRPR.</strong> OpenSTA removes the pessimism of a clock path that launch and capture share. Jacquard uses each flop’s own clock arrival at both ends, but doesn’t apply that credit.</li>
 <li><strong>SDC-aware constraint handling.</strong> False paths, multi-cycle paths, generated clocks, async groups — OpenSTA reads SDC and respects it. Jacquard doesn’t read SDC at the timing layer.</li>
 <li><strong>Coverage by construction.</strong> STA covers every path by definition. Dynamic sim covers only what’s exercised.</li>
@@ -1860,7 +1860,8 @@ report are the same as <code>sim</code>’s, on every backend, with these differ
 Without clock arrivals the hold slacks are wrong.</li>
 <li><strong>It allows for several clocks.</strong> A path has the time between the edge that launches it and the one that captures it, from the
 config’s <code>clocks</code>. Paths between clocks that aren’t derived from each other, or from a common one, aren’t checked, and the
-log says how many flops have one. The SDC file has to define the divided clocks too, with <code>create_generated_clock</code>.</li>
+log says how many flops have one. The SDC file has to define the divided clocks, with <code>create_generated_clock</code>. The config only
+needs one if it <a href="#divided-clocks">divides by more than 2</a>.</li>
 <li><strong><code>cycle</code> counts every scheduler edge,</strong> falling ones too. In <code>sim</code> it counts the edges that a flop uses.</li>
 <li><strong>It can rule out a few more reports than <code>sim</code>,</strong> because it also sees inputs that change at a falling edge.</li>
 <li><strong>After <code>--restore</code></strong> the first reports on each clock are kept, because the edges before the checkpoint aren’t there to
@@ -6958,12 +6959,18 @@ baud dividers, reset duration, and the <code>--max-clock-edges</code> flag all c
 not cycles — conflating the two is a real bug class, not a pedantic distinction.
 The schedule length is capped at one million ticks, which rejects
 non-commensurable clock ratios rather than building an unbounded schedule.</p>
-<p>The scheduler drives clocks that come from outside the design. A clock divided on the
-die, declared by its <code>net</code> in <code>clocks[]</code>, takes its edges from the flop that drives it:
-rising when that flop is updating from 0 to 1, falling from 1 to 0. Its flops are then
-gated by those edges on the parent’s tick. A declared net that no flop drives falls back
-to a scheduler domain, and cosim warns that its phase may be wrong.</p>
+<p>The scheduler drives clocks that come from outside the design.</p>
 <p>A clock that the config leaves out never ticks, and cosim warns about it.</p>
+<h3 id="divided-clocks"><a class="header" href="#divided-clocks">Divided clocks</a></h3>
+<p>A clock that a flop makes, directly or through buffers and inverters, needs no entry in the config. The netlist shows it. It rises when
+that flop updates from 0 to 1, and falls when it updates from 1 to 0, so its flops are gated by those edges on the parent’s tick (<a href="#decision-0027--clocks-made-inside-the-design-come-from-design-state">Decision 0027</a>,
+<a href="#decision-0037--clocks-come-from-the-design-and-its-sdc">Decision 0037</a>). The log lists each one with its flop and period.</p>
+<p>The period only matters for timing reports. A flop that only inverts itself divides by 2. For any other, reports use 2 parent
+periods, the least it can be, unless the config gives the ratio:</p>
+<pre><code class="language-json">{ "net": "core.clkdiv", "derived_from": "clk", "divide_by": 4, "name": "clkdiv" }
+</code></pre>
+<p>A clock that other logic makes, such as a mux or a ÷3 from two flops, has to have such an entry, or the design doesn’t load. The
+scheduler then drives it, and cosim warns that its phase may not match the design’s.</p>
 <h2 id="constraints-3"><a class="header" href="#constraints-3">Constraints</a></h2>
 <ul>
 <li>Synchronous logic only, inherited from the simulation engine.</li>
@@ -15278,7 +15285,7 @@ persistent plans here.</p>
 <tr><td><a href="#small-design-cosim-throughput">Small-design cosim throughput</a></td><td>Active — C64 tapeout is the benchmark</td></tr>
 <tr><td><a href="#compiled-cpu-backend">Compiled CPU backend</a></td><td>Active — Phase 1</td></tr>
 <tr><td><a href="#timing-reports-in-cosim">Timing reports in cosim</a></td><td>Built; both phases measured</td></tr>
-<tr><td><a href="#clocks-from-the-design-and-its-sdc">Clocks from the design and its SDC</a></td><td>Active — Phase 1</td></tr>
+<tr><td><a href="#clocks-from-the-design-and-its-sdc">Clocks from the design and its SDC</a></td><td>Active — Phase 2</td></tr>
 <tr><td><a href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></td><td>Active — Phase 1 built, Phase 2 next</td></tr>
 <tr><td><a href="#plan--python-engine-as-a-bundled-binary-wheel">Python engine as a bundled binary wheel</a></td><td>Deferred — packaging decision is <a href="https://github.com/gpu-eda/Jacquard/issues/161">#161</a></td></tr>
 </tbody>
@@ -16916,6 +16923,17 @@ disagrees, unless the config names what it overrides.</p>
 <li>A ÷4 made in one step, without a ratio in the config, gets less slack than with it, never more.</li>
 <li>A clock from a mux still stops with an error, which now says how to declare it.</li>
 </ul>
+<p><strong>Measured (2026-12-31):</strong></p>
+<ul>
+<li><strong>C64,</strong> 200,000 edges on the CPU backend at the slowest corner: the output VCD and all 1,162 reports are the same without the 32 MHz clock in the
+config.</li>
+<li><strong><code>tests/derived_clock_crossing</code></strong> matches its Icarus reference without its three divided clocks in the config, on Metal and the CPU backend. CI
+checks this too.</li>
+<li><strong><code>tests/clock_edge_slack</code></strong> gives the same slacks either way.</li>
+<li><strong>A two-flop ÷4</strong> gets 2 parent periods without a ratio, and 4 with it. A clock from a gate stops with the new error.</li>
+</ul>
+<p><strong>Where it departed from the plan:</strong> <code>sim</code> finds divided clocks too, because the clock trace is shared. It used to refuse these designs. It
+matches the Icarus reference, but its timing reports still use one period, so it warns.</p>
 <h2 id="phase-2--record-the-sdcs-clocks"><a class="header" href="#phase-2--record-the-sdcs-clocks">Phase 2 — record the SDC’s clocks</a></h2>
 <ol>
 <li>Add the clocks to the timing file, as schema 0.4, and write them from <code>opensta-to-ir</code>.</li>
