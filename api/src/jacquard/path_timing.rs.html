@@ -284,7 +284,7 @@
 <a href=#284 id=284 data-nosnippet>284</a>
 <a href=#285 id=285 data-nosnippet>285</a><span class="doccomment">/// The pins of `cell` called `name`: one for `D` or `A[3]`, or every bit of a
 <a href=#286 id=286 data-nosnippet>286</a>/// bus given by its bare name.
-<a href=#287 id=287 data-nosnippet>287</a></span><span class="kw">fn </span>find_pins&lt;<span class="lifetime">'a</span>&gt;(
+<a href=#287 id=287 data-nosnippet>287</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>find_pins&lt;<span class="lifetime">'a</span>&gt;(
 <a href=#288 id=288 data-nosnippet>288</a>    netlistdb: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>NetlistDB,
 <a href=#289 id=289 data-nosnippet>289</a>    cell: usize,
 <a href=#290 id=290 data-nosnippet>290</a>    name: <span class="kw-2">&amp;</span><span class="lifetime">'a </span>str,
@@ -982,56 +982,59 @@
 <a href=#982 id=982 data-nosnippet>982</a>
 <a href=#983 id=983 data-nosnippet>983</a><span class="doccomment">/// Netlist cells by the instance path that the IR uses, which separates levels
 <a href=#984 id=984 data-nosnippet>984</a>/// with '/'. If the netlist has one more level at the top, it's dropped.
-<a href=#985 id=985 data-nosnippet>985</a></span><span class="kw">fn </span>ir_cell_ids(netlistdb: <span class="kw-2">&amp;</span>NetlistDB, ir: <span class="kw-2">&amp;</span>timing_ir::TimingIR&lt;<span class="lifetime">'_</span>&gt;) -&gt; HashMap&lt;String, usize&gt; {
-<a href=#986 id=986 data-nosnippet>986</a>    <span class="kw">let </span><span class="kw-2">mut </span>paths: Vec&lt;(String, usize)&gt; = (<span class="number">1</span>..netlistdb.num_cells)
-<a href=#987 id=987 data-nosnippet>987</a>        .map(|cell| (netlistdb.cellnames[cell].dbg_fmt_hier(), cell))
-<a href=#988 id=988 data-nosnippet>988</a>        .collect();
-<a href=#989 id=989 data-nosnippet>989</a>
-<a href=#990 id=990 data-nosnippet>990</a>    <span class="kw">let </span>arcs = ir.timing_arcs().into_iter().flatten();
-<a href=#991 id=991 data-nosnippet>991</a>    <span class="kw">let </span>checks = ir.setup_hold_checks().into_iter().flatten();
-<a href=#992 id=992 data-nosnippet>992</a>    <span class="kw">let </span>named: HashSet&lt;<span class="kw-2">&amp;</span>str&gt; = arcs
-<a href=#993 id=993 data-nosnippet>993</a>        .filter_map(|a| a.cell_instance())
-<a href=#994 id=994 data-nosnippet>994</a>        .chain(checks.filter_map(|c| c.cell_instance()))
-<a href=#995 id=995 data-nosnippet>995</a>        .collect();
-<a href=#996 id=996 data-nosnippet>996</a>    <span class="kw">fn </span>below_top(path: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>str&gt; {
-<a href=#997 id=997 data-nosnippet>997</a>        path.split_once(<span class="string">'/'</span>).map(|(<span class="kw">_</span>, rest)| rest)
-<a href=#998 id=998 data-nosnippet>998</a>    }
-<a href=#999 id=999 data-nosnippet>999</a>    <span class="kw">let </span>as_is = paths
-<a href=#1000 id=1000 data-nosnippet>1000</a>        .iter()
-<a href=#1001 id=1001 data-nosnippet>1001</a>        .filter(|(p, <span class="kw">_</span>)| named.contains(p.as_str()))
-<a href=#1002 id=1002 data-nosnippet>1002</a>        .count();
-<a href=#1003 id=1003 data-nosnippet>1003</a>    <span class="kw">let </span>stripped = paths
-<a href=#1004 id=1004 data-nosnippet>1004</a>        .iter()
-<a href=#1005 id=1005 data-nosnippet>1005</a>        .filter(|(p, <span class="kw">_</span>)| below_top(p).is_some_and(|p| named.contains(p)))
-<a href=#1006 id=1006 data-nosnippet>1006</a>        .count();
-<a href=#1007 id=1007 data-nosnippet>1007</a>    <span class="kw">if </span>stripped &gt; as_is {
-<a href=#1008 id=1008 data-nosnippet>1008</a>        <span class="macro">clilog::info!</span>(<span class="string">"The timing IR leaves out the netlist's top level of hierarchy"</span>);
-<a href=#1009 id=1009 data-nosnippet>1009</a>        <span class="kw">for </span>(path, <span class="kw">_</span>) <span class="kw">in </span><span class="kw-2">&amp;mut </span>paths {
-<a href=#1010 id=1010 data-nosnippet>1010</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(rest) = below_top(path) {
-<a href=#1011 id=1011 data-nosnippet>1011</a>                <span class="kw-2">*</span>path = rest.to_string();
-<a href=#1012 id=1012 data-nosnippet>1012</a>            }
-<a href=#1013 id=1013 data-nosnippet>1013</a>        }
-<a href=#1014 id=1014 data-nosnippet>1014</a>    }
-<a href=#1015 id=1015 data-nosnippet>1015</a>    paths.into_iter().collect()
-<a href=#1016 id=1016 data-nosnippet>1016</a>}
-<a href=#1017 id=1017 data-nosnippet>1017</a>
-<a href=#1018 id=1018 data-nosnippet>1018</a><span class="doccomment">/// The value at a corner. A record that lacks the corner uses its
-<a href=#1019 id=1019 data-nosnippet>1019</a>/// first one, so that single-corner records work with any corner choice.
-<a href=#1020 id=1020 data-nosnippet>1020</a></span><span class="kw">fn </span>ir_corner(
-<a href=#1021 id=1021 data-nosnippet>1021</a>    values: <span class="prelude-ty">Option</span>&lt;timing_ir::Vector&lt;<span class="lifetime">'_</span>, timing_ir::TimingValue&gt;&gt;,
-<a href=#1022 id=1022 data-nosnippet>1022</a>    corner_index: u32,
-<a href=#1023 id=1023 data-nosnippet>1023</a>) -&gt; <span class="prelude-ty">Option</span>&lt;Span&gt; {
-<a href=#1024 id=1024 data-nosnippet>1024</a>    <span class="kw">let </span>values = values<span class="question-mark">?</span>;
-<a href=#1025 id=1025 data-nosnippet>1025</a>    <span class="kw">let </span>at = |index| values.iter().find(|v| v.corner_index() == index);
-<a href=#1026 id=1026 data-nosnippet>1026</a>    <span class="kw">let </span>value = at(corner_index)
-<a href=#1027 id=1027 data-nosnippet>1027</a>        .or_else(|| at(<span class="number">0</span>))
-<a href=#1028 id=1028 data-nosnippet>1028</a>        .or_else(|| values.iter().next())<span class="question-mark">?</span>;
-<a href=#1029 id=1029 data-nosnippet>1029</a>    <span class="comment">// `min` and `max` are the fast and slow conditions, not the sizes of the
-<a href=#1030 id=1030 data-nosnippet>1030</a>    // values. A hold time is often larger in the fast one.
-<a href=#1031 id=1031 data-nosnippet>1031</a>    </span><span class="kw">let </span>(fast, slow) = (fs(value.min()), fs(value.max()));
-<a href=#1032 id=1032 data-nosnippet>1032</a>    <span class="prelude-val">Some</span>(Span::new(fast.min(slow), fast.max(slow)))
-<a href=#1033 id=1033 data-nosnippet>1033</a>}
-<a href=#1034 id=1034 data-nosnippet>1034</a>
-<a href=#1035 id=1035 data-nosnippet>1035</a><span class="attr">#[cfg(test)]
-<a href=#1036 id=1036 data-nosnippet>1036</a></span><span class="kw">mod </span>tests;
+<a href=#985 id=985 data-nosnippet>985</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>ir_cell_ids(
+<a href=#986 id=986 data-nosnippet>986</a>    netlistdb: <span class="kw-2">&amp;</span>NetlistDB,
+<a href=#987 id=987 data-nosnippet>987</a>    ir: <span class="kw-2">&amp;</span>timing_ir::TimingIR&lt;<span class="lifetime">'_</span>&gt;,
+<a href=#988 id=988 data-nosnippet>988</a>) -&gt; HashMap&lt;String, usize&gt; {
+<a href=#989 id=989 data-nosnippet>989</a>    <span class="kw">let </span><span class="kw-2">mut </span>paths: Vec&lt;(String, usize)&gt; = (<span class="number">1</span>..netlistdb.num_cells)
+<a href=#990 id=990 data-nosnippet>990</a>        .map(|cell| (netlistdb.cellnames[cell].dbg_fmt_hier(), cell))
+<a href=#991 id=991 data-nosnippet>991</a>        .collect();
+<a href=#992 id=992 data-nosnippet>992</a>
+<a href=#993 id=993 data-nosnippet>993</a>    <span class="kw">let </span>arcs = ir.timing_arcs().into_iter().flatten();
+<a href=#994 id=994 data-nosnippet>994</a>    <span class="kw">let </span>checks = ir.setup_hold_checks().into_iter().flatten();
+<a href=#995 id=995 data-nosnippet>995</a>    <span class="kw">let </span>named: HashSet&lt;<span class="kw-2">&amp;</span>str&gt; = arcs
+<a href=#996 id=996 data-nosnippet>996</a>        .filter_map(|a| a.cell_instance())
+<a href=#997 id=997 data-nosnippet>997</a>        .chain(checks.filter_map(|c| c.cell_instance()))
+<a href=#998 id=998 data-nosnippet>998</a>        .collect();
+<a href=#999 id=999 data-nosnippet>999</a>    <span class="kw">fn </span>below_top(path: <span class="kw-2">&amp;</span>str) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>str&gt; {
+<a href=#1000 id=1000 data-nosnippet>1000</a>        path.split_once(<span class="string">'/'</span>).map(|(<span class="kw">_</span>, rest)| rest)
+<a href=#1001 id=1001 data-nosnippet>1001</a>    }
+<a href=#1002 id=1002 data-nosnippet>1002</a>    <span class="kw">let </span>as_is = paths
+<a href=#1003 id=1003 data-nosnippet>1003</a>        .iter()
+<a href=#1004 id=1004 data-nosnippet>1004</a>        .filter(|(p, <span class="kw">_</span>)| named.contains(p.as_str()))
+<a href=#1005 id=1005 data-nosnippet>1005</a>        .count();
+<a href=#1006 id=1006 data-nosnippet>1006</a>    <span class="kw">let </span>stripped = paths
+<a href=#1007 id=1007 data-nosnippet>1007</a>        .iter()
+<a href=#1008 id=1008 data-nosnippet>1008</a>        .filter(|(p, <span class="kw">_</span>)| below_top(p).is_some_and(|p| named.contains(p)))
+<a href=#1009 id=1009 data-nosnippet>1009</a>        .count();
+<a href=#1010 id=1010 data-nosnippet>1010</a>    <span class="kw">if </span>stripped &gt; as_is {
+<a href=#1011 id=1011 data-nosnippet>1011</a>        <span class="macro">clilog::info!</span>(<span class="string">"The timing IR leaves out the netlist's top level of hierarchy"</span>);
+<a href=#1012 id=1012 data-nosnippet>1012</a>        <span class="kw">for </span>(path, <span class="kw">_</span>) <span class="kw">in </span><span class="kw-2">&amp;mut </span>paths {
+<a href=#1013 id=1013 data-nosnippet>1013</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(rest) = below_top(path) {
+<a href=#1014 id=1014 data-nosnippet>1014</a>                <span class="kw-2">*</span>path = rest.to_string();
+<a href=#1015 id=1015 data-nosnippet>1015</a>            }
+<a href=#1016 id=1016 data-nosnippet>1016</a>        }
+<a href=#1017 id=1017 data-nosnippet>1017</a>    }
+<a href=#1018 id=1018 data-nosnippet>1018</a>    paths.into_iter().collect()
+<a href=#1019 id=1019 data-nosnippet>1019</a>}
+<a href=#1020 id=1020 data-nosnippet>1020</a>
+<a href=#1021 id=1021 data-nosnippet>1021</a><span class="doccomment">/// The value at a corner. A record that lacks the corner uses its
+<a href=#1022 id=1022 data-nosnippet>1022</a>/// first one, so that single-corner records work with any corner choice.
+<a href=#1023 id=1023 data-nosnippet>1023</a></span><span class="kw">fn </span>ir_corner(
+<a href=#1024 id=1024 data-nosnippet>1024</a>    values: <span class="prelude-ty">Option</span>&lt;timing_ir::Vector&lt;<span class="lifetime">'_</span>, timing_ir::TimingValue&gt;&gt;,
+<a href=#1025 id=1025 data-nosnippet>1025</a>    corner_index: u32,
+<a href=#1026 id=1026 data-nosnippet>1026</a>) -&gt; <span class="prelude-ty">Option</span>&lt;Span&gt; {
+<a href=#1027 id=1027 data-nosnippet>1027</a>    <span class="kw">let </span>values = values<span class="question-mark">?</span>;
+<a href=#1028 id=1028 data-nosnippet>1028</a>    <span class="kw">let </span>at = |index| values.iter().find(|v| v.corner_index() == index);
+<a href=#1029 id=1029 data-nosnippet>1029</a>    <span class="kw">let </span>value = at(corner_index)
+<a href=#1030 id=1030 data-nosnippet>1030</a>        .or_else(|| at(<span class="number">0</span>))
+<a href=#1031 id=1031 data-nosnippet>1031</a>        .or_else(|| values.iter().next())<span class="question-mark">?</span>;
+<a href=#1032 id=1032 data-nosnippet>1032</a>    <span class="comment">// `min` and `max` are the fast and slow conditions, not the sizes of the
+<a href=#1033 id=1033 data-nosnippet>1033</a>    // values. A hold time is often larger in the fast one.
+<a href=#1034 id=1034 data-nosnippet>1034</a>    </span><span class="kw">let </span>(fast, slow) = (fs(value.min()), fs(value.max()));
+<a href=#1035 id=1035 data-nosnippet>1035</a>    <span class="prelude-val">Some</span>(Span::new(fast.min(slow), fast.max(slow)))
+<a href=#1036 id=1036 data-nosnippet>1036</a>}
+<a href=#1037 id=1037 data-nosnippet>1037</a>
+<a href=#1038 id=1038 data-nosnippet>1038</a><span class="attr">#[cfg(test)]
+<a href=#1039 id=1039 data-nosnippet>1039</a></span><span class="kw">mod </span>tests;
 </code></pre></div></section></main></body></html>

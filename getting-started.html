@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-7ef20368.js";
+            window.path_to_searchindex_js = "searchindex-ede9ccea.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-c38b1d32.js"></script>
@@ -276,7 +276,7 @@ circuit is <code>4 DFFs → nand2/nor2/and2/inv cone → DFF</code>, computing
 inverters = identity) is a cleaner “output tracks input, delayed two cycles”
 check if you want one.</p>
 <blockquote>
-<p>Add <code>--sdf logic_cone.sdf --sdf-corner typ</code> to layer Liberty cell delays on
+<p>Add <code>--sdf logic_cone.sdf --liberty &lt;sky130 .lib&gt; --clock-period 10000</code> to layer Liberty cell delays on
 top — that moves you from functional to <strong>timing-aware</strong> simulation, covered
 in <a href="timing-simulation.html">Timing Simulation</a>.</p>
 </blockquote>

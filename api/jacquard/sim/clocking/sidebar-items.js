@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["from_config"]};
+window.SIDEBAR_ITEMS = {"fn":["require_periods","settle"],"struct":["SdcClocks","Settled"]};

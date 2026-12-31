@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-7ef20368.js";
+            window.path_to_searchindex_js = "../searchindex-ede9ccea.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-c38b1d32.js"></script>
@@ -230,6 +230,24 @@ matches the Icarus reference, but its timing reports still use one period, so it
 <li>The C64 runs with only its pad clock in the config, with no period, and gives the same report as now.</li>
 <li>A test for each difference in the decision shows that it stops the run. So do an override with an old SDC value, and one that isn’t needed.</li>
 <li>The MCU SoC with an SDC that doesn’t propagate its clock gives no false hold reports, and says why.</li>
+</ul>
+<p><strong>Measured (2026-12-31):</strong></p>
+<ul>
+<li><strong>C64,</strong> 200,000 edges at the slowest corner, with only its pad clock in the config and no period: the output VCD and all 1,162 reports are the same.</li>
+<li><strong>Each difference</strong> in the decision has a unit test that it stops the run. So do an old override and one that isn’t needed. On the C64, <code>--clock-period 12500</code> stops the run, and <code>--override-sdc-period 15625</code> lets it go on and shows in the report.</li>
+<li><strong>MCU SoC,</strong> with an SDC that doesn’t propagate its clock: no hold reports, and the log says why. It had none before either, so this shows
+little. <code>tests/clock_edge_slack</code> has one hold failure when its clocks are propagated. When they aren’t, no flop’s hold is checked.</li>
+<li><strong>The check found a difference in our own files.</strong> The MCU SoC’s config runs at 40 ns, and the SDC of the OpenSTA comparison has 25 ns. CI
+doesn’t combine them.</li>
+</ul>
+<p><strong>Where it departed from the plan:</strong></p>
+<ul>
+<li><strong>There are no default periods</strong> (Rob, 2026-12-31), in <code>cosim</code>, <code>sim</code>, <code>dump-paths</code> or <code>timing_analysis</code>.</li>
+<li><strong><code>sim</code> takes its period from the SDC</strong> if all of its clocks share one. It only warns about a difference.</li>
+<li><strong>A clock that neither the config nor the SDC has</strong> doesn’t stop the run, because there’s nothing to compare. Paths on it aren’t checked, as before.</li>
+<li><strong>Divided clocks are compared by their ratio to the SDC’s parent clock.</strong> Comparing periods refused correct designs whose period isn’t a whole
+number of picoseconds, and clocks divided from an overridden one.</li>
+<li><strong>A timing file made without an SDC</strong> has no clocks to compare, so it only warns, and hold isn’t checked.</li>
 </ul>
 <h2 id="not-included"><a class="header" href="#not-included">Not included</a></h2>
 <ul>

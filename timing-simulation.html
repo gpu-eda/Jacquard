@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-7ef20368.js";
+            window.path_to_searchindex_js = "searchindex-ede9ccea.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-c38b1d32.js"></script>
@@ -386,7 +386,9 @@ hold slack  = earliest arrival - capture clock (latest) - hold time
 </code></pre>
 <p>Rising and falling data each have their own arrival, setup time and hold time. The flop’s slack is the
 worse of the two, rounded down to a picosecond.</p>
-<p><code>--clock-period &lt;ps&gt;</code> sets the period. Without it, Jacquard checks against 25,000 ps and warns.</p>
+<p><code>--clock-period &lt;ps&gt;</code> sets the period. Without it, <code>sim</code> uses the period that all clocks of the <code>--timing-ir</code> file’s SDC share, and stops if
+there isn’t one. <code>cosim</code> gets its periods from the config or the SDC, and
+<a href="timing-violations.html#clocks-that-differ-from-the-sdc">stops if they differ</a>.</p>
 <h3 id="violations"><a class="header" href="#violations">Violations</a></h3>
 <p>The flops whose slack is negative are known before the run starts, and Jacquard logs how many there
 are. They go to the kernel as two bit masks per state word. When a flop in a mask captures a value

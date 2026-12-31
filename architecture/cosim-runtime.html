@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-7ef20368.js";
+            window.path_to_searchindex_js = "../searchindex-ede9ccea.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-c38b1d32.js"></script>
@@ -528,11 +528,16 @@ non-commensurable clock ratios rather than building an unbounded schedule.</p>
 that flop updates from 0 to 1, and falls when it updates from 1 to 0, so its flops are gated by those edges on the parent’s tick (<a href="decisions/0027-internal-clocks-from-design-state.html">Decision 0027</a>,
 <a href="decisions/0037-clocks-from-the-design-and-sdc.html">Decision 0037</a>). The log lists each one with its flop and period.</p>
 <p>The period only matters for timing reports. A flop that only inverts itself divides by 2. For any other, reports use 2 parent
-periods, the least it can be, unless the config gives the ratio:</p>
+periods, the least it can be, unless the timing file’s SDC or the config gives the ratio:</p>
 <pre><code class="language-json">{ "net": "core.clkdiv", "derived_from": "clk", "divide_by": 4, "name": "clkdiv" }
 </code></pre>
 <p>A clock that other logic makes, such as a mux or a ÷3 from two flops, has to have such an entry, or the design doesn’t load. The
 scheduler then drives it, and cosim warns that its phase may not match the design’s.</p>
+<h3 id="clocks-and-the-sdc"><a class="header" href="#clocks-and-the-sdc">Clocks and the SDC</a></h3>
+<p>Every clock from outside needs a period, from the config, <code>--clock-period</code> or the SDC. There is no default. With a timing file,
+<code>clocking::settle</code> (<code>src/sim/clocking.rs</code>) fills in the periods that the config lacks and compares the rest, right after the netlist loads. A
+difference stops the run unless the user <a href="../timing-violations.html#clocks-that-differ-from-the-sdc">overrides it</a>. An SDC can define a clock
+on any pin of its path, such as a pad’s output, so the AIG keeps the source that each of those pins leads to (<code>AIG::clock_path_sources</code>).</p>
 <h2 id="constraints"><a class="header" href="#constraints">Constraints</a></h2>
 <ul>
 <li>Synchronous logic only, inherited from the simulation engine.</li>
