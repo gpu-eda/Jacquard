@@ -34,10 +34,9 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
      - Periods from the timing file, where the config has none. No hold checks on a clock that isn't propagated.
      - `warn_if_outdated` for files older than 0.4.0: clocks can't be compared.
    - CI scripts and tests that pass `--clock-period` with a timing file may need `--override-sdc-period`.
-3. **[#314](https://github.com/gpu-eda/Jacquard/pull/314)**, Rocket running Dhrystone in CI's speed job. CI is green, and the job took 17
-   minutes of its 30. **Rob has to agree first,** because it adds a 55 KB recording to a public repo, and GEM-dataset has no licence.
-4. **Rob was asked** whether Phase 4 of the CPU backend plan should profile Rocket running Dhrystone before `sha256`. The CPU
-   backend takes 71 µs per cycle on it on an idle M2, against 1.9 when the core waits. Metal takes 130 either way.
+3. **[#314](https://github.com/gpu-eda/Jacquard/pull/314)**, Rocket running Dhrystone in CI's speed job. Rob approved it, and it's in the merge
+   queue behind #315. Check the benchmarks page afterwards, and that the speed job stays under its 30 minutes.
+4. Phase 4 of the CPU backend plan profiles Rocket running Dhrystone before `sha256` (Rob, 2026-12-31).
 5. Watch whether HIP jobs still fail now that #310 is in. If they do, #287 isn't solved.
 6. #312, the same reports for `sim`. The cost is small.
 7. Then Phase 4, and Phase 5, threads.

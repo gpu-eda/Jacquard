@@ -172,7 +172,8 @@ each on the C64 recorded here.
 Phase 3a deals with the largest cost. `sha256` stays about three times slower than Verilator even with large chunks,
 and the reason isn't known yet.
 
-- Profile `sha256` first.
+- Profile Rocket running Dhrystone first, because it's real software on a real core. It takes 71 µs per cycle on an idle M2, against 1.9 when
+  the core waits. Then profile `sha256`.
 - Recover XOR and multiplexer operations from the AIG. This is worth less than expected: a count of the simple cases
   finds 8% fewer operations on `fft`, 15% on `sha256` and 19% on Rocket.
 - Lay out state so that a chunk's values sit together.

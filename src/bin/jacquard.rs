@@ -31,7 +31,7 @@ enum Commands {
     /// or `--features hip` (Linux/AMD).
     Sim(SimArgs),
 
-    /// Run a GPU co-simulation with SPI flash and UART models (Metal only).
+    /// Run a co-simulation with peripheral models, such as flash, UART and QSPI memory.
     ///
     /// Reads a gate-level netlist and testbench configuration JSON, then runs
     /// a cycle-accurate co-simulation with GPU-side SPI flash and UART models.
