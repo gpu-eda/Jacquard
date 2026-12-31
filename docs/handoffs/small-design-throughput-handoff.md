@@ -28,9 +28,15 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
      CI is green.
    - **Known gap:** a clock on an inout port that only divides other clocks, with no flop of its own, doesn't get its period from the SDC. The run
      stops and asks for it.
-   - **Tidying the timing flags:** Rob says they're a mess. Proposed in chat, waiting for an answer: one `--clock-period`, one `--corner`, the same timing
-     flags for `sim` and `cosim`, and `dump-paths` instead of `--enable-timing`. It changes the CLI, so it needs a plan first. A reference page
-     generated from `--help`, with a CI check, was offered too.
+   - **Tidying the timing flags:** Rob approved writing the plan (2026-12-31). It goes on `docs/timing-flags`, in the worktree
+     `.claude/worktrees/timing-flags`, as a plan and Decision 0038, both for Rob to approve before any code. Found while preparing it, by running them:
+     - `--sdf-corner` does nothing. It's stored in `DesignArgs` and never read.
+     - `dump-paths` ignores `--timing-ir` and `--sdf`. On `inv_chain_pnr` it prints 0 ps, and a timing report has 1,562 ps. So it can't replace
+       `sim --enable-timing` until it uses `PathTiming`.
+     - A timing file with several corners silently uses the first if `--timing-corner` is left out (`resolve_corner_index`).
+     - The PR text for Phase 2 is in the session scratchpad as `pr5.md`; the changelog entry says the same.
+   - **HRX instead of HIP for AMD:** Rob asked for an evaluation (2026-12-31). An agent is writing it. It's research only, so report it to Rob, and
+     write it up as a spike doc if they want to pursue it.
 3. #314, Rocket running Dhrystone in CI's speed job, is merged. Check the benchmarks page, and that the speed job stays under its 30 minutes.
 4. Phase 4 of the CPU backend plan profiles Rocket running Dhrystone before `sha256` (Rob, 2026-12-31).
 5. Watch whether HIP jobs still fail now that #310 is in. If they do, #287 isn't solved.
