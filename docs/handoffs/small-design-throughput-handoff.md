@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2026-12-31
-**Branch:** `docs/cpu-threads` in `.claude/worktrees/rocket-bench`. Start new work from `main`.
+**Branch:** `feat/compiled-xprop` in `.claude/worktrees/rocket-bench`. Start new work from `main`.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -20,29 +20,21 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 **Next session should pick up:** these, in order.
 
-1. Merge [#306](https://github.com/gpu-eda/Jacquard/pull/306), merging busy chunks. It passed CI and is in the merge
-   queue. Afterwards, check that [the benchmark page](https://gpu-eda.github.io/Jacquard/benchmarks.html) shows the new
-   `fft` figure. Expect only part of the gain there, because the run is short.
-2. Then rebase and merge [#307](https://github.com/gpu-eda/Jacquard/pull/307), the threads spike with
-   [Decision 0034](../architecture/decisions/0034-cpu-threads-own-state.md). **Rob approved it on 2026-12-31**, and it's
-   marked Accepted. Its base is #306's branch, so point it at `main` first.
-3. **CPU backend Phase 3: X, then timing.** Rob approved starting. No code is written yet. Use a new branch from `main`, and
-   follow the rules for X and timing in Decision 0034. Threads come later, in Phase 5.
+1. Merge [#307](https://github.com/gpu-eda/Jacquard/pull/307), the threads spike and Decision 0034, which Rob approved on
+   2026-12-31. Then merge the pull request for `feat/compiled-xprop`, which puts X on the CPU backend. It's code for an
+   approved plan, so it needs only green CI.
+2. **Timing on the CPU backend,** the rest of Phase 3. Rob approved starting. Follow the rules for timing in
+   [Decision 0034](../architecture/decisions/0034-cpu-threads-own-state.md): check setup and hold where a flop commits, and
+   record each violation with its step and flop. The GPU's rules are in Decisions 0031 and 0033.
+3. Then Phase 4, starting with a profile of `sha256`, and Phase 5, threads.
 
-**X rules that the CPU backend has to match,** from `simulate_block_v1_xprop` in `src/sim/cpu_reference.rs`:
+**Known differences in X from the GPU,** found in review:
 
-- **Gate**, after inverting the operands: the value is `a & b`, and X is `(ax | bx) & (a | ax) & (b | bx)`. A known 0 on
-  either side gives a known 0. Inverting keeps X.
-- **Flop or RAM output:** an X enable makes it X. Otherwise the enable's value picks the new or the old value, with its X.
-- **RAM read:** the data and X of the addressed word. X on the address is ignored.
-- **RAM write:** stores data and its X where the write enable's value is 1. X on the address or enable is ignored.
-- **Power-up:** flop outputs, RAM outputs and all RAM contents are X. Flops held at a constant are known. Inputs are known in
-  `sim`, and X in `cosim` until something drives them. See `xprop_xmask_template` and its `cosim` version in
-  `src/sim/vcd_io.rs`.
-- `AIG::compute_x_capable_pins` finds which pins can be X. The first step is to measure what X costs with Cranelift: in the
-  spike's C++ it was 2.7 to 4 times.
-- `SimArgs::refuse_unsupported_on_cpu` in `src/bin/jacquard.rs` and its `cosim` twin list what the backend refuses today.
-- Compare masks with the GPU through `scripts/ci/sim_backend_check.sh`, which has no `--xprop` case yet.
+- A flop with constant-1 data is X until its first enabled edge. The GPU holds it at a known 0.
+- After an early `$finish`, an output on a flop's data net shows `x` on the GPU and 0 on the CPU backend.
+- **Not confirmed:** on the GPU, a partition whose flops depend only on inputs may never clear their power-up X, because
+  the kernels write X only for X-capable partitions. It needs a design with several partitions to show it. If it's real,
+  the GPU is wrong and the CPU backend is right.
 
 The LogikBench trial, from 2026-12-30: random data for 20,000 cycles, on a busy M4 Pro, so rough. Every output bit
 matched the RTL on every simulator. All in µs per cycle:
@@ -94,11 +86,10 @@ $J cosim --backend cpu --config $K/c64_raster.json \
 
 | PR | What | State |
 |---|---|---|
-| [#306](https://github.com/gpu-eda/Jacquard/pull/306) | Merge busy chunks (CPU backend Phase 3a) | In the merge queue |
-| [#307](https://github.com/gpu-eda/Jacquard/pull/307) | Threads spike, Decision 0034, plan Phase 5 | Approved. Merge after #306 |
+| [#307](https://github.com/gpu-eda/Jacquard/pull/307) | Threads spike, Decision 0034, plan Phase 5 | Approved. Merge once CI passes |
 | [#291](https://github.com/gpu-eda/Jacquard/pull/291) | Open questions on SDF simulation | Don't merge. Rob has asked outside reviewers |
 
-Merged: #285, #288 to #290, #292 to #305, and c64-tapeout #1 to #4.
+Merged: #285, #288 to #290, #292 to #306, and c64-tapeout #1 to #4.
 
 ## Spikes
 
@@ -128,7 +119,7 @@ All three merged in #292.
    also feeds a gated flop), [#287](https://github.com/gpu-eda/Jacquard/issues/287) (the CI
    runner's AMD GPU loses writes when the host's CPUs are all busy. It isn't a Jacquard bug: see
    `ci/amd-runner/README.md`. Since 2026-12-30 `nvidia1` keeps a core free for that runner, which makes it rarer.
-   Rerun the HIP job if only the `skip_qspi_psram` fixtures fail).
+   Rerun the HIP job if only the `skip_qspi_psram` or `resume_qspi_psram` fixtures fail).
 7. Throughput plan: Phase 7 (`clk_pad` logic), the rest of Phases 3 and 5, and batching in Metal's
    `sim`, which takes 140 µs of wall time per NVDLA cycle for 37 µs of GPU time.
 8. `tests/timing_test/cvc/Dockerfile` no longer builds, because upstream removed its makefile. Pinning
