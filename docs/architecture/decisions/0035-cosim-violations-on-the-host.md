@@ -22,7 +22,14 @@ When a timing report is asked for, `cosim` records those states. After each batc
 and after, in the words that have a failing flop. A failing flop that changed is reported, by the same rule as in the
 kernels: from X to X isn't a change. The value check and the report code are the ones that `sim` uses.
 
-The simulation kernels get no timing data, as now.
+The simulation kernels get no timing data, as now. They have two optional inputs for it, which `sim` fills and `cosim` leaves
+empty:
+
+- **Masks:** two words for each state word, for the flops that fail setup and those that fail hold. The host works them out once.
+- **An event buffer**, where the kernel writes the masked flops that changed.
+
+Delays, arrival times and slacks never go to the GPU, in `sim` either. So the host only takes over one step from the
+kernel: `(before XOR after) AND mask`, for each word and edge.
 
 ## Consequences
 
@@ -35,4 +42,6 @@ The simulation kernels get no timing data, as now.
 
 - **Let the kernels raise events, as in `sim`.** The value check would need the recorded states anyway. It would add an
   event buffer to each backend's cosim path, and a way to handle a full one.
+  If copying every state turns out too slow, this is the way back: the kernel finds the violations, and only the words
+  that the value check reads are copied.
 - **Run the value check on the GPU.** Few cycles have reports, and the check walks irregular logic.
