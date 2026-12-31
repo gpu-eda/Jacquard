@@ -2,8 +2,11 @@
 use super::*;
 use crate::aigpdk::AIGPDKLeafPins;
 use crate::path_timing::tests::{flop, test_library};
-use crate::path_timing::PathTiming;
-use netlistdb::NetlistDB;
+use crate::path_timing::{ClockTree, PathTiming};
+use cell_model_ir::ArcSense;
+use netlistdb::{GeneralHierName, NetlistDB};
+use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
+use std::collections::BTreeSet;
 
 /// `launch` drives `capture` through a chain of buffers and an AND gate, whose
 /// other input is `side`. The clock rises on even edges.
@@ -361,4 +364,331 @@ fn a_gate_moves_if_some_order_of_changes_moves_it() {
             assert_eq!(a.and(b).moves, moves, "{a:?} and {b:?}");
         }
     }
+}
+
+/// The clocks of the random circuits: a clock, its falling edge, and one that a flop divides
+/// from each.
+const CLOCKS: [&str; 4] = ["clk", "clk_n", "gck", "gck_n"];
+
+/// Whether a clock ticks at an edge. The first clock rises on even edges.
+fn ticks(clock: usize, edge: usize) -> bool {
+    match clock {
+        0 => edge % 2 == 0,
+        1 => edge % 2 == 1,
+        2 => edge % 4 == 0,
+        _ => edge % 4 == 1,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Gate {
+    Buf(usize),
+    Inv(usize),
+    And(usize, usize),
+}
+
+/// Flops on each clock, random logic, and a flop on each clock that captures its result.
+struct Circuit {
+    /// Clock of each source flop. They drive the first nets.
+    sources: Vec<usize>,
+    /// Each drives the next net.
+    gates: Vec<Gate>,
+    /// The net and clock of each capturing flop.
+    captures: Vec<(usize, usize)>,
+}
+
+impl Circuit {
+    fn new(rng: &mut StdRng) -> Self {
+        let sources: Vec<usize> = (0..8).map(|i| i % 4).collect();
+        let mut gates = Vec::new();
+        for i in 0..rng.gen_range(4..16) {
+            let nets = sources.len() + i;
+            // Mostly the newest nets, for some long paths.
+            let mut net = || rng.gen_range(nets.saturating_sub(5)..nets);
+            let (a, b) = (net(), net());
+            gates.push(match rng.gen_range(0..5) {
+                0 | 1 => Gate::Buf(a),
+                2 => Gate::Inv(a),
+                _ => Gate::And(a, b),
+            });
+        }
+        let nets = sources.len() + gates.len();
+        let captures = (0..12).map(|i| (rng.gen_range(0..nets), i % 4)).collect();
+        Self {
+            sources,
+            gates,
+            captures,
+        }
+    }
+
+    fn verilog(&self) -> String {
+        let nets = self.sources.len() + self.gates.len();
+        let mut v = "module top(clk, d, o);
+  input clk, d;
+  output o;
+  wire clk_n, div, div_n, gck;
+  INV i0 (.A(clk), .Y(clk_n));
+  INV i1 (.A(div), .Y(div_n));
+  DFF divider (.CLK(clk), .D(div_n), .Q(div));
+  BUF b0 (.A(div), .Y(gck));
+  wire div2, div2_n, gck_n;
+  INV i2 (.A(div2), .Y(div2_n));
+  DFF divider2 (.CLK(clk_n), .D(div2_n), .Q(div2));
+  BUF b1 (.A(div2), .Y(gck_n));
+"
+        .to_string();
+        (0..nets).for_each(|net| v += &format!("  wire n{net};\n"));
+        for (i, &clock) in self.sources.iter().enumerate() {
+            v += &format!("  DFF s{i} (.CLK({}), .D(d), .Q(n{i}));\n", CLOCKS[clock]);
+        }
+        for (i, gate) in self.gates.iter().enumerate() {
+            let y = self.sources.len() + i;
+            v += &match gate {
+                Gate::Buf(a) => format!("  BUF g{i} (.A(n{a}), .Y(n{y}));\n"),
+                Gate::Inv(a) => format!("  INV g{i} (.A(n{a}), .Y(n{y}));\n"),
+                Gate::And(a, b) => format!("  AND2_00_0 g{i} (.A(n{a}), .B(n{b}), .Y(n{y}));\n"),
+            };
+        }
+        for (i, &(net, clock)) in self.captures.iter().enumerate() {
+            let clock = CLOCKS[clock];
+            v += &format!("  wire q{i};\n  DFF c{i} (.CLK({clock}), .D(n{net}), .Q(q{i}));\n");
+        }
+        v + "  BUF last (.A(q0), .Y(o));\nendmodule\n"
+    }
+
+    /// When each net changes, in ps, if the sources change at these edges. An output takes 300
+    /// ps to rise from a flop and 200 to fall.
+    fn waves(
+        &self,
+        initial: &[bool],
+        changes: &[Vec<usize>],
+        half_ps: i64,
+        (rise, fall): (i64, i64),
+    ) -> Vec<Wave> {
+        let mut waves: Vec<Wave> = Vec::new();
+        for (&start, edges) in initial.iter().zip(changes) {
+            let mut value = start;
+            let mut times = Vec::new();
+            for &edge in edges {
+                value = !value;
+                times.push(edge as i64 * half_ps + if value { 300 } else { 200 });
+            }
+            waves.push(Wave { start, times });
+        }
+        for gate in &self.gates {
+            let wave = match *gate {
+                Gate::Buf(a) => Wave::of(&[&waves[a]], |v| v[0], rise, fall),
+                Gate::Inv(a) => Wave::of(&[&waves[a]], |v| !v[0], 0, 0),
+                Gate::And(a, b) => Wave::of(&[&waves[a], &waves[b]], |v| v[0] && v[1], 0, 0),
+            };
+            waves.push(wave);
+        }
+        waves
+    }
+}
+
+struct Wave {
+    start: bool,
+    /// When it changes.
+    times: Vec<i64>,
+}
+
+impl Wave {
+    fn at(&self, time: i64) -> bool {
+        self.start ^ (self.times.iter().filter(|&&t| t <= time).count() % 2 == 1)
+    }
+
+    fn of(inputs: &[&Wave], gate: impl Fn(&[bool]) -> bool, rise: i64, fall: i64) -> Self {
+        let value = |time| gate(&inputs.iter().map(|wave| wave.at(time)).collect::<Vec<_>>());
+        let events: BTreeSet<i64> = inputs.iter().flat_map(|w| w.times.clone()).collect();
+        let start = value(i64::MIN);
+        let mut last = start;
+        let mut times: Vec<i64> = Vec::new();
+        for event in events {
+            if value(event) == last {
+                continue;
+            }
+            last = !last;
+            let time = event + if last { rise } else { fall };
+            // A pulse that the slower edge swallows.
+            if times.last().is_some_and(|&t| t >= time) {
+                times.pop();
+            } else {
+                times.push(time);
+            }
+        }
+        Wave { start, times }
+    }
+}
+
+/// Simulates random circuits event by event, and checks that a report is kept whenever data
+/// really changes too close to its edge.
+#[test]
+fn a_real_violation_is_never_ruled_out() {
+    const EDGES: usize = 24;
+    let mut rng = StdRng::seed_from_u64(11);
+    // Real and ruled out, for setup and hold.
+    let (mut real, mut ruled_out) = ([0; 2], [0; 2]);
+    let mut across = [0; 2];
+    for _ in 0..400 {
+        let circuit = Circuit::new(&mut rng);
+        let period_ps = rng.gen_range(6..40) * 200;
+        let half_ps = period_ps as i64 / 2;
+        let activity = *[0.1, 0.3, 0.9].choose(&mut rng).unwrap();
+        // A buffer's times to rise and fall.
+        let (rise, fall) = *[(1000, 800), (300, 1500)].choose(&mut rng).unwrap();
+        let mut library = test_library();
+        let arcs = &mut library.cells["BUF"].pins.get_mut("Y").unwrap().timing_arcs;
+        arcs[0].cell_rise_ps = Some(rise);
+        arcs[0].cell_fall_ps = Some(fall);
+        arcs[0].sense = ArcSense::Positive;
+        let buffer = (rise as i64, fall as i64);
+        let netlistdb =
+            NetlistDB::from_sverilog_source(&circuit.verilog(), None, &AIGPDKLeafPins()).unwrap();
+        let descriptor = crate::bundled_descriptors::load("aigpdk").unwrap();
+        let aig = AIG::from_netlistdb_with_cells_and_descriptor(
+            &netlistdb,
+            None,
+            Some(&descriptor),
+            &["gck".to_string(), "gck_n".to_string()],
+        );
+        let cell = |name: &str| {
+            let mut cells = aig.dffs.keys();
+            *(cells.find(|&&c| netlistdb.cellnames[c].dbg_fmt_hier() == name)).unwrap()
+        };
+        let edge_of = |name: &str| ClockTree::edge_of_cell(&aig, &netlistdb, cell(name)).unwrap();
+        let mut tree = ClockTree::new(period_ps);
+        tree.add_input(edge_of("s0").source, period_ps);
+        tree.add_divided(edge_of("s2").source, 2 * period_ps, [edge_of("divider"); 2]);
+        tree.add_divided(
+            edge_of("s3").source,
+            2 * period_ps,
+            [edge_of("divider2"); 2],
+        );
+        let held = (1..=aig.num_aigpins)
+            .filter(|&pin| !matches!(aig.drivers[pin], DriverType::AndGate(..)));
+        let map: IndexMap<usize, u32> = held.zip(0..).collect();
+        let clocking = Clocking::Several(tree);
+        let timing = PathTiming::from_library(&aig, &netlistdb, &map, &library, clocking);
+
+        // The sources change at some of their clock's edges.
+        let initial: Vec<bool> = circuit.sources.iter().map(|_| rng.gen()).collect();
+        let changes: Vec<Vec<usize>> = (circuit.sources.iter())
+            .map(|&clock| {
+                let edges = (0..EDGES).filter(|&edge| ticks(clock, edge));
+                edges.filter(|_| rng.gen_bool(activity)).collect()
+            })
+            .collect();
+        let slot = map.len().div_ceil(32);
+        let mut words = vec![0u32; (EDGES + 1) * slot];
+        let mut put = |edge: usize, pin: usize, value: bool| {
+            let pos = map[&pin] as usize;
+            words[edge * slot + pos / 32] |= u32::from(value) << (pos % 32);
+        };
+        for edge in 0..=EDGES {
+            for pin in 1..=aig.num_aigpins {
+                if let DriverType::InputClockFlag(_, falling) = aig.drivers[pin] {
+                    put(edge, pin, ticks(usize::from(falling), edge));
+                }
+            }
+            // They're 1 after the edges where their clocks rise.
+            put(
+                edge,
+                aig.dffs[&cell("divider")].q,
+                matches!(edge % 4, 1 | 2),
+            );
+            put(
+                edge,
+                aig.dffs[&cell("divider2")].q,
+                matches!(edge % 4, 2 | 3),
+            );
+            for (i, &start) in initial.iter().enumerate() {
+                let count = changes[i].iter().filter(|&&at| at < edge).count();
+                put(
+                    edge,
+                    aig.dffs[&cell(&format!("s{i}"))].q,
+                    start ^ (count % 2 == 1),
+                );
+            }
+        }
+
+        let mut check = timing.value_check();
+        for edge in 8..EDGES {
+            let now = edge as i64 * half_ps;
+            let launched = |keep: &dyn Fn(usize) -> bool| -> Vec<Vec<usize>> {
+                let kept =
+                    |edges: &Vec<usize>| edges.iter().copied().filter(|&e| keep(e)).collect();
+                changes.iter().map(kept).collect()
+            };
+            let before = circuit.waves(&initial, &launched(&|e| e < edge), half_ps, buffer);
+            let both = circuit.waves(&initial, &launched(&|e| e <= edge), half_ps, buffer);
+            for (i, &(net, clock)) in circuit.captures.iter().enumerate() {
+                if !ticks(clock, edge) {
+                    continue;
+                }
+                let capture = flop(&timing, &format!("c{i}"));
+                // The report says that it took a new value at this edge.
+                let pos = capture.state_pos as usize;
+                let mut words = words.clone();
+                (edge + 1..=EDGES).for_each(|e| words[e * slot + pos / 32] ^= 1 << (pos % 32));
+                let states = States {
+                    words: &words,
+                    slot,
+                    xmask: None,
+                    first_edge: 0,
+                    places: None,
+                };
+                let late = before[net].times.iter().any(|&t| t > now - 100);
+                // Data that was late anyway is setup's problem.
+                let early = !late && both[net].times.iter().any(|&t| t > now && t < now + 500);
+                let kinds = [
+                    (ViolationKind::Setup, &capture.setup, late),
+                    (ViolationKind::Hold, &capture.hold, early),
+                ];
+                for (k, (kind, slack, violated)) in kinds.into_iter().enumerate() {
+                    if !fails(slack) {
+                        // Then nothing is reported, so the slack has to be right too.
+                        assert!(
+                            !violated,
+                            "{kind:?} of c{i} passes but fails at edge {edge}"
+                        );
+                        continue;
+                    }
+                    let is_ruled_out = check.rules_out(&states, edge, capture, kind);
+                    let verilog = || circuit.verilog();
+                    assert!(
+                        !(is_ruled_out && violated),
+                        "{kind:?} of c{i} at edge {edge}, {period_ps} ps\n{}",
+                        verilog()
+                    );
+                    real[k] += usize::from(violated);
+                    ruled_out[k] += usize::from(is_ruled_out);
+                    across[k] += usize::from(!is_ruled_out && !violated);
+                }
+            }
+        }
+    }
+    eprintln!("real {real:?}, ruled out {ruled_out:?}, kept anyway {across:?}");
+    for count in [real, ruled_out].concat() {
+        assert!(count > 50, "real {real:?}, ruled out {ruled_out:?}");
+    }
+}
+
+/// A gate changes with the last of its inputs that move, and more than once if one does.
+#[test]
+fn a_gate_keeps_the_last_launch() {
+    let moving = |launched_ps, repeats| Value {
+        after: true,
+        moves: true,
+        launched_ps: Some(launched_ps),
+        repeats,
+        ..Default::default()
+    };
+    let both = moving(700, false).and(moving(300, true));
+    assert_eq!((both.launched_ps, both.repeats), (Some(300), true));
+    let steady = Value {
+        moves: false,
+        ..moving(300, false)
+    };
+    assert_eq!(moving(700, false).and(steady).launched_ps, Some(700));
 }
