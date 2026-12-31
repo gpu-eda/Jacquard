@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-50487ee6.js";
+            window.path_to_searchindex_js = "searchindex-37f47d3b.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-708c52e5.js"></script>
+        <script src="toc-b1fd24c5.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -6212,7 +6212,8 @@ the start of a run, into an and-inverter graph; the graph is partitioned to fit 
 fixed GPU block geometry, and each partition becomes a stream of <code>u32</code>
 instructions the kernel executes with no per-gate dispatch. This is the path
 behind <code>jacquard sim</code> (static-input replay) and the substrate the
-<a href="#cosim-runtime">cosim runtime</a> drives reactively.</p>
+<a href="#cosim-runtime">cosim runtime</a> drives reactively. The two keep
+<a href="#state-two-copies-not-a-history">state differently</a>.</p>
 <h2 id="the-pipeline"><a class="header" href="#the-pipeline">The pipeline</a></h2>
 <p>Compilation is a fixed sequence of lowering stages, each narrowing the design
 toward the GPU’s fixed shape:</p>
@@ -6719,6 +6720,27 @@ not cycles</a>). Each edge runs this sequence on the GPU:</p>
 </code></pre>
 <p>CPU-side peripheral models run <em>between</em> batches of edges, not within them, so
 they see the design’s output state only at batch boundaries.</p>
+<h2 id="state-two-copies-not-a-history"><a class="header" href="#state-two-copies-not-a-history">State: two copies, not a history</a></h2>
+<p><code>sim</code> and <code>cosim</code> run the same kernels, but keep state differently, because of where their inputs come from.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th><code>sim</code></th><th><code>cosim</code></th></tr>
+</thead>
+<tbody>
+<tr><td>Inputs</td><td>A VCD, known before the run</td><td>Models that respond to the design’s outputs</td></tr>
+<tr><td>State kept</td><td>One copy for each clock edge of the run</td><td>Two copies: before and after the current edge</td></tr>
+<tr><td>Length of a run</td><td>Limited by the VCD and by memory</td><td>Open-ended</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>sim</code> sets aside the whole history first and fills in the inputs. Each edge reads one copy and writes the next, so afterwards the
+host can look at any edge. In <code>cosim</code> an edge’s inputs don’t exist until the edge before it has run, and runs can be long: with
+1 KB of state, 10 million edges would need 10 GB. So each edge overwrites the last one’s copies.</p>
+<p>Anything in <code>cosim</code> that needs the state at every edge has to ask for it. The output VCD and signal streams do: the backend then
+records both copies after each edge, for one batch at a time (<a href="#gpucpu-ring-buffers">ring buffers</a>). The value check for timing
+reports looks back over several edges, which is why <code>cosim</code> has no violation reports yet
+(<a href="https://github.com/gpu-eda/Jacquard/issues/247">#247</a>).</p>
 <h2 id="batch-dispatch"><a class="header" href="#batch-dispatch">Batch dispatch</a></h2>
 <p>Consecutive scheduler edges are grouped into <strong>batches</strong> of up to
 <code>BATCH_SIZE = 1024</code> and dispatched as one GPU command buffer. Between batches the
@@ -7740,6 +7762,8 @@ retired as the records are reframed to the immutable model.</em></p>
 <tr><td><a href="#decision-0032--path-timing-keeps-rise-and-fall-apart-with-each-arcs-sense">0032</a></td><td>Path timing keeps rise and fall apart, with each arc’s sense</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0033--a-timing-report-is-checked-against-the-cycles-values">0033</a></td><td>A timing report is checked against the cycle’s values</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0034--cpu-threads-each-own-part-of-the-state">0034</a></td><td>CPU threads each own part of the state</td><td>Accepted</td></tr>
+<tr><td><a href="#decision-0035--cosim-finds-timing-violations-on-the-host">0035</a></td><td>Cosim finds timing violations on the host</td><td>Accepted</td></tr>
+<tr><td><a href="#decision-0036--slack-is-worked-out-for-each-pair-of-clocks">0036</a></td><td>Slack is worked out for each pair of clocks</td><td>Accepted</td></tr>
 </tbody>
 </table>
 </div>
@@ -12507,9 +12531,104 @@ start to pay would have to be found again.</li>
 <li>how much Linux and x86 differ, where cores share caches in other ways.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="decision-0035--cosim-finds-timing-violations-on-the-host"><a class="header" href="#decision-0035--cosim-finds-timing-violations-on-the-host">Decision 0035 — Cosim finds timing violations on the host</a></h1>
+<p><strong>Status:</strong> Accepted</p>
+<p><strong>Current architecture:</strong> <a href="#timing-correctness">Timing correctness</a>, <a href="#cosim-runtime">Cosim runtime</a>.</p>
+<p><strong>Relates to:</strong> <a href="#decision-0031--arrival-times-are-computed-once-on-the-host">Decision 0031</a> (when a violation is reported),
+<a href="#decision-0033--a-timing-report-is-checked-against-the-cycles-values">Decision 0033</a> (the value check),
+<a href="#decision-0017--cosim-execution-model">Decision 0017</a> (batches), and the <a href="#timing-reports-in-cosim">plan</a>.</p>
+<h2 id="context-32"><a class="header" href="#context-32">Context</a></h2>
+<p>A violation report takes two steps:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Step</th><th>Needs</th><th><code>sim</code></th><th><code>cosim</code> today</th></tr>
+</thead>
+<tbody>
+<tr><td>1. Find a failing flop that changed</td><td>The state before and after the edge</td><td>The GPU kernel does it, and writes an event</td><td>Not done</td></tr>
+<tr><td>2. Check that the late signal was possible</td><td>Flop values over the last few edges</td><td>The host reads them from the run’s history</td><td>Impossible: there is no history</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>sim</code> replays a VCD and keeps the state of every edge. <code>cosim</code>’s inputs respond to the design, and it keeps
+<a href="#state-two-copies-not-a-history">only two copies of the state</a>. Step 2 is therefore the obstacle:
+<code>cosim</code> has to keep some history, however step 1 is done.</p>
+<p>It can already record the state before and after each edge of a batch, for the output VCD, on every backend. Once the host has
+those, step 1 is a comparison that it can do itself.</p>
+<p>In <code>sim</code> the kernel does step 1 for historical reasons. It used to work out arrival times, so it had to report. Since
+Decision 0031 the host does that.</p>
+<h2 id="decision-31"><a class="header" href="#decision-31">Decision</a></h2>
+<p>When a timing report is asked for, <code>cosim</code> records those states. After each batch, the host compares each edge’s state before
+and after, in the words that have a failing flop. A failing flop that changed is reported, by the same rule as in the
+kernels: from X to X isn’t a change. The value check and the report code are the ones that <code>sim</code> uses.</p>
+<p>The simulation kernels get no timing data, as now. They have two optional inputs for it, which <code>sim</code> fills and <code>cosim</code> leaves
+empty:</p>
+<ul>
+<li><strong>Masks:</strong> two words for each state word, for the flops that fail setup and those that fail hold. The host works them out once.</li>
+<li><strong>An event buffer</strong>, where the kernel writes the masked flops that changed.</li>
+</ul>
+<p>Delays, arrival times and slacks never go to the GPU, in <code>sim</code> either. So the host only takes over one step from the
+kernel: <code>(before XOR after) AND mask</code>, for each word and edge.</p>
+<h2 id="consequences-32"><a class="header" href="#consequences-32">Consequences</a></h2>
+<ul>
+<li>One implementation covers Metal, CUDA, HIP and both CPU backends.</li>
+<li>No report is lost. The kernels’ event buffer holds 1,024 events, and one batch can have more.</li>
+<li>A run with reports can’t skip edges, and copies every state. Runs without reports don’t change.</li>
+<li><code>sim</code> could work the same way, which would take timing out of the kernels. That is
+<a href="https://github.com/gpu-eda/Jacquard/issues/312">#312</a>, for after this shows the cost.</li>
+<li>The rule for a change exists in the kernels, in the CPU backend and here. CI compares them on the same design.</li>
+</ul>
+<h2 id="alternatives-rejected-12"><a class="header" href="#alternatives-rejected-12">Alternatives rejected</a></h2>
+<ul>
+<li><strong>Let the kernels raise events, as in <code>sim</code>.</strong> The value check would need the recorded states anyway. It would add an
+event buffer to each backend’s cosim path, and a way to handle a full one.
+If copying every state turns out too slow, this is the way back: the kernel finds the violations, and only the words
+that the value check reads are copied.</li>
+<li><strong>Run the value check on the GPU.</strong> Few cycles have reports, and the check walks irregular logic.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="decision-0036--slack-is-worked-out-for-each-pair-of-clocks"><a class="header" href="#decision-0036--slack-is-worked-out-for-each-pair-of-clocks">Decision 0036 — Slack is worked out for each pair of clocks</a></h1>
+<p><strong>Status:</strong> Accepted</p>
+<p><strong>Current architecture:</strong> <a href="#timing-correctness">Timing correctness</a>.</p>
+<p><strong>Relates to:</strong> <a href="#decision-0031--arrival-times-are-computed-once-on-the-host">Decision 0031</a> and <a href="#decision-0032--path-timing-keeps-rise-and-fall-apart-with-each-arcs-sense">Decision 0032</a> (static
+slack), <a href="#decision-0033--a-timing-report-is-checked-against-the-cycles-values">Decision 0033</a> (the value check), and the
+<a href="#timing-reports-in-cosim">plan</a>.</p>
+<h2 id="context-33"><a class="header" href="#context-33">Context</a></h2>
+<p><code>PathTiming</code> checks every path against one clock period. The C64 has a 64 MHz pad clock and a 32 MHz clock derived from it.
+With 15.6 ns for everything, paths within the 32 MHz logic look late when they have 31.25 ns. With 31.25 ns, a real
+failure on the 64 MHz side is missed.</p>
+<p><code>cosim</code> knows every clock’s period and phase, because its schedule is built from them.</p>
+<h2 id="decision-32"><a class="header" href="#decision-32">Decision</a></h2>
+<ul>
+<li><strong>Arrivals are kept for each launching clock.</strong> A pin has one arrival for each clock that reaches it. A flop’s clock is found from
+the clock edge that makes it capture, as the value check does today.</li>
+<li><strong>Setup allows the shortest time</strong> from an edge of the launching clock to the next edge of the capturing clock, anywhere in the
+schedule. That is what OpenSTA does. Hold uses the edge that both share, if they share one.</li>
+<li><strong>Rising and falling edges are different clocks here.</strong> So a half-cycle path gets half a period.</li>
+<li><strong>Only related clocks are checked.</strong> Clocks are related if they are the same or one is derived from the other, directly or
+through a common parent. Paths between separate input clocks, such as JTAG and system clocks, aren’t checked. The log says how many flops
+have such a path.</li>
+</ul>
+<p>A design with one clock and one edge gets the same slacks as today.</p>
+<h2 id="consequences-33"><a class="header" href="#consequences-33">Consequences</a></h2>
+<ul>
+<li>A flop’s reported slack is the worst over its launching clocks.</li>
+<li>The static pass takes time and memory in proportion to the number of clocks. Designs have few.</li>
+<li>A wrong crossing between separate clocks isn’t reported. Finding those is a different check from slack.</li>
+<li><code>sim</code> keeps one period, because its VCD declares none.</li>
+</ul>
+<h2 id="alternatives-rejected-13"><a class="header" href="#alternatives-rejected-13">Alternatives rejected</a></h2>
+<ul>
+<li><strong>Each flop’s own period, whatever launches it.</strong> It’s simpler, but a path from the 64 MHz clock to the 32 MHz one would get
+31.25 ns when it may have only 15.6.</li>
+<li><strong>The shortest distance between any two edges, for every path.</strong> It’s safe, but gives the false reports described above.</li>
+<li><strong>Treat all clocks in the schedule as related.</strong> The schedule fixes a phase between JTAG and system clocks that
+hardware doesn’t have, so the slack would mean nothing.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0003--opentimer-as-in-process-reference-sta"><a class="header" href="#decision-0003--opentimer-as-in-process-reference-sta">Decision 0003 — OpenTimer as in-process reference STA</a></h1>
 <p><strong>Status:</strong> Superseded (2026-05-01). Spike (<code>../spikes/opentimer-sky130.md</code>) failed Q2 — OpenTimer’s input pipeline cannot handle real OpenROAD-flow <code>.v</code>/<code>.spef</code> for SKY130 designs with bus ports. Fallback is OpenSTA subprocess validation only (Decision 0001); a future ADR may revisit libreda-sta or an in-house walker if an in-process reference is wanted later.</p>
-<h2 id="context-32"><a class="header" href="#context-32">Context</a></h2>
+<h2 id="context-34"><a class="header" href="#context-34">Context</a></h2>
 <p>Jacquard needs an in-process reference STA path to:</p>
 <ul>
 <li>Validate SDF-derived timing against an independent computation at load time and on demand (requirement R2 in <code>timing-correctness.md</code>).</li>
@@ -12523,7 +12642,7 @@ start to pay would have to be found again.</li>
 <li><strong>Tatum</strong> (MIT, C++). Analysis engine only; does not parse Liberty/SDF/Verilog. Using Tatum would require supplying our own parsers, so it does not solve the problem directly.</li>
 <li><strong>In-house Rust walker.</strong> Author-shared blind spots with Jacquard’s main pipeline reduce the independence benefit.</li>
 </ul>
-<h2 id="decision-31"><a class="header" href="#decision-31">Decision</a></h2>
+<h2 id="decision-33"><a class="header" href="#decision-33">Decision</a></h2>
 <p><strong>Subject to the spike’s success</strong>, OpenTimer becomes Jacquard’s in-process reference STA, integrated via C++ FFI (<code>bindgen</code> or equivalent).</p>
 <ul>
 <li>Linked directly; MIT licence satisfies <code>project-scope.md</code>.</li>
@@ -12531,7 +12650,7 @@ start to pay would have to be found again.</li>
 <li>Emits timing IR (per Decision 0002) so its output is directly diffable against Jacquard’s SDF-derived IR.</li>
 </ul>
 <p>Spike criteria in <code>../spikes/opentimer-sky130.md</code>. On spike failure, fallback is to drop the in-process reference entirely and rely on OpenSTA subprocess validation (Decision 0001). This weakens per-PR feedback on timing correctness but is not fatal.</p>
-<h2 id="consequences-32"><a class="header" href="#consequences-32">Consequences</a></h2>
+<h2 id="consequences-34"><a class="header" href="#consequences-34">Consequences</a></h2>
 <ul>
 <li>C++ FFI dependency; <code>bindgen</code>-generated bindings; build complexity rises modestly.</li>
 <li>Direct linking preserves permissive licensing (MIT).</li>
@@ -12705,7 +12824,7 @@ it’s the surrounding ecosystem that doesn’t.</p>
 <p>Q3 (cross-check vs OpenSTA) and Q4 (correlation with Jacquard’s
 <code>timing-analysis</code>) both depend on OpenTimer producing arrivals. With Q2
 unable to produce a single path, they’re moot for this spike.</p>
-<h3 id="decision-32"><a class="header" href="#decision-32">Decision</a></h3>
+<h3 id="decision-34"><a class="header" href="#decision-34">Decision</a></h3>
 <p><strong>Decision 0003 → Superseded.</strong> Per the spike’s decision matrix
 (“Fail on any → Decision 0003 → Superseded. Fall back to OpenSTA-subprocess-only
 validation”), the right move is to retire the in-process-OpenTimer plan
@@ -15044,6 +15163,7 @@ persistent plans here.</p>
 <tr><td><a href="#multi-clock-and-stimulus-architecture--exploratory-roadmap">Multi-clock and stimulus architecture</a></td><td>Exploratory — demand-driven; MC.1 and MC.2 are <a href="https://github.com/gpu-eda/Jacquard/issues/250">#250</a></td></tr>
 <tr><td><a href="#small-design-cosim-throughput">Small-design cosim throughput</a></td><td>Active — C64 tapeout is the benchmark</td></tr>
 <tr><td><a href="#compiled-cpu-backend">Compiled CPU backend</a></td><td>Active — Phase 1</td></tr>
+<tr><td><a href="#timing-reports-in-cosim">Timing reports in cosim</a></td><td>Active — Phase 1</td></tr>
 <tr><td><a href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></td><td>Active — Phase 1 built, Phase 2 next</td></tr>
 <tr><td><a href="#plan--python-engine-as-a-bundled-binary-wheel">Python engine as a bundled binary wheel</a></td><td>Deferred — packaging decision is <a href="https://github.com/gpu-eda/Jacquard/issues/161">#161</a></td></tr>
 </tbody>
@@ -16538,6 +16658,63 @@ on every cycle is an extreme too. Real workloads lie between, and none of those 
 <li><strong>Two engines.</strong> Each feature needs an equivalence test, or they will drift apart.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="timing-reports-in-cosim"><a class="header" href="#timing-reports-in-cosim">Timing reports in cosim</a></h1>
+<p><strong>Status:</strong> Active. Approved on 2026-12-31, with <a href="#decision-0035--cosim-finds-timing-violations-on-the-host">Decision 0035</a> and
+<a href="#decision-0036--slack-is-worked-out-for-each-pair-of-clocks">Decision 0036</a>.</p>
+<p><strong>Goal:</strong> <code>cosim --timing-report</code> and <code>--timing-summary</code> on every backend, with the same meaning as in <code>sim</code>. This closes
+<a href="https://github.com/gpu-eda/Jacquard/issues/247">#247</a>.</p>
+<p>A design like the C64 only does real work in <code>cosim</code>, where its memories and keyboard react to it. So today its timing can
+be checked statically, but not in the cycles that a program really uses.</p>
+<p>The other half of #247, arrival times in the output VCD, already works on the compiled CPU backend, and CI compares it with
+the GPU backends.</p>
+<h2 id="phase-1--reports-for-one-clock"><a class="header" href="#phase-1--reports-for-one-clock">Phase 1 — reports for one clock</a></h2>
+<ol>
+<li><strong>Options.</strong> Add <code>--timing-report</code>, <code>--timing-summary</code> and <code>--timing-report-max-violations</code> to <code>cosim</code>. They need
+<code>--timing-ir</code>, and stop with an error without it. <code>--timing-ir</code> alone still only sets arrival times in the VCD, so
+runs that use it today stay as fast.</li>
+<li><strong>Find the violations on the host</strong> (Decision 0035), after each batch, in code that every backend shares.</li>
+<li><strong>Keep the history that the value check needs.</strong> Its window goes back two rising edges of the flop’s clock. Keep only the words
+that reports read, from the oldest edge that any clock still needs, and at most 65,536 edges. When a clock has been
+stopped for longer than that, keep the report instead of ruling it out.</li>
+<li><strong>CPU backend.</strong> Add the watched flops to its snapshots. <code>Model::write_watched</code> already copies them for <code>sim</code>.</li>
+<li><strong>Refuse what Phase 2 adds.</strong> If flops that have timing are on clocks with different periods, stop with an error that says so.</li>
+</ol>
+<p><strong>Exit:</strong></p>
+<ul>
+<li><code>multi_mem</code> gives the same report on every backend, and CI checks it.</li>
+<li>A run divided into batches of 1 gives the same report as one with batches of 1,024.</li>
+<li>The MCU SoC on SKY130 gives no reports at 25 ns, as the
+<a href="#spike-which-setup-reports-are-false-and-what-removes-them">false-reports spike</a> found offline. At 15 ns it gives some.</li>
+<li>The cost on the SoC is recorded here, for Metal and the CPU backend.</li>
+</ul>
+<h2 id="phase-2--several-clocks"><a class="header" href="#phase-2--several-clocks">Phase 2 — several clocks</a></h2>
+<ol>
+<li><strong>Slack for each pair of clocks</strong> (Decision 0036), in <code>src/path_timing.rs</code>, with the distances from the cosim schedule.</li>
+<li><strong>The value check</strong> follows the launching clock’s edges as well as the capturing clock’s.</li>
+<li><strong><code>sim</code></strong> keeps its single period, because its clocks come from a VCD and have no declared periods.</li>
+</ol>
+<p><strong>Exit:</strong></p>
+<ul>
+<li><code>derived_clock_crossing</code> with made-up delays gives the slacks that a hand calculation gives, for each pair of clocks.</li>
+<li>On the C64, with its 64 MHz pad clock and the 32 MHz clock derived from it, failing flops match OpenSTA’s for the same corner and SDC.</li>
+<li>The C64 boots on the CPU backend with reports on. The cost is recorded here and in the
+<a href="#compiled-cpu-backend">CPU backend plan</a>, whose Phase 3 is waiting for it.</li>
+</ul>
+<h2 id="not-included"><a class="header" href="#not-included">Not included</a></h2>
+<ul>
+<li><strong>Paths from input ports.</strong> Neither <code>sim</code> nor <code>cosim</code> checks them. A peripheral model gives no time within the cycle.</li>
+<li><strong><code>--sdf</code> and <code>--liberty</code> in <code>cosim</code>.</strong> Convert the SDF with <code>opensta-to-ir</code>, as today.</li>
+<li><strong>History in checkpoints.</strong> After <code>--restore</code>, the first reports on each clock can’t be checked against values until it has risen
+twice, so they’re kept.</li>
+</ul>
+<h2 id="risks-1"><a class="header" href="#risks-1">Risks</a></h2>
+<ul>
+<li><strong>Speed on the GPU.</strong> Reports need every edge’s state, so edges can’t be skipped, and each batch’s states are copied. The VCD output
+pays the same cost. It hasn’t been measured without the writing of the VCD.</li>
+<li><strong>Clock arrivals of derived clocks.</strong> They come from the timing IR, so the SDC given to <code>opensta-to-ir</code> has to define the
+derived clock. I haven’t checked what the IR holds if it doesn’t.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="rise-and-fall-timing-then-a-value-check"><a class="header" href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></h1>
 <p><strong>Status:</strong> Active. <a href="#decision-0032--path-timing-keeps-rise-and-fall-apart-with-each-arcs-sense">Decision 0032</a>, for Phase 1, and
 <a href="#decision-0033--a-timing-report-is-checked-against-the-cycles-values">Decision 0033</a>, for Phase 2, were accepted on
@@ -17222,7 +17399,7 @@ notes below are kept for reference but are no longer “open work”.</li>
 <li>SPEF IR. Separate from timing-annotation IR per Decision 0002.</li>
 <li>Runtime violation reporting improvements (R4 critical-path refinement JSON). Phase 1 or 2.</li>
 </ul>
-<h2 id="risks-1"><a class="header" href="#risks-1">Risks</a></h2>
+<h2 id="risks-2"><a class="header" href="#risks-2">Risks</a></h2>
 <ul>
 <li><strong>Licensing verification on vendored OpenSTA corpus.</strong> Per-file check needed before inclusion. May reduce corpus size if restrictive; acceptable.</li>
 <li><strong>FlatBuffers build integration friction.</strong> If <code>build.rs</code> codegen causes cross-compilation or CI issues, fall back to checked-in generated code with a documented <code>flatc</code> version. Pick one approach and stick to it; flip-flopping is worse than either option.</li>
@@ -17406,7 +17583,7 @@ Exit codes:
 <li><strong>Long-running designs</strong>: streaming dump emission (Tcl flushing line-by-line, Rust incremental read) — defer until profiling on a real SoC shows memory pressure.</li>
 <li><strong>Strict Tcl error handling</strong>: <code>--strict-tcl</code> flag was specced but not implemented. Current behaviour captures all stderr and replays on failure; no warning-to-error upgrade path. Land if it becomes a real CI hygiene concern.</li>
 </ul>
-<h2 id="risks-2"><a class="header" href="#risks-2">Risks</a></h2>
+<h2 id="risks-3"><a class="header" href="#risks-3">Risks</a></h2>
 <ul>
 <li><strong>OpenSTA’s Tcl API is large and not all of it is documented</strong>. Some primitives we’ll need (e.g., per-corner delay values for a specific arc) may require digging through <code>Sta.cc</code>. Mitigation: budget time, lean on <code>report_path</code> text output as a fallback if the structured API proves opaque for a given query.</li>
 <li><strong>OpenSTA may be slow on big designs</strong> — the structured walk over millions of arcs is single-threaded. Mitigation: <code>--keep-tmp</code> for profiling, accept slow phase-0 runs, optimise later if it blocks CI.</li>
@@ -17559,7 +17736,7 @@ flat.load_timing_from_ir(&amp;aig, &amp;netlistdb, &amp;ir, ...);
 <li><strong><code>liberty_fallback</code> semantics</strong>: today, for cells absent from SDF, we fall back to Liberty-computed delays. Under IR, OpenSTA-computed values are already in the IR’s arcs (as <code>Origin::Computed</code>). So <code>liberty_fallback</code> is potentially dead. Decide whether to drop it in 3.4 or keep as safety net.</li>
 <li><strong>Multi-corner (post-WS2.4)</strong>: when WS2.4 lands, the IR will have multiple corners. flatten.rs currently picks one. Define the per-corner selection contract — explicit corner-name CLI flag, or default to a named corner.</li>
 </ul>
-<h2 id="risks-3"><a class="header" href="#risks-3">Risks</a></h2>
+<h2 id="risks-4"><a class="header" href="#risks-4">Risks</a></h2>
 <ul>
 <li><strong>flatten.rs test churn</strong>: 7+ test fixtures need rewrites. Each is a focused mechanical change but the bulk adds up. Mitigation: a <code>build_test_ir</code> helper standardizes the pattern.</li>
 <li><strong>Hidden-bug exposure</strong>: the existing SDF parser had quirks. The IR parser has different ones (or none). Migration may surface bugs that were latent. Treat any test failure during 3.4 as a real bug, not “just adjust the test.”</li>
@@ -18541,7 +18718,7 @@ ground truth.</li>
 <li><code>cargo test --lib</code> (no feature) must compile + pass once the trait/<code>CpuBackend</code>
 are non-gated.</li>
 </ul>
-<h2 id="risks-4"><a class="header" href="#risks-4">Risks</a></h2>
+<h2 id="risks-5"><a class="header" href="#risks-5">Risks</a></h2>
 <ul>
 <li><strong>Step 2 size</strong> — relocating ~54 sites is the bulk; split into 2a/2b/2c
 (above), each Metal bit-identical, so the diff stays reviewable/bisectable.</li>
@@ -18797,7 +18974,7 @@ each backend against the same committed golden). Performance tuning of the v1
 managed-memory backend is tracked separately in <strong>issue #122</strong>.</p>
 <p>CUDA and HIP land <strong>together</strong> at each step (shared <code>*_impl.cuh</code>; HIP = a thin
 second launcher + <code>mod ucci_hip</code>).</p>
-<h2 id="risks-5"><a class="header" href="#risks-5">Risks</a></h2>
+<h2 id="risks-6"><a class="header" href="#risks-6">Risks</a></h2>
 <ul>
 <li><strong>CI-only validation</strong> — the dominant friction. Mitigate by mirroring Metal
 exactly and batching pushes.</li>
@@ -19211,7 +19388,7 @@ drives <code>FlashState.in_reset</code>. Model-driven-clock (JTAG) runs the peri
 <p>Add a short <code>mcu_soc</code> (and/or <code>jtag_minimal</code>) flash cosim to the GPU CI jobs;
 compare CUDA/HIP against the golden (Metal, or CpuBackend under Plan A). Note the
 runtime cost of the 19.6 MB netlist on the runners; keep edge counts small.</p>
-<h2 id="risks-6"><a class="header" href="#risks-6">Risks</a></h2>
+<h2 id="risks-7"><a class="header" href="#risks-7">Risks</a></h2>
 <ul>
 <li><strong>FSM equivalence</strong> (C++ <code>CppSpiFlash</code> ↔ shader <code>gpu_flash_model_step</code>) — only
 matters under Plan A (shared CPU golden); Plan B sidesteps it (Metal is the GPU
@@ -20138,7 +20315,7 @@ fixtures, re-run + <code>cmp</code> after each refactor step.</li>
 <li><strong>Linux CI</strong>: Phase 1 is the unlock — cosim regression coverage on free
 <code>ubuntu-latest</code> instead of the single self-hosted Metal runner.</li>
 </ul>
-<h2 id="risks-7"><a class="header" href="#risks-7">Risks</a></h2>
+<h2 id="risks-8"><a class="header" href="#risks-8">Risks</a></h2>
 <ul>
 <li><strong>Refactor drift (Phase 0):</strong> the bit-identical-Metal exit criterion is
 load-bearing; the equivalence test + golden <code>cmp</code> + existing checkers

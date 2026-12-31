@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-50487ee6.js";
+            window.path_to_searchindex_js = "../searchindex-37f47d3b.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-708c52e5.js"></script>
+        <script src="../toc-b1fd24c5.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -316,6 +316,27 @@ not cycles</a>). Each edge runs this sequence on the GPU:</p>
 </code></pre>
 <p>CPU-side peripheral models run <em>between</em> batches of edges, not within them, so
 they see the design’s output state only at batch boundaries.</p>
+<h2 id="state-two-copies-not-a-history"><a class="header" href="#state-two-copies-not-a-history">State: two copies, not a history</a></h2>
+<p><code>sim</code> and <code>cosim</code> run the same kernels, but keep state differently, because of where their inputs come from.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th><code>sim</code></th><th><code>cosim</code></th></tr>
+</thead>
+<tbody>
+<tr><td>Inputs</td><td>A VCD, known before the run</td><td>Models that respond to the design’s outputs</td></tr>
+<tr><td>State kept</td><td>One copy for each clock edge of the run</td><td>Two copies: before and after the current edge</td></tr>
+<tr><td>Length of a run</td><td>Limited by the VCD and by memory</td><td>Open-ended</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>sim</code> sets aside the whole history first and fills in the inputs. Each edge reads one copy and writes the next, so afterwards the
+host can look at any edge. In <code>cosim</code> an edge’s inputs don’t exist until the edge before it has run, and runs can be long: with
+1 KB of state, 10 million edges would need 10 GB. So each edge overwrites the last one’s copies.</p>
+<p>Anything in <code>cosim</code> that needs the state at every edge has to ask for it. The output VCD and signal streams do: the backend then
+records both copies after each edge, for one batch at a time (<a href="#gpucpu-ring-buffers">ring buffers</a>). The value check for timing
+reports looks back over several edges, which is why <code>cosim</code> has no violation reports yet
+(<a href="https://github.com/gpu-eda/Jacquard/issues/247">#247</a>).</p>
 <h2 id="batch-dispatch"><a class="header" href="#batch-dispatch">Batch dispatch</a></h2>
 <p>Consecutive scheduler edges are grouped into <strong>batches</strong> of up to
 <code>BATCH_SIZE = 1024</code> and dispatched as one GPU command buffer. Between batches the

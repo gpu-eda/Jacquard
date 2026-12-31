@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-50487ee6.js";
+            window.path_to_searchindex_js = "../searchindex-37f47d3b.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-708c52e5.js"></script>
+        <script src="../toc-b1fd24c5.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -189,7 +189,8 @@ the start of a run, into an and-inverter graph; the graph is partitioned to fit 
 fixed GPU block geometry, and each partition becomes a stream of <code>u32</code>
 instructions the kernel executes with no per-gate dispatch. This is the path
 behind <code>jacquard sim</code> (static-input replay) and the substrate the
-<a href="cosim-runtime.html">cosim runtime</a> drives reactively.</p>
+<a href="cosim-runtime.html">cosim runtime</a> drives reactively. The two keep
+<a href="cosim-runtime.html#state-two-copies-not-a-history">state differently</a>.</p>
 <h2 id="the-pipeline"><a class="header" href="#the-pipeline">The pipeline</a></h2>
 <p>Compilation is a fixed sequence of lowering stages, each narrowing the design
 toward the GPU’s fixed shape:</p>
