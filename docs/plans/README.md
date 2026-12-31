@@ -33,7 +33,7 @@ persistent plans here.
 | [Small-design cosim throughput](small-design-cosim-throughput.md) | Active — C64 tapeout is the benchmark |
 | [Compiled CPU backend](compiled-cpu-backend.md) | Active — Phase 1 |
 | [Timing reports in cosim](cosim-timing-reports.md) | Active — Phase 1 |
-| [Clocks from the design and its SDC](clocks-from-sdc.md) | Proposed — waits for Decision 0037 |
+| [Clocks from the design and its SDC](clocks-from-sdc.md) | Active — Phase 1 |
 | [Rise and fall timing, then a value check](rise-fall-timing.md) | Active — Phase 1 built, Phase 2 next |
 | [Python engine as a bundled binary wheel](python-engine-binary-wheel.md) | Deferred — packaging decision is [#161](https://github.com/gpu-eda/Jacquard/issues/161) |
 

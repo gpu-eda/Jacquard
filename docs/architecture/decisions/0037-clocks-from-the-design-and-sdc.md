@@ -1,6 +1,6 @@
 # Decision 0037 — Clocks come from the design and its SDC
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Current architecture:** [Cosim runtime](../cosim-runtime.md), [Timing correctness](../timing-correctness.md).
 

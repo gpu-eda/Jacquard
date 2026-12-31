@@ -1,6 +1,6 @@
 # Clocks from the design and its SDC
 
-**Status:** Proposed, with [Decision 0037](../architecture/decisions/0037-clocks-from-the-design-and-sdc.md).
+**Status:** Active. Approved on 2026-12-31, with [Decision 0037](../architecture/decisions/0037-clocks-from-the-design-and-sdc.md).
 
 **Goal:** describe each clock once. `cosim` finds divided clocks in the netlist, takes periods from the SDC, and stops if its config
 disagrees, unless the config names what it overrides.
