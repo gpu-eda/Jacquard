@@ -51,6 +51,7 @@ echo "::endgroup::"
 echo "::group::[$PREFIX] assertions and \$display"
 bash scripts/ci/sim_event_check.sh
 bash scripts/ci/sim_event_check.sh --backend cpu
+bash scripts/ci/sim_event_check.sh --backend cpu --threads 3 --divide-at-edge 3
 bash scripts/ci/sim_backend_check.sh
 no_x_for_rams=1
 [ "$PREFIX" != metal ] || no_x_for_rams=0
