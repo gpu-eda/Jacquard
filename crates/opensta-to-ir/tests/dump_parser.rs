@@ -181,3 +181,23 @@ ARC\tu1\tA\tY\t0\t1.0\t2.0\t3.0\t4.0\t5.0\t6.0\tPositive\t\tAsserted
     let doc = parse_dump(dump).expect("parses");
     assert!(doc.header.input_files.is_empty());
 }
+
+#[test]
+fn a_clock_has_any_number_of_sources() {
+    let dump = "# format-version: 2
+CLOCK\tclk\t15625.000\t0.000\t7812.500\t0\t1\tclk_pad/Y
+CLOCK\tvirtual\t10000\t0\t5000\t0\t0
+# end
+";
+    let doc = parse_dump(dump).expect("parses");
+    let clocks: Vec<_> = (doc.records.iter())
+        .map(|record| match record {
+            DumpRecord::Clock(clock) => clock,
+            other => panic!("expected CLOCK, got {other:?}"),
+        })
+        .collect();
+    assert_eq!((clocks[0].period, clocks[0].fall), (15625.0, 7812.5));
+    assert!(clocks[0].propagated && !clocks[0].generated);
+    assert_eq!(clocks[0].sources, ["clk_pad/Y"]);
+    assert!(clocks[1].sources.is_empty());
+}

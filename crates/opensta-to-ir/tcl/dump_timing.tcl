@@ -4,7 +4,7 @@
 # emits a dump in the format consumed by crates/opensta-to-ir/src/dump.rs.
 #
 # WS2 (2.2 + 2.3 + 2.4) + Pillar B Stage 1: emits CORNER + ARC +
-# SETUP_HOLD + INTERCONNECT + CLOCK_ARRIVAL records, one per corner per
+# SETUP_HOLD + INTERCONNECT + CLOCK_ARRIVAL + CLOCK records, one per corner per
 # (cell, …) key. The Rust builder dedupes per-corner emissions into
 # single IR records carrying multi-corner [TimingValue] vectors.
 #
@@ -405,6 +405,19 @@ puts $fh "# format-version: 2"
 puts $fh "# generator-tool: opensta-to-ir $generator_version"
 puts $fh "# generator-opensta: OpenSTA"
 puts $fh "# input-files: [join $input_files {, }]"
+
+# The SDC's clocks. A generated clock has no period until timing is up to date, which
+# it is by now. Only the first rise and fall of a clock's cycle are kept.
+foreach clock [all_clocks] {
+    lassign [$clock waveform] rise fall
+    set fields [list CLOCK [get_name $clock]]
+    foreach seconds [list [$clock period] $rise $fall] {
+        lappend fields [format "%.3f" [expr {$seconds * $SECONDS_TO_PS}]]
+    }
+    lappend fields [$clock is_generated] [$clock is_propagated]
+    foreach source [get_property $clock sources] { lappend fields [get_full_name $source] }
+    puts $fh [join $fields "\t"]
+}
 
 # Emit one CORNER record per declared corner. Order matches the
 # corner_index used in the per-record entries below.

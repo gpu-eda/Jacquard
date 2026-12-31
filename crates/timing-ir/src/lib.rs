@@ -50,12 +50,12 @@ pub mod diff;
 /// - `PATCH` — incremented for fixes that do not change the wire format. 0.2.1 marks
 ///   files whose minimum delays and clock arrivals are right. 0.3.0 adds arc senses,
 ///   wire delays per edge and [`Conversion`]. 0.3.1 marks files whose clock arrivals are
-///   right on falling edges.
+///   right on falling edges. 0.4.0 adds the SDC's clocks.
 pub const SCHEMA_MAJOR: u16 = 0;
 /// See [`SCHEMA_MAJOR`].
-pub const SCHEMA_MINOR: u16 = 3;
+pub const SCHEMA_MINOR: u16 = 4;
 /// See [`SCHEMA_MAJOR`].
-pub const SCHEMA_PATCH: u16 = 1;
+pub const SCHEMA_PATCH: u16 = 0;
 
 /// File identifier magic for timing IR binaries. Matches
 /// `file_identifier "JTIR";` in `schemas/timing_ir.fbs`.

@@ -9,7 +9,7 @@ use timing_ir as ir;
 
 use crate::conversion::Conversion;
 use crate::dump::{
-    ArcRecord, ClockArrivalRecord, CornerRecord, DumpDocument, DumpRecord, Edge,
+    ArcRecord, ClockArrivalRecord, ClockRecord, CornerRecord, DumpDocument, DumpRecord, Edge,
     InterconnectRecord, Origin, Sense, SetupHoldRecord,
 };
 
@@ -70,6 +70,7 @@ pub fn build_ir(
     // vector. Single-corner producers emit one record per key, which
     // collapses to a one-entry vector — same shape, no special case.
     use indexmap::IndexMap;
+    let mut clocks: Vec<&ClockRecord> = Vec::new();
     let mut arcs_by_key: IndexMap<(String, String, String, String), Vec<&ArcRecord>> =
         IndexMap::new();
     let mut interconnects_by_key: IndexMap<(String, String, String), Vec<&InterconnectRecord>> =
@@ -118,6 +119,7 @@ pub fn build_ir(
                     .or_default()
                     .push(ca);
             }
+            DumpRecord::Clock(clock) => clocks.push(clock),
             DumpRecord::VendorExt(_) => stats.vendor_extensions += 1,
             DumpRecord::Corner(_) => {} // already handled
         }
@@ -147,6 +149,8 @@ pub fn build_ir(
     let setup_hold_vec = b.create_vector(&setup_hold_offsets);
     let interconnect_vec = b.create_vector(&interconnect_offsets);
     let clock_arrivals_vec = b.create_vector(&clock_arrival_offsets);
+    let clock_offsets: Vec<_> = clocks.iter().map(|c| build_clock(&mut b, c)).collect();
+    let clocks_vec = b.create_vector(&clock_offsets);
 
     // Vendor extensions still pass through as count-only.
     let vendor_ext_vec = b.create_vector::<WIPOffset<ir::VendorExtension>>(&[]);
@@ -179,6 +183,7 @@ pub fn build_ir(
             generator_version: Some(generator_version_str),
             input_files: Some(input_files_vec),
             conversion,
+            clocks: Some(clocks_vec),
         },
     );
     ir::finish_timing_ir_buffer(&mut b, root);
@@ -308,6 +313,24 @@ fn build_interconnect<'a>(
             provenance: Some(provenance),
             rise_delay,
             fall_delay,
+        },
+    )
+}
+
+fn build_clock<'a>(b: &mut FlatBufferBuilder<'a>, clock: &ClockRecord) -> WIPOffset<ir::Clock<'a>> {
+    let name = b.create_string(&clock.name);
+    let sources: Vec<_> = clock.sources.iter().map(|s| b.create_string(s)).collect();
+    let sources = b.create_vector(&sources);
+    ir::Clock::create(
+        b,
+        &ir::ClockArgs {
+            name: Some(name),
+            sources: Some(sources),
+            period: clock.period,
+            rise: clock.rise,
+            fall: clock.fall,
+            generated: clock.generated,
+            propagated: clock.propagated,
         },
     )
 }

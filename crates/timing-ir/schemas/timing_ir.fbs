@@ -164,6 +164,18 @@ table ClockArrival {
     provenance: Provenance;
 }
 
+// A clock that the SDC defines (Decision 0037). It says what the clock arrivals and
+// checks were computed for, so that a consumer can compare it with the clocks it runs.
+table Clock {
+    name: string;              // The SDC's name for it
+    sources: [string];         // Pins and ports that it is defined on, as full names
+    period: double;            // In picoseconds
+    rise: double;              // When it rises and falls in each period, in picoseconds
+    fall: double;
+    generated: bool;           // Made by create_generated_clock
+    propagated: bool;          // Its clock tree's delay is in the clock arrivals
+}
+
 // -----------------------------------------------------------------------------
 // Vendor extensions — typed passthrough for dialect-specific data
 // -----------------------------------------------------------------------------
@@ -238,6 +250,7 @@ table TimingIR {
     generator_version: string; // Version of this schema used to produce the IR
     input_files: [string];     // What was parsed to produce this IR (for audit)
     conversion: Conversion;    // Added in 0.3. Absent if the producer can't repeat it.
+    clocks: [Clock];           // Added in 0.4. Absent if the producer doesn't know them.
 }
 
 root_type TimingIR;

@@ -142,6 +142,18 @@ pub struct ClockArrivalRecord {
     pub origin: Origin,
 }
 
+/// A clock that the SDC defines. Times are in picoseconds.
+#[derive(Clone, Debug)]
+pub struct ClockRecord {
+    pub name: String,
+    pub period: f64,
+    pub rise: f64,
+    pub fall: f64,
+    pub generated: bool,
+    pub propagated: bool,
+    pub sources: Vec<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct VendorExtRecord {
     pub source: String,
@@ -157,6 +169,7 @@ pub enum DumpRecord {
     Interconnect(InterconnectRecord),
     SetupHold(SetupHoldRecord),
     ClockArrival(ClockArrivalRecord),
+    Clock(ClockRecord),
     VendorExt(VendorExtRecord),
 }
 
@@ -284,6 +297,7 @@ fn parse_record(kind: &str, fields: &[&str], lineno: usize) -> Result<DumpRecord
         "INTERCONNECT" => parse_interconnect(fields, lineno).map(DumpRecord::Interconnect),
         "SETUP_HOLD" => parse_setup_hold(fields, lineno).map(DumpRecord::SetupHold),
         "CLOCK_ARRIVAL" => parse_clock_arrival(fields, lineno).map(DumpRecord::ClockArrival),
+        "CLOCK" => parse_clock(fields, lineno).map(DumpRecord::Clock),
         "VENDOR_EXT" => parse_vendor_ext(fields, lineno).map(DumpRecord::VendorExt),
         other => Err(err(lineno, format!("unknown record kind {other:?}"))),
     }
@@ -367,6 +381,27 @@ fn parse_clock_arrival(fields: &[&str], lineno: usize) -> Result<ClockArrivalRec
         typ: parse_field(typ, "typ", lineno)?,
         max: parse_field(max, "max", lineno)?,
         origin: parse_field(origin, "origin", lineno)?,
+    })
+}
+
+/// The sources come last, one field each. A virtual clock has none.
+fn parse_clock(fields: &[&str], lineno: usize) -> Result<ClockRecord, ParseError> {
+    let (head, sources) = fields.split_at(fields.len().min(6));
+    let [name, period, rise, fall, generated, propagated] =
+        field_array::<6>(head, "CLOCK", lineno)?;
+    let flag = |text: &str, name: &str| match text {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(err(lineno, format!("{name} must be 0 or 1, not {text:?}"))),
+    };
+    Ok(ClockRecord {
+        name: name.to_string(),
+        period: parse_field(period, "period", lineno)?,
+        rise: parse_field(rise, "rise", lineno)?,
+        fall: parse_field(fall, "fall", lineno)?,
+        generated: flag(generated, "generated")?,
+        propagated: flag(propagated, "propagated")?,
+        sources: sources.iter().map(|s| s.to_string()).collect(),
     })
 }
 

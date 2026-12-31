@@ -467,6 +467,25 @@ set_propagated_clock [all_clocks]
     assert_eq!(arrivals.len(), 4, "{arrivals:?}");
     let small = |&(_, ps): &(String, f64)| (0.0..10_000.0).contains(&ps);
     assert!(arrivals.iter().all(small), "{arrivals:?}");
+
+    let clocks: Vec<_> = (ir.clocks().unwrap().iter())
+        .map(|c| {
+            let sources: Vec<String> = (c.sources().unwrap().iter().map(String::from)).collect();
+            assert!(c.propagated());
+            let times = [c.period(), c.rise(), c.fall()].map(|ps| ps.round() as u64);
+            (sources.join(" "), times, c.generated())
+        })
+        .collect();
+    let period = 1_000_000;
+    let expected = [
+        ("clk".to_string(), [period, 0, period / 2], false),
+        (
+            "divider/Q".to_string(),
+            [2 * period, period / 2, 3 * period / 2],
+            true,
+        ),
+    ];
+    assert_eq!(clocks, expected);
 }
 
 /// WS2.4 multi-corner pipeline test. Loads the same AIGPDK Liberty
