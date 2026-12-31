@@ -115,6 +115,8 @@ retired as the records are reframed to the immutable model.*
 | [0032](0032-rise-and-fall-times.md) | Path timing keeps rise and fall apart, with each arc's sense | Accepted |
 | [0033](0033-value-check-for-timing-reports.md) | A timing report is checked against the cycle's values | Accepted |
 | [0034](0034-cpu-threads-own-state.md) | CPU threads each own part of the state | Accepted |
+| [0035](0035-cosim-violations-on-the-host.md) | Cosim finds timing violations on the host | Proposed |
+| [0036](0036-slack-per-clock-pair.md) | Slack is worked out for each pair of clocks | Proposed |
 
 ## How the decisions relate
 
