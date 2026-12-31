@@ -639,3 +639,119 @@ fn slack_rounds_down() {
     assert_eq!(slack(0.0), 0);
     assert_eq!(slack(0.3), -1);
 }
+
+/// Flops on `clk`, on its falling edge, on `div` (`clk` / 2) and on a separate `tck`. Each
+/// `<from>_to_<to>` flop gets its data through a buffer from the flop named `<from>`.
+fn clocks_timing(several: bool) -> PathTiming {
+    let clocks = ["clk", "clk_n", "gck", "tck"];
+    let mut source = "module top(clk, tck, d, o);
+  input clk, tck, d;
+  output o;
+  wire clk_n, div, div_n, gck;
+  INV i0 (.A(clk), .Y(clk_n));
+  INV i1 (.A(div), .Y(div_n));
+  DFF divider (.CLK(clk), .D(div_n), .Q(div));
+  BUF b0 (.A(div), .Y(gck));
+"
+    .to_string();
+    for from in clocks {
+        source += &format!("  wire q_{from}, n_{from};\n");
+        source += &format!("  DFF {from} (.CLK({from}), .D(d), .Q(q_{from}));\n");
+        source += &format!("  BUF b_{from} (.A(q_{from}), .Y(n_{from}));\n");
+        for to in clocks {
+            source += &format!("  wire o_{from}_{to};\n  DFF {from}_to_{to} ");
+            source += &format!("(.CLK({to}), .D(n_{from}), .Q(o_{from}_{to}));\n");
+        }
+    }
+    // Paths from two clocks, the slower one through one more buffer.
+    source += "  wire late, both, o_both;
+  BUF b1 (.A(n_gck), .Y(late));
+  AND2_00_0 a0 (.A(n_clk), .B(late), .Y(both));
+  DFF mixed (.CLK(gck), .D(both), .Q(o_both));
+  // And from an unrelated clock as well as its own.
+  wire crossing, o_crossing;
+  AND2_00_0 a1 (.A(n_clk), .B(n_tck), .Y(crossing));
+  DFF crossed (.CLK(tck), .D(crossing), .Q(o_crossing));
+  BUF b2 (.A(o_both), .Y(o));
+endmodule
+";
+    let netlistdb = NetlistDB::from_sverilog_source(&source, None, &AIGPDKLeafPins()).unwrap();
+    let descriptor = crate::bundled_descriptors::load("aigpdk").unwrap();
+    let divided = ["gck".to_string()];
+    let aig = AIG::from_netlistdb_with_cells_and_descriptor(
+        &netlistdb,
+        None,
+        Some(&descriptor),
+        &divided,
+    );
+    let edge = |cell: &str| {
+        let cell = aig
+            .dffs
+            .keys()
+            .find(|&&c| netlistdb.cellnames[c].dbg_fmt_hier() == cell);
+        ClockTree::edge_of_cell(&aig, &netlistdb, *cell.unwrap()).unwrap()
+    };
+    let clocking = if several {
+        let mut tree = ClockTree::new(10_000);
+        tree.add_input(edge("clk").source, 10_000);
+        tree.add_input(edge("tck").source, 70_000);
+        tree.add_divided(edge("gck").source, 20_000, [edge("divider"); 2]);
+        Clocking::Several(tree)
+    } else {
+        Clocking::One(10_000)
+    };
+    let map = place_flops(&aig);
+    PathTiming::from_library(&aig, &netlistdb, &map, &test_library(), clocking)
+}
+
+#[test]
+fn slack_allows_for_the_pair_of_clocks() {
+    let timing = clocks_timing(true);
+    // Every one of these paths is the same, so only the time that it has differs.
+    let setup = |name: &str| flop(&timing, name).setup.map(|check| check.slack_ps);
+    let path_ps = 10_000 - setup("clk_to_clk").unwrap();
+    assert!(path_ps > 0);
+    for (name, time_ps) in [
+        ("clk_n_to_clk_n", 10_000),
+        ("clk_to_clk_n", 5_000),
+        ("clk_n_to_clk", 5_000),
+        ("gck_to_gck", 20_000),
+        ("clk_to_gck", 10_000),
+        ("gck_to_clk", 10_000),
+        ("clk_n_to_gck", 5_000),
+        ("tck_to_tck", 70_000),
+    ] {
+        assert_eq!(setup(name), Some(time_ps - path_ps), "{name}");
+        let hold = flop(&timing, name).hold.is_some();
+        assert_eq!(hold, time_ps != 5_000, "{name} has a hold check");
+    }
+    // A path from an unrelated clock doesn't hide one from a flop's own.
+    assert_eq!(setup("crossed"), Some(70_000 - path_ps));
+    // Nothing relates these.
+    for name in ["clk_to_tck", "tck_to_clk", "tck_to_gck"] {
+        assert_eq!(setup(name), None, "{name}");
+        assert!(flop(&timing, name).hold.is_none(), "{name}");
+    }
+}
+
+/// The path from `clk` is a buffer shorter than the one from `gck`, but has half the time.
+#[test]
+fn a_flop_has_its_worst_slack_over_the_launching_clocks() {
+    let timing = clocks_timing(true);
+    let mixed = flop(&timing, "mixed").setup.unwrap();
+    let short = flop(&timing, "clk_to_gck").setup.unwrap();
+    // The gate has no delay in this library. The longer path in the shorter time would
+    // have 1,000 ps less.
+    assert_eq!(mixed.slack_ps, short.slack_ps);
+    assert_eq!(mixed.arrival_ps, short.arrival_ps);
+}
+
+/// One period for every path, as when there's one clock.
+#[test]
+fn one_clock_gives_every_path_the_same_time() {
+    let timing = clocks_timing(false);
+    let slacks: BTreeSet<_> = ["clk_to_clk", "clk_to_clk_n", "clk_n_to_clk"]
+        .map(|name| flop(&timing, name).setup.unwrap().slack_ps)
+        .into();
+    assert_eq!(slacks.len(), 1);
+}

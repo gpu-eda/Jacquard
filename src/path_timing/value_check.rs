@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use indexmap::IndexMap;
 
 use super::{
-    arrival_through, fails, Arc, Arrival, Edges, Fanin, FlopTiming, SetupHold, Span, Walk,
+    arrival_through, fails, Arc, Arrival, Edges, Fanin, FlopTiming, Relation, SetupHold, Span, Walk,
 };
 use crate::aig::{DriverType, TopoTraverser, AIG};
 use crate::flatten::FlattenedScriptV1;
@@ -545,7 +545,11 @@ impl<'a> ValueCheck<'a> {
             if cycle.value(cones.pins[pin].value).unsure {
                 return false;
             }
-            let (setup, hold) = check.check(cycle.arrival[pin], clock, cones.clock_period_ps);
+            let clocks = Relation {
+                setup_ps: cones.clock_period_ps,
+                hold: true,
+            };
+            let (setup, hold) = check.check(cycle.arrival[pin], clock, clocks);
             !fails(if is_hold { &hold } else { &setup })
         })
     }
