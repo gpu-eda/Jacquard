@@ -67,7 +67,7 @@ pub struct OutputWord {
 }
 
 /// What the code generator needs. The model doesn't, so it can be dropped once
-/// the code exists.
+/// no more code will be generated.
 pub struct Program {
     pub chunks: Vec<Chunk>,
     /// Chunk that computes each gate, [`NONE`] for anything else.
@@ -169,7 +169,20 @@ impl Users {
     }
 }
 
+/// The run loop scans the chunks' wake flags eight at a time, so the RAMs' flags
+/// start on a multiple of eight.
+fn ram_wake_base(chunks: usize) -> usize {
+    chunks.next_multiple_of(8)
+}
+
 impl Plan {
+    /// Move the wake flags after the chunks' to fit a new number of chunks.
+    pub fn set_wake_bases(&mut self, chunks: usize) {
+        self.ram_wake_base = ram_wake_base(chunks);
+        self.output_wake_base = self.ram_wake_base + self.rams.len();
+        self.num_wakes = self.output_wake_base + self.outputs.len();
+    }
+
     /// Plan the logic behind the script's outputs, the flops and the RAMs.
     /// `script` gives only the place of each input and output in the state buffer.
     pub fn new(aig: &AIG, script: &FlattenedScriptV1) -> (Self, Program) {
@@ -250,9 +263,8 @@ impl Plan {
         }
         assert_eq!(at, flops.len(), "every flop belongs to a chunk");
 
-        // Who has to run again when a pin changes. The run loop scans the chunks'
-        // flags eight at a time, so the next group starts on a multiple of eight.
-        let ram_wake_base = chunks.len().next_multiple_of(8);
+        // Who has to run again when a pin changes.
+        let ram_wake_base = ram_wake_base(chunks.len());
         let output_wake_base = ram_wake_base + aig.srams.len();
         let mut pairs: Vec<(u32, u32)> = Vec::with_capacity(order.len() * 2);
         // Pins read by something other than a chunk, which therefore need a slot.

@@ -36,6 +36,10 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Performance
 
+- **The CPU backend adapts to busy designs.** It counts which parts of the design run together, then compiles
+  the busy ones again as larger pieces. On an M4 Pro, LogikBench's `fft` goes from 43 to 25 µs per cycle once
+  that is done, and `sha256` from 5.8 to 4.1. Compiling again takes under 0.1 s on those designs. Mostly idle
+  designs run as before.
 - **Runs without timing or X-propagation no longer pay for them.** The simulation kernel is now
   compiled without that work when a run doesn't use it. Per cycle, Rocket goes from 17.4 to 11.7 µs
   and NVDLA from 17.8 to 13.1 on an RTX 5060 Ti. The C64 tapeout's cosim goes from 24.6 to 19.7 µs

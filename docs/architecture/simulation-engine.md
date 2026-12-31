@@ -207,6 +207,10 @@ outputs in the state buffer, which the VCD code shares with the GPU backends.
 
 - **Chunks.** `plan.rs` orders the gates depth first from the flops and cuts them into chunks of 200.
   A chunk runs only if one of its inputs changed. RAMs and output words are woken the same way.
+- **Merging.** `merge.rs` counts how often each chunk runs, and how often its neighbour runs in the same
+  step. Once merging would have saved enough work, it joins busy neighbours into chunks of up to 6,000
+  gates, and `codegen.rs` compiles the design again. This happens at most once in a run. Quiet chunks stay
+  small, so that they can still be skipped.
 - **Clock domains.** An enable shared by 64 or more flops only decides when they update. It wakes no
   logic, so an idle clock edge is cheap.
 - **Code.** `codegen.rs` compiles each chunk with Cranelift, in parallel. `plan.rs` knows nothing about
