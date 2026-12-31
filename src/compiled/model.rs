@@ -14,7 +14,8 @@ use std::ops::Range;
 struct XState {
     /// Where the X bits start in a snapshot, which has the values first.
     half: usize,
-    /// The bits that are X in the model's `inputs`, `outputs` and `memory`.
+    watched: Vec<u32>,
+    /// The bits that are X in the model's `inputs`, `outputs`, `watched` and `memory`.
     inputs: Vec<u32>,
     outputs: Vec<u32>,
     memory: Vec<u32>,
@@ -37,6 +38,10 @@ pub struct Model {
     wake: Vec<u64>,
     inputs: Vec<u32>,
     outputs: Vec<u32>,
+    /// The words of [`Plan::watched`], after the last step.
+    watched: Vec<u32>,
+    /// Which watched bits the last step changed, by word of the state buffer.
+    changes: Vec<(u32, u32)>,
     memory: Vec<u32>,
     /// Flop ranges computed but not yet committed, by domain. The last entry holds
     /// the flops that always commit.
@@ -85,6 +90,7 @@ impl Model {
         }
         let x = xprop.then(|| {
             Box::new(XState {
+                watched: gather_words(&state, &plan.watched, read_x),
                 half: script.xprop_state_offset as usize,
                 inputs: vec![0; plan.input_slots.len().div_ceil(32)],
                 outputs: vec![0; plan.outputs.len()],
@@ -94,6 +100,8 @@ impl Model {
             })
         });
         Model {
+            watched: gather_words(&state, &plan.watched, read_bit),
+            changes: Vec::new(),
             state,
             next: vec![0; plan.num_flops],
             wake: vec![u64::MAX; plan.num_wakes.div_ceil(8)],
@@ -159,6 +167,7 @@ impl Model {
         self.read_outputs();
         self.run_rams();
         self.commit_flops();
+        self.compare_watched();
         if let Some(groups) = self.profile.as_mut().and_then(|p| p.end_step()) {
             self.merge_chunks(&groups);
         }
@@ -187,6 +196,23 @@ impl Model {
             steps,
             start.elapsed().as_secs_f64()
         );
+    }
+
+    /// The watched flops and RAM outputs that the last step changed: a word of the
+    /// state buffer and its bits, in order. From X to X isn't a change.
+    pub fn changes(&self) -> &[(u32, u32)] {
+        &self.changes
+    }
+
+    /// Copy the watched flops and RAM outputs into a state-buffer snapshot. Before the
+    /// first step, that's their state at power-up.
+    pub fn write_watched(&self, snapshot: &mut [u32]) {
+        for (w, OutputWord { word, .. }) in self.plan.watched.iter().enumerate() {
+            snapshot[*word] = self.watched[w];
+            if let Some(x) = &self.x {
+                snapshot[x.half + *word] = x.watched[w];
+            }
+        }
     }
 
     /// Copy the outputs into their words of a state-buffer snapshot.
@@ -258,14 +284,29 @@ impl Model {
     fn read_outputs(&mut self) {
         for (w, OutputWord { bits, .. }) in self.plan.outputs.iter().enumerate() {
             if clear_wake(&mut self.wake, self.plan.output_wake_base + w) {
-                self.outputs[w] = bits.iter().fold(0, |word, &(iv, bit)| {
-                    word | (read_bit(&self.state, iv) as u32) << bit
-                });
+                self.outputs[w] = gather_bits(&self.state, bits, read_bit);
                 if let Some(x) = &mut self.x {
-                    x.outputs[w] = bits.iter().fold(0, |word, &(iv, bit)| {
-                        word | (read_x(&self.state, iv) as u32) << bit
-                    });
+                    x.outputs[w] = gather_bits(&self.state, bits, read_x);
                 }
+            }
+        }
+    }
+
+    fn compare_watched(&mut self) {
+        self.changes.clear();
+        for (w, OutputWord { word, bits }) in self.plan.watched.iter().enumerate() {
+            if !clear_wake(&mut self.wake, self.plan.watch_wake_base + w) {
+                continue;
+            }
+            let new = gather_bits(&self.state, bits, read_bit);
+            let mut changed = new ^ std::mem::replace(&mut self.watched[w], new);
+            if let Some(x) = &mut self.x {
+                let new_x = gather_bits(&self.state, bits, read_x);
+                let old_x = std::mem::replace(&mut x.watched[w], new_x);
+                changed = changed & !(old_x & new_x) | old_x ^ new_x;
+            }
+            if changed != 0 {
+                self.changes.push((*word as u32, changed));
             }
         }
     }
@@ -405,6 +446,19 @@ fn gather(state: &[u64], ivs: &[SlotIv], read: fn(&[u64], SlotIv) -> bool) -> u3
     ivs.iter()
         .rev()
         .fold(0, |word, &iv| word << 1 | read(state, iv) as u32)
+}
+
+/// A word of the state buffer.
+fn gather_bits(state: &[u64], bits: &[(SlotIv, u32)], read: fn(&[u64], SlotIv) -> bool) -> u32 {
+    bits.iter()
+        .fold(0, |word, &(iv, bit)| word | (read(state, iv) as u32) << bit)
+}
+
+fn gather_words(state: &[u64], words: &[OutputWord], read: fn(&[u64], SlotIv) -> bool) -> Vec<u32> {
+    words
+        .iter()
+        .map(|word| gather_bits(state, &word.bits, read))
+        .collect()
 }
 
 /// Change a slot, and wake its users if that makes a difference.

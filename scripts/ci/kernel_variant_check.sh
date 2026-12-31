@@ -9,7 +9,8 @@
 #
 #   JACQUARD_BIN=target/release/jacquard bash scripts/ci/kernel_variant_check.sh
 #
-# With --update, writes the expected files instead of checking them.
+# With --update, writes the expected files instead of checking them. Set BACKEND=cpu
+# to check the compiled CPU backend instead of the GPU's kernels.
 set -euo pipefail
 
 BIN="${JACQUARD_BIN:-target/release/jacquard}"
@@ -36,6 +37,7 @@ check() {
     local name="$1" variant="xprop=$2"
     shift 2
     RUST_LOG=debug "$BIN" sim "$netlist" "$stimulus" "$OUT/$name.vcd" 1 \
+      --backend "${BACKEND:-gpu}" \
       ${design_options[@]+"${design_options[@]}"} "$@" > "$OUT/$name.log" 2>&1 || {
       cat "$OUT/$name.log"
       fail "$design: sim failed: $name"

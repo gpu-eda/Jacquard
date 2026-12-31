@@ -102,6 +102,16 @@ impl EventBuffer {
         self.overflow.store(0, Ordering::Release);
     }
 
+    /// Add an event from the host. Returns false if the buffer is full.
+    pub fn push(&mut self, event: Event) -> bool {
+        let count = self.count.fetch_add(1, Ordering::AcqRel) as usize;
+        match self.events.get_mut(count) {
+            Some(place) => *place = event,
+            None => self.overflow.store(1, Ordering::Release),
+        }
+        count < MAX_EVENTS
+    }
+
     /// Get the current number of events in the buffer.
     pub fn len(&self) -> usize {
         self.count.load(Ordering::Acquire) as usize

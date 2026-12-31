@@ -470,10 +470,17 @@ fn input_layout(aig: &AIG) -> Vec<usize> {
 }
 
 /// Load a design for the compiled CPU backend, which needs no partitions. The
-/// script holds only the layout of the inputs and outputs.
-pub fn load_design_io_only(args: &DesignArgs) -> LoadedDesign {
+/// script holds only the layout of the inputs and outputs. With `timing_reports`, it
+/// also has a place for each flop that a report needs.
+pub fn load_design_io_only(args: &DesignArgs, timing_reports: bool) -> LoadedDesign {
     let (netlistdb, aig, json_path) = load_aig(args);
-    let script = FlattenedScriptV1::io_only(&aig, input_layout(&aig), args.xprop);
+    let mut script = FlattenedScriptV1::io_only(&aig, input_layout(&aig), args.xprop);
+    let first_flop = script.reg_io_state_size * 32;
+    if timing_reports {
+        script.place_flops(&aig);
+    }
+    load_timing(&mut script, &aig, &netlistdb, args);
+    script.keep_report_bits(first_flop);
     LoadedDesign {
         netlistdb,
         aig,
@@ -547,12 +554,36 @@ pub fn load_design(args: &DesignArgs) -> LoadedDesign {
         );
     }
 
+    load_timing(&mut script, &aig, &netlistdb, args);
+
+    // Print script hash
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut s = DefaultHasher::new();
+    script.blocks_data.hash(&mut s);
+    println!("Script hash: {}", s.finish());
+
+    LoadedDesign {
+        netlistdb,
+        aig,
+        script,
+        json_path,
+    }
+}
+
+/// Work out the design's path timing, if `args` have a source of delays.
+fn load_timing(
+    script: &mut FlattenedScriptV1,
+    aig: &AIG,
+    netlistdb: &NetlistDB,
+    args: &DesignArgs,
+) {
     // Load timing IR if provided (preferred path, per docs/architecture/decisions/0006-sdf-preprocessing-model.md).
     if let Some(ref ir_path) = args.timing_ir {
         load_timing_ir(
-            &mut script,
-            &aig,
-            &netlistdb,
+            script,
+            aig,
+            netlistdb,
             ir_path,
             args.clock_period_ps,
             args.liberty.as_deref(),
@@ -569,9 +600,9 @@ pub fn load_design(args: &DesignArgs) -> LoadedDesign {
         // path is gone; only `cosim_metal.rs` still ships an unrelated
         // pre-converted-IR-only path.
         load_sdf_via_opensta_to_ir(
-            &mut script,
-            &aig,
-            &netlistdb,
+            script,
+            aig,
+            netlistdb,
             sdf_path,
             &args.netlist_verilog,
             args.liberty.as_deref(),
@@ -607,26 +638,12 @@ pub fn load_design(args: &DesignArgs) -> LoadedDesign {
             clock_ps
         );
         script.path_timing = Some(PathTiming::from_library(
-            &aig,
-            &netlistdb,
+            aig,
+            netlistdb,
             &script.input_map,
             &lib,
             clock_ps,
         ));
-    }
-
-    // Print script hash
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-    let mut s = DefaultHasher::new();
-    script.blocks_data.hash(&mut s);
-    println!("Script hash: {}", s.finish());
-
-    LoadedDesign {
-        netlistdb,
-        aig,
-        script,
-        json_path,
     }
 }
 

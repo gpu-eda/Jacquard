@@ -11,7 +11,6 @@ use jacquard::sim::vcd_io::InputsAtEdge;
 /// `--timing-report` / `--timing-summary` plumbing for GPU sim entry
 /// points. The report is built whenever either flag is requested; the
 /// flags then choose whether to write JSON, print text, or both.
-#[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
 struct TimingReportConfig<'a> {
     json_path: Option<&'a std::path::Path>,
     text_summary: bool,
@@ -20,7 +19,6 @@ struct TimingReportConfig<'a> {
     metadata: jacquard::timing_report::RunMetadata,
 }
 
-#[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
 impl TimingReportConfig<'_> {
     fn requested(&self) -> bool {
         self.json_path.is_some() || self.text_summary
@@ -149,7 +147,6 @@ impl CosimArgs {
     /// As [`SimArgs::refuse_unsupported_on_cpu`].
     fn refuse_unsupported_on_cpu(&self, config: &jacquard::testbench::TestbenchConfig) {
         refuse_on_cpu(&[
-            (self.timing_ir.is_some(), "--timing-ir"),
             (self.checkpoint_out.is_some(), "--checkpoint-out"),
             (self.restore.is_some(), "--restore"),
             (self.dump_dff.is_some(), "--dump-dff"),
@@ -164,19 +161,7 @@ impl SimArgs {
     /// Stop if given an option that the compiled CPU backend can't honour yet.
     /// Ignoring one would make a run look checked when it wasn't.
     fn refuse_unsupported_on_cpu(&self) {
-        refuse_on_cpu(&[
-            (self.timed, "--timed"),
-            (self.sdf.is_some(), "--sdf"),
-            (self.timing_ir.is_some(), "--timing-ir"),
-            (self.timing_report.is_some(), "--timing-report"),
-            (self.timing_summary, "--timing-summary"),
-            (self.check_with_cpu, "--check-with-cpu"),
-            // Without --enable-timing it only turns on the GPU's timing checks.
-            (
-                self.liberty.is_some() && !self.enable_timing,
-                "--liberty without --enable-timing",
-            ),
-        ]);
+        refuse_on_cpu(&[(self.check_with_cpu, "--check-with-cpu")]);
     }
 }
 
@@ -217,7 +202,7 @@ struct SimArgs {
 
     /// Where to simulate. `cpu` compiles the design to machine code and runs on one
     /// thread, which suits small or mostly idle designs. It doesn't support
-    /// `--timed` or the timing checks yet.
+    /// `--check-with-cpu`.
     #[clap(long, value_enum, default_value_t = SimBackend::Gpu)]
     backend: SimBackend,
 
@@ -406,7 +391,7 @@ struct CosimArgs {
 
     /// Where to simulate. `cpu` compiles the design to machine code and runs on one
     /// thread, which suits small or mostly idle designs. It doesn't support
-    /// timing or checkpoints yet.
+    /// checkpoints yet.
     #[clap(long, value_enum, default_value_t = SimBackend::Gpu)]
     backend: SimBackend,
 
@@ -830,7 +815,7 @@ fn cmd_sim(args: SimArgs) {
 
     #[allow(unused_mut)]
     let mut design = if on_cpu {
-        setup::load_design_io_only(&design_args)
+        setup::load_design_io_only(&design_args, true)
     } else {
         setup::load_design(&design_args)
     };
@@ -941,23 +926,6 @@ fn cmd_sim(args: SimArgs) {
     let offsets_timestamps = parsed.offsets_timestamps;
     let num_cycles = offsets_timestamps.len();
 
-    if on_cpu {
-        let states = sim_cpu(&design, input_states, num_cycles);
-        if args.enable_timing {
-            run_timing_analysis(&mut design.aig, &design.netlistdb, &args);
-        }
-        write_untimed_output(
-            &mut writer,
-            &output_mapping,
-            &offsets_timestamps,
-            &design.script,
-            &states,
-        );
-        return;
-    }
-
-    // GPU dispatch
-    #[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
     let report_cfg = TimingReportConfig {
         json_path: args.timing_report.as_deref(),
         text_summary: args.timing_summary,
@@ -991,6 +959,44 @@ fn cmd_sim(args: SimArgs) {
         },
     };
 
+    let mut write_output = |script: &jacquard::flatten::FlattenedScriptV1, states: &[u32]| {
+        if !args.timed {
+            write_untimed_output(
+                &mut writer,
+                &output_mapping,
+                &offsets_timestamps,
+                script,
+                states,
+            );
+            return;
+        }
+        let split = script
+            .xprop_enabled
+            .then(|| vcd_io::split_xprop_states(states, script.reg_io_state_size as usize));
+        let (values, xmasks) = match &split {
+            Some((values, xmasks)) => (&values[..], Some(&xmasks[..])),
+            None => (states, None),
+        };
+        vcd_io::write_output_vcd_timed(
+            &mut writer,
+            &output_mapping,
+            &offsets_timestamps,
+            values,
+            xmasks,
+            header.timescale,
+        );
+    };
+
+    if on_cpu {
+        let states = sim_cpu(&design, input_states, num_cycles, &report_cfg);
+        if args.enable_timing {
+            run_timing_analysis(&mut design.aig, &design.netlistdb, &args);
+        }
+        write_output(&design.script, &states);
+        return;
+    }
+
+    // GPU dispatch
     #[cfg(feature = "metal")]
     let gpu_states = { sim_metal(&design, &input_states, &offsets_timestamps, &report_cfg) };
 
@@ -1037,33 +1043,8 @@ fn cmd_sim(args: SimArgs) {
         run_timing_analysis(&mut design.aig, &design.netlistdb, &args);
     }
 
-    // Write output VCD
     #[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
-    if args.timed {
-        let split = design.script.xprop_enabled.then(|| {
-            vcd_io::split_xprop_states(&gpu_states[..], design.script.reg_io_state_size as usize)
-        });
-        let (values, xmasks) = match &split {
-            Some((values, xmasks)) => (&values[..], Some(&xmasks[..])),
-            None => (&gpu_states[..], None),
-        };
-        vcd_io::write_output_vcd_timed(
-            &mut writer,
-            &output_mapping,
-            &offsets_timestamps,
-            values,
-            xmasks,
-            header.timescale,
-        );
-    } else {
-        write_untimed_output(
-            &mut writer,
-            &output_mapping,
-            &offsets_timestamps,
-            &design.script,
-            &gpu_states[..],
-        );
-    }
+    write_output(&design.script, &gpu_states[..]);
 }
 
 /// Write the output VCD of a run without `--timed`. With `--xprop`, also say when the
@@ -1131,23 +1112,16 @@ fn raise_state_events(
     events: &mut jacquard::event_buffer::EventBuffer,
 ) {
     use jacquard::aig::SimControlType;
-    use jacquard::event_buffer::{EventBuffer, EventType, MAX_EVENTS};
+    use jacquard::event_buffer::{Event, EventBuffer, EventType};
 
     let bit = |pos: u32| snapshot[(pos >> 5) as usize] >> (pos & 31) & 1;
     let raise = |events: &mut EventBuffer, event_type: EventType, message_id: u32| {
-        let count = events
-            .count
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel) as usize;
-        if count < MAX_EVENTS {
-            let event = &mut events.events[count];
-            event.event_type = event_type as u32;
-            event.message_id = message_id;
-            event.cycle = cycle_i as u32;
-        } else {
-            events
-                .overflow
-                .store(1, std::sync::atomic::Ordering::Release);
-        }
+        events.push(Event {
+            event_type: event_type as u32,
+            message_id,
+            cycle: cycle_i as u32,
+            ..Default::default()
+        });
     };
 
     for &(cell_id, pos, message_id, control_type) in &script.assertion_positions {
@@ -1197,7 +1171,6 @@ fn log_speed(cycles: usize, start: std::time::Instant) {
 }
 
 /// Say how many timing reports the values of their cycle ruled out.
-#[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
 fn log_ruled_out(stats: &jacquard::event_buffer::SimStats) {
     if stats.setup_ruled_out + stats.hold_ruled_out > 0 {
         clilog::info!(
@@ -1336,6 +1309,100 @@ impl<'a> StateEvents<'a> {
     }
 }
 
+/// Checks each cycle's timing violations, for the compiled CPU backend.
+struct Violations<'a> {
+    script: &'a jacquard::flatten::FlattenedScriptV1,
+    timing: &'a jacquard::path_timing::PathTiming,
+    value_check: jacquard::path_timing::ValueCheck<'a>,
+    /// For each state word, the flops that fail setup and those that fail hold.
+    masks: Vec<u32>,
+    buffer: Box<jacquard::event_buffer::EventBuffer>,
+    stats: jacquard::event_buffer::SimStats,
+    report_cfg: &'a TimingReportConfig<'a>,
+    builder: Option<jacquard::timing_report::ReportBuilder>,
+}
+
+impl<'a> Violations<'a> {
+    /// `None` if the run has no timing.
+    fn new(
+        script: &'a jacquard::flatten::FlattenedScriptV1,
+        report_cfg: &'a TimingReportConfig<'a>,
+    ) -> Option<Self> {
+        let timing = script.path_timing.as_ref()?;
+        Some(Self {
+            script,
+            timing,
+            value_check: timing.value_check(),
+            masks: timing.violation_masks(script.reg_io_state_size as usize),
+            buffer: Box::new(jacquard::event_buffer::EventBuffer::new()),
+            stats: Default::default(),
+            report_cfg,
+            builder: report_cfg.make_builder(),
+        })
+    }
+
+    /// `states` ends with the state after `cycle_i`, and `changes` are the flops that
+    /// took a new value in it, by state word.
+    fn check(&mut self, states: &[u32], cycle_i: usize, changes: &[(u32, u32)]) {
+        use jacquard::event_buffer::{Event, EventType, MAX_EVENTS};
+        for &(word, changed) in changes {
+            let kinds = [EventType::SetupViolation, EventType::HoldViolation];
+            for (i, kind) in kinds.into_iter().enumerate() {
+                let failing = changed & self.masks[word as usize * 2 + i];
+                if failing == 0 {
+                    continue;
+                }
+                if self.buffer.len() == MAX_EVENTS {
+                    self.process(states);
+                }
+                self.buffer.push(Event {
+                    event_type: kind as u32,
+                    message_id: word,
+                    cycle: cycle_i as u32,
+                    data: [word, failing, 0, 0],
+                    ..Default::default()
+                });
+            }
+        }
+        if !self.buffer.is_empty() {
+            self.process(states);
+        }
+    }
+
+    /// Handle the events in the buffer, and empty it.
+    fn process(&mut self, states: &[u32]) {
+        use jacquard::event_buffer::{process_events, AssertConfig, ReportingCtx, TimingChecks};
+        use jacquard::timing_report::ViolationRecord;
+        let mut observer = (self.builder.as_mut()).map(|b| move |v: ViolationRecord| b.observe(v));
+        let reporting = ReportingCtx {
+            timing: Some(TimingChecks {
+                timing: self.timing,
+                value_check: &mut self.value_check,
+                states: jacquard::path_timing::States::new(self.script, states),
+            }),
+            violation_observer: observer
+                .as_mut()
+                .map(|f| f as &mut dyn FnMut(ViolationRecord)),
+        };
+        process_events(
+            &self.buffer,
+            &AssertConfig::default(),
+            &mut self.stats,
+            reporting,
+            |_, _, _| {},
+        );
+        self.buffer.reset();
+    }
+
+    fn report(self, cycles: usize) {
+        log_ruled_out(&self.stats);
+        if let Some(builder) = self.builder {
+            self.report_cfg
+                .emit_report(builder, &self.stats, cycles as u32);
+        }
+    }
+}
+
 /// Simulate on the CPU, with code compiled from the AIG (Decision 0030).
 ///
 /// `states` holds the inputs. The result adds each cycle's outputs to the next
@@ -1344,6 +1411,7 @@ fn sim_cpu(
     design: &jacquard::sim::setup::LoadedDesign,
     mut states: Vec<u32>,
     num_cycles: usize,
+    report_cfg: &TimingReportConfig<'_>,
 ) -> Vec<u32> {
     let script = &design.script;
     let start = std::time::Instant::now();
@@ -1365,7 +1433,9 @@ fn sim_cpu(
     }
     let slot = script.effective_state_size() as usize;
     assert_eq!(states.len(), (num_cycles + 1) * slot);
+    model.write_watched(&mut states[..slot]);
     let mut events = StateEvents::new(script);
+    let mut violations = Violations::new(script, report_cfg);
     let mut cycles_completed = 0;
 
     let start = std::time::Instant::now();
@@ -1373,13 +1443,20 @@ fn sim_cpu(
         let (before, after) = states[cycle_i * slot..].split_at_mut(slot);
         model.step(before);
         model.write_outputs(after);
+        model.write_watched(after);
         cycles_completed = cycle_i + 1;
-        if !events.check(&after[..slot], cycle_i) {
+        if let Some(violations) = &mut violations {
+            violations.check(&states[..(cycle_i + 2) * slot], cycle_i, model.changes());
+        }
+        if !events.check(&states[(cycle_i + 1) * slot..][..slot], cycle_i) {
             break;
         }
     }
     log_speed(cycles_completed, start);
     events.report(cycles_completed);
+    if let Some(violations) = violations {
+        violations.report(cycles_completed);
+    }
     states
 }
 
@@ -2306,7 +2383,8 @@ fn cmd_cosim(args: CosimArgs) {
         };
 
         let mut design = if on_cpu {
-            setup::load_design_io_only(&design_args)
+            // No backend reports violations in cosim.
+            setup::load_design_io_only(&design_args, false)
         } else {
             setup::load_design(&design_args)
         };
