@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
-**Updated:** 2026-12-31
-**Branch:** `feat/sdc-clocks` in `.claude/worktrees/rocket-bench`. Start new work from `main`.
+**Updated:** 2027-01-01
+**Branches:** `feat/liberty-first` in `.claude/worktrees/rocket-bench`, `ci/slowdown-issues` in `timing-flags`. Start new work from `main`.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -20,35 +20,36 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 **Next session should pick up:** these, in order.
 
-1. #315, slack for several clocks, is merged, and #247 is closed.
-2. **[Clocks from the design and its SDC](../plans/clocks-from-sdc.md)**, Decision 0037, approved on 2026-12-31:
-   - **Phase 1**, #317, is merged.
-   - **Phase 2**, #319, is merged. It also removes every default clock period (Rob, 2026-12-31).
-   - **Known gap:** a clock on an inout port that only divides other clocks, with no flop of its own, doesn't get its period from the SDC. The run
-     stops and asks for it.
-   - **Timing options** ([plan](../plans/timing-options.md), Decision 0038):
-     - Phase 1, #323, is merged: `dump-paths` and the reports share `StaticTiming`, and the second calculation is gone.
-     - Phases 2 and 3 are being built together by an agent, on `feat/timing-option-names` in the worktree `rocket-bench`. They fit in one PR, because
-       `convert_sdf` gives the same kind of file that `--timing-ir` reads. Then `/simplify`, `/code-review` and the PR.
-     - To tell Rob: `--liberty` alone seems to be ignored when a descriptor matches the netlist (`resolve_timing_library`), as for SKY130.
-       The agent is checking, and Decision 0019 has a say in it. Don't change it without asking.
-     - Phase 4, the generated reference page, comes after.
-   - **HRX instead of HIP for AMD:** stay on HIP. The evaluation and the launch costs measured on `nvidia1` are in #320, in the AMD laptop spike. Rob's interest is
-     distribution, since HRX doesn't need ROCm. Trying it needs an RDNA3 machine, and Rob was asked whether there is one.
-   - **Weekly benchmarks on every architecture** ([plan](../plans/weekly-benchmarks.md), Decision 0039, merged). Phase 1 is starting on
-     `ci/weekly-benchmarks`, in the worktree `timing-flags`. `run.py` and `publish.py` in `benchmarks/ci/` are the parts to extend.
-     - Once its slowdown issues exist, **keep a weekly check for open `regression` issues running in the session** (`/loop` or a scheduled job), and tell Rob
-       about any. The job ends with the session and expires after 30 days, so set it up again after a restart.
-   - **Threads for the CPU backend** (Phase 5, Decision 0034): [#324](https://github.com/gpu-eda/Jacquard/pull/324), reviewed and measured.
-     - **Rob has to answer one question before it merges.** The decision has each flop's owner check its own violations. The check also needs state
-       that the owner may not have, so the calling thread does it. Rob was asked whether that's fine.
-     - On an idle M2, `fft` takes 5.1 µs per cycle on four threads, and four-thread Verilator takes 14. Rocket running Dhrystone takes 28 against 33.
-     - Dividing Rocket takes 3.5 s, nearly all of it in the partitioner. Running that beside the simulation is the next gain. `cosim` has no threads yet.
-3. #314, Rocket running Dhrystone in CI's speed job, is merged. Check the benchmarks page, and that the speed job stays under its 30 minutes.
-4. Phase 4 of the CPU backend plan profiles Rocket running Dhrystone before `sha256` (Rob, 2026-12-31).
-5. Watch whether HIP jobs still fail now that #310 is in. If they do, #287 isn't solved.
-6. #312, the same reports for `sim`. The cost is small.
-7. Then Phase 4, and Phase 5, threads.
+1. **`--liberty` overrides the built-in cell data** ([Decision 0040](../architecture/decisions/0040-a-given-liberty-file-comes-first.md), accepted).
+   Code on `feat/liberty-first`, not pushed.
+   - The reader took nanoseconds as picoseconds, so real libraries gave delays near 0. That's fixed there. SKY130's typical file now gives exactly the
+     descriptor's slacks on `inv_chain_pnr`.
+   - An agent is fixing what a review found: three-state arcs, a missing time unit, truncated files, and cells without arcs. It also adds a test that reads
+     real libraries through `--liberty` and through the converter, and compares the arcs. Then rebase, check, and open the PR.
+2. **Weekly benchmarks** ([plan](../plans/weekly-benchmarks.md), Decision 0039):
+   - **Phase 1** is [#328](https://github.com/gpu-eda/Jacquard/pull/328), set to merge once CI passes. Then start the workflow "Weekly benchmarks" by hand on `main`.
+     That's the first test of publishing, and until then the page has no figures.
+   - **Phase 2**, slowdown issues, is on `ci/slowdown-issues`, on top of #328: `benchmarks/ci/slowdowns.py`, with tests that cover the plan's cases. To do: call
+     it from the workflow's publish job (`issues: write`), run the tests in CI, create the labels `regression`, `priority:low` and `priority:medium`,
+     and set the noise limits from measurements. They're guesses now.
+   - It departs from the plan in one place. Accepting a slowdown takes the speed that the issue showed when the comment was made, not the next run's. A processor that
+     GitHub doesn't give us again would otherwise keep its issue open.
+   - Once it's live, **keep a weekly check for open `regression` issues running in the session** (`/loop` or a scheduled job), and tell Rob about any.
+     The job ends with the session and expires after 30 days, so set it up again after a restart.
+   - **Phase 3** adds LogikBench's `tpu`.
+3. **Why is FFT slow on x86-64?** (Rob, 2027-01-01: "good plan") The CPU backend takes 71 to 75 µs per cycle on two of GitHub's processors, against 32 to 43 on an M2. Rocket
+   running Dhrystone doesn't show that. First test, in a one-off GitHub job: compile for the exact processor, and turn off skipping idle logic. Suspects are mispredicted
+   branches, the generated code and the cache. It belongs to Phase 4 of the CPU plan, which profiles Rocket running Dhrystone, then `sha256`.
+4. **Phase 4 of the [timing options](../plans/timing-options.md):** a generated reference page. Phases 1 to 3 are merged (#323, #326).
+5. **Threads for the CPU backend** are merged for `sim` (#324). One thread checks all timing violations, which Rob accepted as long as it isn't a problem. On an idle M2, `fft`
+   takes 5.1 µs per cycle on four threads, against 14 for Verilator, and Rocket running Dhrystone 28 against 33. Dividing Rocket takes 3.5 s, nearly all in
+   the partitioner, so running that beside the simulation is the next gain. `cosim` has no threads yet.
+6. **AMD:** stay on HIP. Rob's interest in HRX is distribution, since it doesn't need ROCm. Rob was asked whether there's an RDNA3 machine to try it on.
+7. Watch whether HIP jobs still fail now that #310 is in. If they do, #287 isn't solved.
+8. #312, find `sim`'s violations on the host, as in `cosim`. The cost is small.
+
+**Known gap in clocks from the SDC** (Decision 0037): a clock on an inout port that only divides other clocks, with no flop of its own, doesn't get its period from the
+SDC. The run stops and asks for it.
 
 **How several clocks work** (Decision 0036):
 
@@ -127,11 +128,10 @@ $J cosim --backend cpu --config $K/c64_raster.json \
 
 | PR | What | State |
 |---|---|---|
-| [#307](https://github.com/gpu-eda/Jacquard/pull/307) | Threads spike, Decision 0034, plan Phase 5 | Approved, in the merge queue |
-| [#308](https://github.com/gpu-eda/Jacquard/pull/308) | X on the CPU backend | Merge after #307, once CI passes |
+| [#328](https://github.com/gpu-eda/Jacquard/pull/328) | Weekly benchmarks, Phase 1 | Merges itself once CI passes |
 | [#291](https://github.com/gpu-eda/Jacquard/pull/291) | Open questions on SDF simulation | Don't merge. Rob has asked outside reviewers |
 
-Merged: #285, #288 to #290, #292 to #306, and c64-tapeout #1 to #4.
+Merged: #285, #288 to #290, #292 to #327, and c64-tapeout #1 to #4.
 
 ## Spikes
 
@@ -151,8 +151,8 @@ All three merged in #292.
 1. **Smaller script format for the GPU**, a spike (throughput plan, Phase 4). Rob was asked whether to
    put it after the timing spikes, and approved running those alongside the CPU work instead. Ask before
    starting it: the CPU is now about 25 times faster on the C64.
-2. **CPU backend:** checkpoints and `reg_init` are also refused today. Several threads come in Phase 5.
-3. **A realistic workload.** #314 adds Rocket running Dhrystone.
+2. **CPU backend:** checkpoints and `reg_init` are also refused today. Several threads work only in `sim`.
+3. **Timing with `--liberty`:** negative hold times count as 0, as they do with descriptors, and pins inside a bus are left out.
 4. **`sim` still checks every path against one full period.** See Q1 of the open questions.
 5. **CDC jitter Phase 1 needs a new design.** It moved the kernel's arrival times, which #288 removed.
    The open-questions branch says so in the plan.
