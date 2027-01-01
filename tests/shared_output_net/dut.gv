@@ -1,0 +1,27 @@
+// Outputs on nets that something else also uses: `count` feeds the flop `seen` on another
+// clock, and `read` is a memory's read data. They must still show every change at once.
+module dut(clk, slow, count, seen, read);
+  input clk, slow;
+  output [1:0] count;
+  output seen;
+  output [1:0] read;
+  wire n0, n1, both, neither, same;
+  wire [29:0] rest;
+  INV i0 (.A(count[0]), .Y(n0));
+  INV i1 (.A(count[1]), .Y(n1));
+  AND2_00_0 a0 (.A(count[0]), .B(count[1]), .Y(both));
+  AND2_00_0 a1 (.A(n0), .B(n1), .Y(neither));
+  AND2_11_0 a2 (.A(both), .B(neither), .Y(same));
+  DFF c0 (.CLK(clk), .D(n0), .Q(count[0]));
+  DFF c1 (.CLK(clk), .D(same), .Q(count[1]));
+  DFF s0 (.CLK(slow), .D(count[1]), .Q(seen));
+  \$__RAMGEM_SYNC_ m (
+    .PORT_R_ADDR({11'b0, count}),
+    .PORT_R_CLK(clk),
+    .PORT_R_RD_DATA({rest, read}),
+    .PORT_W_ADDR({11'b0, count}),
+    .PORT_W_CLK(clk),
+    .PORT_W_WR_DATA({30'b0, count}),
+    .PORT_W_WR_EN(32'hffffffff)
+  );
+endmodule

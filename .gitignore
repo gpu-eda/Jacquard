@@ -29,6 +29,7 @@ __pycache__/
 *.vcd
 # Stimulus for scripts/ci/sim_backend_check.sh.
 !tests/multi_mem_cosim/sim_stimulus.vcd
+!tests/shared_output_net/sim_stimulus.vcd
 # Stimulus and golden for scripts/ci/sim_event_check.sh.
 !tests/assert_test/assert_fail.vcd
 !tests/display_test/display_gates.vcd

@@ -76,6 +76,10 @@ check tests/display_test/display_gates.gv tests/display_test/display_gates.vcd
 # 90 flops, one clock domain and two RAMs.
 check tests/multi_mem_cosim/multi_mem_dut_synth.gv tests/multi_mem_cosim/sim_stimulus.vcd
 
+# Outputs on the same net as a memory's read data and another clock's flop (#342).
+run_both tests/shared_output_net/dut.gv tests/shared_output_net/sim_stimulus.vcd
+echo "same on both backends: tests/shared_output_net/dut.gv"
+
 # Clocks that the design divides itself.
 CROSSING=tests/derived_clock_crossing
 run_both $CROSSING/dut_synth.gv $CROSSING/sim_stimulus.vcd
