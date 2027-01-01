@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-d04c337d.js";
+            window.path_to_searchindex_js = "../searchindex-faa397fc.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-6a668afe.js"></script>
@@ -207,7 +207,7 @@ Every call to OpenSTA crosses a subprocess boundary, driven by
 <strong><code>opensta-to-ir</code></strong>, a standalone preprocessing tool that also owns the
 Liberty/Verilog/SDF/SPEF/SDC parsing on OpenSTA’s side. <code>opensta-to-ir</code> may
 be invoked ahead of time to produce a <code>.jtir</code> file, or subprocessed live by
-<code>jacquard sim --sdf &lt;path&gt;</code> — both are permitted in the shipped runtime, as
+<code>--sdf &lt;path&gt;</code> in <code>sim</code>, <code>cosim</code> and <code>dump-paths</code> — both are permitted in the shipped runtime, as
 long as OpenSTA itself is discovered on <code>PATH</code> rather than bundled into a
 Jacquard release artefact. <a href="decisions/0006-sdf-preprocessing-model.html">Decision 0006</a>.</p>
 <p>OpenSTA is vendored as a git submodule at <code>vendor/opensta/</code>, pinned to a
@@ -228,7 +228,7 @@ sidecar for CI diffs and human inspection. <code>opensta-to-ir</code> is the pro
 <code>StaticTiming::from_ir</code> in <code>src/path_timing.rs</code> is the consumer. It uses the cell
 arcs, wire delays, clock arrivals and setup/hold times. The IR is
 multi-corner natively — values are min/typ/max across a declared PVT corner
-set, selectable at sim time via <code>--timing-corner</code> — and every arc carries
+set, selectable at sim time via <code>--corner</code> — and every arc carries
 provenance (<code>asserted</code> from the input file, <code>computed</code> by OpenSTA, or
 <code>defaulted</code>). Unrecognised vendor annotations pass through as typed
 <code>VendorExtension</code> blobs rather than being silently dropped. The IR’s scope is
@@ -244,11 +244,15 @@ PDKs ship descriptors built in; <code>--cell-descriptor</code> supplies one for 
 library. A runtime <code>.lib</code> parse (<code>liberty_parser::TimingLibrary</code>) remains only
 behind <code>--liberty</code>, for libraries without a descriptor.
 <a href="decisions/0019-cell-model-ir.html">Decision 0019</a>.</p>
+<p><code>--corner</code> picks the corner of both. A cell that the timing file lacks takes the library’s corner of the same name, or the
+library’s default with a warning. <code>sim</code>, <code>cosim</code> and <code>dump-paths</code> share one set of timing options (<code>TimingOptions</code> in
+<code>src/sim/setup.rs</code>), and <code>settle_timing</code> in the same file turns them into delays and clocks.
+<a href="decisions/0038-one-meaning-for-each-timing-option.html">Decision 0038</a>.</p>
 <h2 id="from-sdf-to-a-running-gate"><a class="header" href="#from-sdf-to-a-running-gate">From SDF to a running gate</a></h2>
 <p>The hand-rolled <code>src/sdf_parser.rs</code> is gone. Every path that once consumed
 SDF directly now consumes timing IR instead, which is what makes OpenSTA a
 <strong>required runtime dependency</strong> for any timing-aware flow, not just a CI
-concern: <code>jacquard sim --sdf &lt;path&gt;</code> and the standalone <code>opensta-to-ir</code> tool
+concern: <code>jacquard</code>’s <code>--sdf &lt;path&gt;</code> and the standalone <code>opensta-to-ir</code> tool
 both subprocess OpenSTA to produce the IR that <code>src/path_timing.rs</code> then loads.</p>
 <p>OpenSTA’s own <code>read_verilog</code> accepts only structural Verilog — cell
 instantiations and bare-net assigns, no RTL operators or bit-selects. Some
@@ -316,7 +320,7 @@ only sanctioned integration path. <a href="decisions/0006-sdf-preprocessing-mode
 <p>Built and in use: OpenSTA as the sole out-of-process STA oracle; the
 FlatBuffers + JSON timing IR with multi-corner support and provenance
 tagging; the <code>opensta-to-ir</code> subprocess path (both pre-converted <code>--timing-ir</code>
-and live <code>sim --sdf</code>); the structural-Verilog wrapper filter; arrival times
+and live <code>--sdf</code>); the structural-Verilog wrapper filter; arrival times
 and slack per flop on the host; setup/hold violation reports from every <code>sim</code>
 backend; and the
 structured output surface (symbolic violations, <code>--timing-report</code>,

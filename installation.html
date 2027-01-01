@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-d04c337d.js";
+            window.path_to_searchindex_js = "searchindex-faa397fc.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6a668afe.js"></script>
@@ -305,7 +305,7 @@ pip install netlist-graph                    # or install it
 with <a href="https://github.com/fossi-foundation/ciel">volare/ciel</a> (pinned in
 the root <code>pyproject.toml</code>). <code>opensta-to-ir</code> converts SDF to the Jacquard
 timing IR (<code>.jtir</code>) that <code>jacquard sim --timing-ir</code> / <code>cosim --timing-ir</code>
-consume. Pure functional (pre-PnR) runs need none of this — see
+consume, and <code>--sdf</code> does the same when a run starts. Pure functional (pre-PnR) runs need none of this — see
 <a href="signal-tracing.html#pre-pnr-functional-runs">signal tracing § pre-PnR functional runs</a>.</p>
 <h2 id="verify"><a class="header" href="#verify">Verify</a></h2>
 <pre><code class="language-sh">jacquard --version

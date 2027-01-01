@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-d04c337d.js";
+            window.path_to_searchindex_js = "../searchindex-faa397fc.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-6a668afe.js"></script>
@@ -179,7 +179,8 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="plan--ws3-follow-up-re-add-cosim---sdf-via-opensta-to-ir"><a class="header" href="#plan--ws3-follow-up-re-add-cosim---sdf-via-opensta-to-ir">Plan — WS3 follow-up: re-add cosim <code>--sdf</code> via <code>opensta-to-ir</code></a></h1>
-<p><strong>Status:</strong> Deferred. Tracked here so future work can pick it up.
+<p><strong>Status:</strong> Implemented, by Phase 3 of <a href="timing-options.html">one set of timing options</a>. <code>cosim</code> takes <code>--sdf</code> with <code>--liberty</code> and <code>--sdc</code>. <code>--sdf-corner</code>,
+<code>--sdf-debug</code> and the config’s SDF fields didn’t come back. The rest of this page is the record from before.
 <strong>Predecessor:</strong> WS3 phase 3.4 (deletes hand-rolled <code>src/sdf_parser.rs</code>).</p>
 <h2 id="background"><a class="header" href="#background">Background</a></h2>
 <p>Phase 3.4 deleted <code>src/sdf_parser.rs</code>. The <code>jacquard sim</code> subcommand kept

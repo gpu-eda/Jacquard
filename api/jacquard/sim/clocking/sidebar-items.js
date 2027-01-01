@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["require_periods","settle"],"struct":["SdcClocks","Settled"]};
+window.SIDEBAR_ITEMS = {"fn":["require_one_period","require_periods","settle","settle_one_period"],"struct":["SdcClocks","Settled"]};

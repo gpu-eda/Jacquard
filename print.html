@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-d04c337d.js";
+            window.path_to_searchindex_js = "searchindex-faa397fc.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6a668afe.js"></script>
@@ -541,7 +541,7 @@ pip install netlist-graph                    # or install it
 with <a href="https://github.com/fossi-foundation/ciel">volare/ciel</a> (pinned in
 the root <code>pyproject.toml</code>). <code>opensta-to-ir</code> converts SDF to the Jacquard
 timing IR (<code>.jtir</code>) that <code>jacquard sim --timing-ir</code> / <code>cosim --timing-ir</code>
-consume. Pure functional (pre-PnR) runs need none of this — see
+consume, and <code>--sdf</code> does the same when a run starts. Pure functional (pre-PnR) runs need none of this — see
 <a href="#pre-pnr-functional-runs">signal tracing § pre-PnR functional runs</a>.</p>
 <h2 id="verify"><a class="header" href="#verify">Verify</a></h2>
 <pre><code class="language-sh">jacquard --version
@@ -1117,14 +1117,14 @@ cargo run -r --features cuda --bin jacquard -- sim path/to/gatelevel.gv path/to/
 <p>The simulated output ports value will be stored in <code>output.vcd</code>.</p>
 <p><strong>Caveat</strong>: The actual GPU simulation runtime will also be outputted. You might see a long time before GPU enters due to reading and parsing <code>input.vcd</code>. You are recommended to develop your own pipeline to feed the input waveform into Jacquard’s GPU kernels.</p>
 <h2 id="timing-aware-simulation"><a class="header" href="#timing-aware-simulation">Timing-Aware Simulation</a></h2>
-<p>Jacquard supports two ways to feed timing data into the simulator:</p>
+<p><code>sim</code>, <code>cosim</code> and <code>dump-paths</code> take timing data in two ways:</p>
 <ol>
 <li>
 <p><strong><code>--timing-ir &lt;path.jtir&gt;</code></strong> — pre-converted Jacquard timing IR. This is the canonical path and requires no external tools at run time. Generate the IR ahead of time with the standalone <code>opensta-to-ir</code> tool (see <code>crates/opensta-to-ir/</code>).</p>
 <p>The file records what it was converted from. When a newer Jacquard warns that a file is out of date, <code>opensta-to-ir --refresh &lt;path.jtir&gt;</code> converts it again from the same inputs. It stops without touching the file if an input is missing or has changed. Files from before IR 0.3.0 have no record, so convert those again by hand.</p>
 </li>
 <li>
-<p><strong><code>--sdf &lt;path.sdf&gt; --liberty &lt;path.lib&gt;</code></strong> — raw SDF, converted to IR on the fly. This subprocesses <a href="https://github.com/parallaxsw/OpenSTA">OpenSTA</a>, which must be installed on the user’s machine.</p>
+<p><strong><code>--sdf &lt;path.sdf&gt; --liberty &lt;path.lib&gt; --sdc &lt;path.sdc&gt;</code></strong> — raw SDF, converted to IR when the run starts. Without the SDC file, there are no clock arrivals. This subprocesses <a href="https://github.com/parallaxsw/OpenSTA">OpenSTA</a>, which must be installed on the user’s machine.</p>
 </li>
 </ol>
 <h3 id="opensta-dependency"><a class="header" href="#opensta-dependency">OpenSTA dependency</a></h3>
@@ -1150,6 +1150,8 @@ cargo run -r --features cuda --bin jacquard -- sim path/to/gatelevel.gv path/to/
 <tr><td><code>--sdf requires OpenSTA: OpenSTA binary not found.</code></td><td>OpenSTA isn’t installed or isn’t on PATH.</td><td>Run <code>./scripts/build-opensta.sh</code>, set <code>JACQUARD_OPENSTA_BIN</code>, or install OpenSTA system-wide.</td></tr>
 <tr><td><code>OpenSTA at &lt;path&gt; is v2.4.0; Jacquard requires v3.1.0 or newer.</code></td><td>Installed OpenSTA is too old.</td><td>Rebuild from <code>vendor/opensta/</code> (which is pinned at 3.1.0) or upgrade your system OpenSTA.</td></tr>
 <tr><td><code>Detected OpenSTA v3.2.0, newer than the latest tested version v3.1.0.</code> (warning)</td><td>OpenSTA version is newer than what Jacquard’s test corpus has been validated against. Simulation proceeds.</td><td>Report any timing discrepancies as bugs; we’ll bump the tested-version range when CI catches up.</td></tr>
+<tr><td><code>the SDF gave no delay or check of the design.</code></td><td>None of the SDF’s cells and wires are in the netlist.</td><td>Use the SDF and netlist of the same layout, and check <code>--top-module</code>.</td></tr>
+<tr><td><code>OpenSTA gave &lt;n&gt; warnings</code> (warning)</td><td>Some of the SDF’s cells or wires aren’t in the netlist, so part of the design takes library delays.</td><td>As above, unless the warnings are about cells that the Liberty file doesn’t have, such as RAMs.</td></tr>
 <tr><td><code>--sdf requires --liberty &lt;PATH&gt;.</code></td><td>OpenSTA needs the Liberty library to link the design.</td><td>Pass <code>--liberty &lt;PATH&gt;</code> alongside <code>--sdf</code>.</td></tr>
 </tbody>
 </table>
@@ -1540,8 +1542,8 @@ python3 benchmarks/ci/run.py rocket-dhrystone /tmp/rocket --jacquard target/rele
 <tr><td><strong><code>--timing-report &lt;path.json&gt;</code></strong> structured end-of-run report</td><td>✅ every backend, in <code>sim</code> and <code>cosim</code></td></tr>
 <tr><td><strong><code>--timing-summary</code></strong> human-readable text summary</td><td>✅ every backend, in <code>sim</code> and <code>cosim</code></td></tr>
 <tr><td>OpenSTA detection + version check</td><td>✅</td></tr>
-<tr><td>Multi-corner timing IR (<code>--timing-corner &lt;name&gt;</code>)</td><td>✅</td></tr>
-<tr><td><code>--sdf-corner</code> (min/typ/max selection from one SDF)</td><td>⚠ One corner at a time</td></tr>
+<tr><td>Multi-corner timing IR (<code>--corner &lt;name&gt;</code>)</td><td>✅</td></tr>
+<tr><td>An SDF’s min, typ and max values</td><td>✅ setup uses the latest, hold the earliest</td></tr>
 <tr><td>Per-receiver wire delay</td><td>✅</td></tr>
 <tr><td>Separate rise and fall delays</td><td>✅</td></tr>
 </tbody>
@@ -1727,9 +1729,9 @@ hold slack  = earliest arrival - capture clock (latest) - hold time
 </code></pre>
 <p>Rising and falling data each have their own arrival, setup time and hold time. The flop’s slack is the
 worse of the two, rounded down to a picosecond.</p>
-<p><code>--clock-period &lt;ps&gt;</code> sets the period. Without it, <code>sim</code> uses the period that all clocks of the <code>--timing-ir</code> file’s SDC share, and stops if
-there isn’t one. <code>cosim</code> gets its periods from the config or the SDC, and
-<a href="#clocks-that-differ-from-the-sdc">stops if they differ</a>.</p>
+<p><code>--clock-period &lt;ps&gt;</code> sets the period. Without it, <code>sim</code> uses the period that all clocks of the SDC share, and stops if
+there isn’t one. <code>cosim</code> gets its periods from the config or the SDC. Both
+<a href="#clocks-that-differ-from-the-sdc">stop if the period differs from the SDC’s</a>.</p>
 <h3 id="violations"><a class="header" href="#violations">Violations</a></h3>
 <p>The flops whose slack is negative are known before the run starts, and Jacquard logs how many there
 are. They go to the kernel as two bit masks per state word. When a flop in a mask captures a value
@@ -1739,7 +1741,7 @@ name, arrival, constraint and slack from its table.</p>
 get used, and when. A flop that captures the value it already holds isn’t reported, because the
 failure would make no difference.</p>
 <h3 id="--timed-output"><a class="header" href="#--timed-output"><code>--timed</code> output</a></h3>
-<p>Each output, and each net traced with <code>--trace-signals</code>, changes at its latest arrival after the
+<p>With <code>--timed</code>, in <code>sim</code> and <code>cosim</code>, each output, and each net traced with <code>--trace-signals</code>, changes at its latest arrival after the
 clock edge. An output driven by a flop changes at that flop’s clock-to-Q. Outputs that only depend on
 inputs change on the edge.</p>
 <h2 id="what-the-model-leaves-out"><a class="header" href="#what-the-model-leaves-out">What the model leaves out</a></h2>
@@ -1812,7 +1814,7 @@ if the flop fails setup. <a href="#timing-simulation-in-gem">Timing simulation</
 <h2 id="enabling-timing-checks"><a class="header" href="#enabling-timing-checks">Enabling Timing Checks</a></h2>
 <h3 id="prerequisites-1"><a class="header" href="#prerequisites-1">Prerequisites</a></h3>
 <ol>
-<li><strong>SDF file</strong> with back-annotated delays from your place-and-route tool</li>
+<li><strong>SDF file</strong> with back-annotated delays from your place-and-route tool, and the <strong>SDC file</strong> with its clocks</li>
 <li><strong>Gate-level netlist</strong> synthesized to <code>aigpdk.lib</code> cells</li>
 </ol>
 <h3 id="step-by-step"><a class="header" href="#step-by-step">Step-by-step</a></h3>
@@ -1827,7 +1829,7 @@ ls my_build/6_final.sdf
 <p><strong>Run the simulator</strong> with <code>--sdf</code> and a clock period in picoseconds:</p>
 <pre><code class="language-bash">cargo run -r --features metal --bin jacquard -- sim \
     design.gv input.vcd output.vcd 1 \
-    --sdf design.sdf --liberty cells.lib \
+    --sdf design.sdf --liberty cells.lib --sdc design.sdc \
     --clock-period 1200 \
     --timing-summary
 </code></pre>
@@ -1836,21 +1838,24 @@ too: see <a href="#violations-in-cosim">Violations in <code>cosim</code></a>.</p
 </li>
 </ol>
 <h3 id="cli-flags-reference"><a class="header" href="#cli-flags-reference">CLI Flags Reference</a></h3>
+<p>The timing options are the same in <code>sim</code>, <code>cosim</code> and <code>dump-paths</code>.</p>
 <div class="table-wrapper">
 <table>
 <thead>
-<tr><th>Flag</th><th>Binary</th><th>Description</th></tr>
+<tr><th>Flag</th><th>Command</th><th>Description</th></tr>
 </thead>
 <tbody>
-<tr><td><code>--sdf &lt;path&gt;</code></td><td><code>jacquard sim</code></td><td>Path to SDF file with back-annotated delays</td></tr>
-<tr><td><code>--sdf-corner &lt;min|typ|max&gt;</code></td><td>all</td><td>Which SDF corner to use (default: <code>typ</code>)</td></tr>
-<tr><td><code>--sdf-debug</code></td><td>all</td><td>Print unmatched SDF instances for debugging</td></tr>
-<tr><td><code>--clock-period &lt;ps&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code>, <code>dump-paths</code></td><td>Clock period that setup is checked against. It can be left out if the <code>--timing-ir</code> file has the SDC’s clocks, and for <code>sim</code> and <code>dump-paths</code> if they share one period. Otherwise those two need it for timing checks. In <code>cosim</code> it replaces the config’s period, and also sets the speed of the clock. With a <code>clocks</code> list, one of those has to have this period, or the first has to have none. There is no default.</td></tr>
-<tr><td><code>--override-sdc-period &lt;ps&gt;</code></td><td><code>cosim</code></td><td>Allow <code>--clock-period</code> to <a href="#clocks-that-differ-from-the-sdc">differ from the SDC</a>. Takes the SDC’s period.</td></tr>
-<tr><td><code>--timing-report &lt;path.json&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Write a structured end-of-run JSON report (schema in <code>src/timing_report.rs</code>, Decision 0008).</td></tr>
-<tr><td><code>--timing-summary</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Print a human-readable text summary at end of run. Independent of <code>--timing-report</code>; both can be combined.</td></tr>
-<tr><td><code>--timing-report-max-violations &lt;N&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Cap on the per-cycle violations list in <code>--timing-report</code>. Default 100k. <code>0</code> = unbounded. Totals + worst-slack always reflect every event.</td></tr>
-<tr><td><code>--liberty &lt;path&gt;</code></td><td><code>jacquard sim</code></td><td>Liberty library for timing data (optional, falls back to AIGPDK defaults)</td></tr>
+<tr><td><code>--timing-ir &lt;path&gt;</code></td><td>all three</td><td>Take delays from a timing file (<code>.jtir</code>), which <code>opensta-to-ir</code> makes from an SDF file.</td></tr>
+<tr><td><code>--sdf &lt;path&gt;</code></td><td>all three</td><td>The same, with the SDF file converted when the run starts. Needs OpenSTA and <code>--liberty</code>.</td></tr>
+<tr><td><code>--sdc &lt;path&gt;</code></td><td>all three</td><td>The SDC file with the design’s clocks, for converting <code>--sdf</code>. Without it there are no clock arrivals, so <code>cosim</code> doesn’t check hold, and the other slacks can be wrong.</td></tr>
+<tr><td><code>--corner &lt;name&gt;</code></td><td>all three</td><td>Process corner of the delays. Needed if the timing file has several. Cells that the file lacks take the library’s corner of that name, or its default with a warning.</td></tr>
+<tr><td><code>--liberty &lt;path&gt;</code></td><td>all three</td><td>Liberty file of the cell library. <code>--sdf</code> needs it. Without a timing file, delays come from the library alone: from its <a href="#adding-a-new-pdk-for-post-layout-simulation">descriptor</a> if it has one, as SKY130, GF180MCU and SG13G2 do, or else from this file. There’s a warning if the file isn’t used.</td></tr>
+<tr><td><code>--clock-period &lt;ps&gt;</code></td><td>all three</td><td>Clock period that setup is checked against. It can be left out if the timing file has the SDC’s clocks, and for <code>sim</code> and <code>dump-paths</code> if they share one period. Otherwise those two need it for timing checks. In <code>cosim</code> it replaces the config’s period, and also sets the speed of the clock. With a <code>clocks</code> list, one of those has to have this period, or the first has to have none. There is no default.</td></tr>
+<tr><td><code>--override-sdc-period &lt;ps&gt;</code></td><td>all three</td><td>Allow <code>--clock-period</code> to <a href="#clocks-that-differ-from-the-sdc">differ from the SDC</a>. Takes the SDC’s period.</td></tr>
+<tr><td><code>--timed</code></td><td><code>sim</code>, <code>cosim</code></td><td>Put <a href="#--timed-output">arrival times</a> in the output VCD.</td></tr>
+<tr><td><code>--timing-report &lt;path.json&gt;</code></td><td><code>sim</code>, <code>cosim</code></td><td>Write a structured end-of-run JSON report (schema in <code>src/timing_report.rs</code>, Decision 0008).</td></tr>
+<tr><td><code>--timing-summary</code></td><td><code>sim</code>, <code>cosim</code></td><td>Print a human-readable text summary at end of run. Independent of <code>--timing-report</code>; both can be combined.</td></tr>
+<tr><td><code>--timing-report-max-violations &lt;N&gt;</code></td><td><code>sim</code>, <code>cosim</code></td><td>Cap on the per-cycle violations list in <code>--timing-report</code>. Default 100k. <code>0</code> = unbounded. Totals + worst-slack always reflect every event.</td></tr>
 </tbody>
 </table>
 </div>
@@ -1866,8 +1871,7 @@ script. Delays come from <code>--timing-ir</code>, or <code>--sdf</code> with <c
 <p><code>cosim --timing-ir design.jtir --timing-summary</code> checks the cycles that the design runs with its peripherals. The options and the
 report are the same as <code>sim</code>’s, on every backend, with these differences:</p>
 <ul>
-<li><strong>It needs <code>--timing-ir</code>.</strong> Convert an SDF file with <code>opensta-to-ir</code> first, with an SDC file that propagates the clock.
-Without it, hold isn’t checked.</li>
+<li><strong>Hold needs an SDC file that propagates the clock,</strong> given to <code>opensta-to-ir</code> or with <code>--sdc</code>. Without it, hold isn’t checked.</li>
 <li><strong>It allows for several clocks.</strong> A path has the time between the edge that launches it and the one that captures it, from the
 config’s <code>clocks</code>. Paths between clocks that aren’t derived from each other, or from a common one, aren’t checked, and the
 log says how many flops have one. The SDC file has to define the divided clocks, with <code>create_generated_clock</code>. The config doesn’t
@@ -1879,31 +1883,32 @@ check them against.</li>
 <li><strong>Edges aren’t skipped</strong> while it’s on, so a design that’s mostly idle runs slower on a GPU.</li>
 </ul>
 <h3 id="clocks-that-differ-from-the-sdc"><a class="header" href="#clocks-that-differ-from-the-sdc">Clocks that differ from the SDC</a></h3>
-<p>The delays in a timing file belong to the clocks of the SDC that it was made with, and <code>opensta-to-ir</code> records those clocks. <code>cosim</code>
-compares them with the ones it runs, by the pin that drives them, not by name. It stops if:</p>
+<p>The delays in a timing file belong to the clocks of the SDC that it was made with, and <code>opensta-to-ir</code> records those clocks. So does
+<code>--sdf</code> with <code>--sdc</code>. <code>cosim</code> compares them with the ones it runs, by the pin that drives them, not by name. It stops if:</p>
 <ul>
 <li>a clock has another period than in the SDC</li>
 <li>flops use a clock that the SDC doesn’t define</li>
 <li>a divided clock has another ratio</li>
 </ul>
-<p>If the config gives a clock no period, <code>cosim</code> takes the SDC’s.</p>
-<p>To differ on purpose, say what the SDC has, in the clock’s entry in <code>clocks</code>:</p>
+<p>If the config gives a clock no period, <code>cosim</code> takes the SDC’s. <code>sim</code> and <code>dump-paths</code> have one period for every path, and stop if none of the
+SDC’s clocks has it.</p>
+<p>To differ on purpose, say what the SDC has. In <code>cosim</code>, that goes in the clock’s entry in <code>clocks</code>:</p>
 <pre><code class="language-json">{ "gpio": 0, "name": "clk_pad", "period_ps": 12500, "overrides_sdc": { "period_ps": 15625 } }
 </code></pre>
-<p>With <code>--clock-period 12500</code>, add <code>--override-sdc-period 15625</code>. For a clock that the SDC leaves out, use <code>"overrides_sdc": "missing"</code>. The
+<p>With <code>--clock-period 12500</code>, in any of the commands, add <code>--override-sdc-period 15625</code>. For a clock that the SDC leaves out, use <code>"overrides_sdc": "missing"</code>. The
 run stops again if the SDC changes, or if the override is no longer needed. The log and the timing report (<code>metadata.clock_overrides</code>)
 list every override.</p>
-<p><strong>Hold isn’t checked</strong> on a clock that the SDC doesn’t define or doesn’t propagate (<code>set_propagated_clock</code>), because the delays of its
+<p><strong><code>cosim</code> doesn’t check hold</strong> on a clock that the SDC doesn’t define or doesn’t propagate (<code>set_propagated_clock</code>), because the delays of its
 clock tree aren’t known. The log names each one.</p>
-<p><code>sim</code> doesn’t stop. It warns if <code>--clock-period</code> matches none of the SDC’s clocks. Files from before version 0.4.0 don’t record clocks, so
-<code>cosim</code> warns that it can’t compare them. <code>opensta-to-ir --refresh &lt;file&gt;</code> converts them again.</p>
+<p>Files from before version 0.4.0 don’t record clocks, so there’s a warning that they can’t be compared. <code>opensta-to-ir --refresh &lt;file&gt;</code> converts them again.</p>
 <h3 id="example-inv_chain_pnr-test-case"><a class="header" href="#example-inv_chain_pnr-test-case">Example: inv_chain_pnr Test Case</a></h3>
-<pre><code class="language-bash"># Run with SDF timing
+<pre><code class="language-bash"># Its path takes 1,562 ps, so a 1 ns clock gives setup violations
 cargo run -r --features metal --bin jacquard -- sim \
-    tests/timing_test/inv_chain_pnr/6_final.v \
-    tests/timing_test/inv_chain_pnr/input.vcd \
-    tests/timing_test/inv_chain_pnr/output.vcd 1 \
-    --sdf tests/timing_test/inv_chain_pnr/6_final.sdf --liberty cells.lib --clock-period 25000
+    tests/timing_test/inv_chain_pnr/inv_chain.v \
+    tests/timing_test/inv_chain_pnr/inv_chain_stimulus.vcd output.vcd 1 \
+    --sdf tests/timing_test/inv_chain_pnr/inv_chain_test.sdf \
+    --liberty tests/timing_test/inv_chain_pnr/cells.lib \
+    --clock-period 1000 --timing-summary
 </code></pre>
 <h2 id="reading-violation-reports"><a class="header" href="#reading-violation-reports">Reading Violation Reports</a></h2>
 <h3 id="setup-violation-format"><a class="header" href="#setup-violation-format">Setup Violation Format</a></h3>
@@ -2068,9 +2073,9 @@ glitch could have reached it late.</p>
 <p><strong>Definition</strong>: Both GEM and reference simulators produce identical output values at each clock cycle.</p>
 <p><strong>Signals compared</strong>: Primary design outputs (e.g., <code>gpio_out[43:0]</code> for MCU SoC), NOT internal timing signals.</p>
 <p><strong>Tolerance</strong>: Exact match required. If output values differ, timing simulation has a correctness bug.</p>
-<p><strong>Tool</strong>: <code>compare_outputs.py</code> script compares VCD outputs cycle-by-cycle.</p>
+<p><strong>Tool</strong>: <code>compare_simulation.py</code> script compares VCD outputs cycle-by-cycle.</p>
 <pre><code class="language-bash"># Example: MCU SoC functional comparison
-uv run tests/mcu_soc/cvc/compare_outputs.py \
+uv run tests/mcu_soc/cvc/compare_simulation.py \
     jacquard_output.vcd cvc_output.vcd \
     --skip-cycles 5  # Skip first 5 cycles (reset/initialization)
 </code></pre>
@@ -2108,19 +2113,21 @@ uv run tests/mcu_soc/cvc/compare_outputs.py \
 <p><strong>Size</strong>: 9 cells, ~40ps full path delay</p>
 <p><strong>Validation</strong>:</p>
 <pre><code class="language-bash"># Generate CVC reference
-cd tests/timing_test/inv_chain_pnr
-cvc64 +maxdelays tb_cvc.v inv_chain.v 2&gt;&amp;1 | tee cvc.log
-./cvcsim 2&gt;&amp;1 | grep "RESULT:" # Extract: clk_to_q, chain_delay, total_delay
+(cd tests/timing_test/inv_chain_pnr &amp;&amp;
+    cvc64 +maxdelays tb_cvc.v inv_chain.v 2&gt;&amp;1 | tee cvc.log &amp;&amp;
+    ./cvcsim 2&gt;&amp;1 | grep "RESULT:") # Extract: clk_to_q, chain_delay, total_delay
 
 # Generate GEM output
 cargo run -r --features metal --bin jacquard -- sim \
-    6_final.v stimulus.vcd output.vcd 1 \
-    --sdf 6_final.sdf --liberty cells.lib --clock-period 10000 \
-    --timed
+    tests/timing_test/inv_chain_pnr/inv_chain.v \
+    tests/timing_test/inv_chain_pnr/inv_chain_stimulus.vcd output.vcd 1 \
+    --sdf tests/timing_test/inv_chain_pnr/inv_chain_test.sdf \
+    --liberty tests/timing_test/inv_chain_pnr/cells.lib \
+    --clock-period 10000 --timed
 </code></pre>
 <p><strong>Expected results</strong>:</p>
 <ul>
-<li>Jacquard Q arrival ≈ CVC total_delay (within ±5%)</li>
+<li>The arrival at <code>dff_out</code>’s data pin ≈ CVC total_delay (within ±5%). <code>Q</code> itself changes at the flop’s clock-to-Q</li>
 <li>Both simulators show monotonic delay increase with each inverter stage</li>
 </ul>
 <h3 id="mcu-soc-post-layout-complex-case"><a class="header" href="#mcu-soc-post-layout-complex-case">MCU SoC post-layout (Complex Case)</a></h3>
@@ -2128,25 +2135,27 @@ cargo run -r --features metal --bin jacquard -- sim \
 <p><strong>Description</strong>: Full MCU SoC design with SKY130 cells, post-P&amp;R netlist with SDF timing.</p>
 <p><strong>Size</strong>: 2.7k cells, ~19MB netlist, ~18MB SDF</p>
 <p><strong>Validation</strong>:</p>
-<pre><code class="language-bash"># In CI: .github/workflows/ci.yml mcu-soc-metal job
+<pre><code class="language-bash"># In CI: .github/workflows/test.yml mcu-soc-metal job
 
-# 1. Strip SDF timing checks (remove malformed TIMINGCHECK directives)
-uv run tests/mcu_soc/cvc/strip_sdf_checks.py \
-    tests/mcu_soc/data/6_final.sdf \
-    tests/mcu_soc/data/6_final_stripped.sdf
+# 1. Generate the stimulus and a VCD with arrival times
+cargo run -r --features metal --bin jacquard -- cosim \
+    tests/mcu_soc/data/6_final.v --top-module top \
+    --config tests/mcu_soc/sim_config_selfcontained.json \
+    --sdf tests/mcu_soc/data/6_final.sdf \
+    --liberty sky130_fd_sc_hd__tt_025C_1v80.lib \
+    --timed --max-clock-edges 10000 \
+    --stimulus-vcd tests/mcu_soc/stimulus.vcd \
+    --output-vcd tests/mcu_soc/jacquard_timed_mcu.vcd
 
-# 2. Generate Jacquard timing VCD
+# 2. Replay the stimulus, for the functional comparison
 cargo run -r --features metal --bin jacquard -- sim \
     tests/mcu_soc/data/6_final.v \
     tests/mcu_soc/stimulus.vcd \
-    tests/mcu_soc/jacquard_timed_mcu.vcd 1 \
-    --sdf tests/mcu_soc/data/6_final_stripped.sdf \
-    --liberty sky130_fd_sc_hd__tt_025C_1v80.lib \
-    --sdf-corner typ --clock-period 40000 \
-    --timed \
-    --max-clock-edges 10000
+    tests/mcu_soc/jacquard_replay_mcu.vcd 1 \
+    --top-module top --inputs-at-edge new --max-clock-edges 10000
 
-# 3. Generate CVC reference
+# 3. Generate CVC reference. CVC needs the SDF without its timing checks
+#    (strip_sdf_checks.py). The mcu-soc-cvc job has all the steps.
 cvc64 +typdelays tests/mcu_soc/cvc/tb_cvc.v \
     tests/mcu_soc/data/6_final.v \
     tests/mcu_soc/cvc/sky130_cells.v \
@@ -2154,8 +2163,8 @@ cvc64 +typdelays tests/mcu_soc/cvc/tb_cvc.v \
 ./cvcsim &gt; cvc_output.vcd 2&gt;&amp;1
 
 # 4. Compare functional outputs
-uv run tests/mcu_soc/cvc/compare_outputs.py \
-    tests/mcu_soc/jacquard_timed_mcu.vcd \
+uv run tests/mcu_soc/cvc/compare_simulation.py \
+    tests/mcu_soc/jacquard_replay_mcu.vcd \
     tests/mcu_soc/cvc/cvc_output.vcd \
     --skip-cycles 5
 </code></pre>
@@ -2195,14 +2204,14 @@ python3 gen_liberty_sdf.py logic_cone.v
 cvc64 +typdelays tb_inv_chain.v inv_chain.v 2&gt;&amp;1 | tee cvc.log
 ./cvcsim
 
-# Run Jacquard GPU simulation
+# Run Jacquard GPU simulation, with delays from the cell library. Its SDF
+# files here are only for CVC: OpenSTA rejects them.
 cargo run -r --features metal --bin jacquard -- sim \
-    inv_chain.v stimulus.vcd jacquard_output.vcd 1 \
-    --sdf inv_chain.sdf --liberty cells.lib --clock-period 10000 \
-    --timed
+    inv_chain.v inv_chain.vcd jacquard_output.vcd 1 \
+    --clock-period 10000 --timed
 
 # Compare outputs
-uv run ../../mcu_soc/cvc/compare_outputs.py jacquard_output.vcd cvc_output.vcd
+uv run ../../mcu_soc/cvc/compare_simulation.py jacquard_output.vcd cvc_output.vcd
 </code></pre>
 <p><strong>Expected results</strong>:</p>
 <ul>
@@ -2218,7 +2227,7 @@ uv run ../../mcu_soc/cvc/compare_outputs.py jacquard_output.vcd cvc_output.vcd
 with the genuine sky130 typ/slow/fast Liberty files and asserts the
 emitted timing IR carries three corners with <em>different</em> setup values
 (slow &gt; typ &gt; fast). This is the load-bearing check that
-<code>--timing-corner</code> actually means something — the companion
+<code>--corner</code> actually means something — the companion
 <code>aigpdk_dff_emits_per_corner_timing_values</code> only validates IR shape.</p>
 <p><strong>One-time setup on a fresh Mac:</strong></p>
 <pre><code class="language-sh">uv sync --group dev                                     # installs volare
@@ -2243,26 +2252,26 @@ volare. Cell models are vendored as submodules at
 <code>vendor/gf180mcu_fd_sc_mcu7t5v0/</code> and <code>vendor/gf180mcu_fd_sc_mcu9t5v0/</code>.</p>
 <h2 id="ci-integration"><a class="header" href="#ci-integration">CI Integration</a></h2>
 <h3 id="mcu-soc-timing-comparison-workflow"><a class="header" href="#mcu-soc-timing-comparison-workflow">MCU SoC Timing Comparison Workflow</a></h3>
-<p>The main CI pipeline (<code>.github/workflows/ci.yml</code>) includes:</p>
+<p>The main CI pipeline (<code>.github/workflows/test.yml</code>) includes:</p>
 <ol>
 <li>
 <p><strong>mcu-soc-metal job</strong>: Generates Jacquard timing VCD</p>
 <ul>
-<li>Includes SDF stripping step (strip_sdf_checks.py)</li>
 <li>Produces jacquard_timed_mcu.vcd with arrival time annotations</li>
+<li>Produces jacquard_replay_mcu.vcd, the same stimulus without timing, for the comparison</li>
 </ul>
 </li>
 <li>
 <p><strong>mcu-soc-cvc job</strong>: Generates CVC reference output</p>
 <ul>
-<li>Uses stripped SDF (6_final_nocheck.sdf)</li>
+<li>Strips the SDF’s timing checks (strip_sdf_checks.py, 6_final_nocheck.sdf)</li>
 <li>Produces cvc_output.vcd for comparison</li>
 </ul>
 </li>
 <li>
 <p><strong>mcu-soc-comparison job</strong>: Validates both produce same functional output</p>
 <ul>
-<li>Runs compare_outputs.py</li>
+<li>Runs compare_simulation.py</li>
 <li>Reports pass/fail in CI summary</li>
 <li>Skips gracefully if either simulator fails</li>
 </ul>
@@ -2348,8 +2357,7 @@ volare. Cell models are vendored as submodules at
 <li>
 <p><strong>Check SDF parsing</strong>: Did parser successfully load all timing data?</p>
 <ul>
-<li>Enable debug logging: <code>--sdf-debug</code></li>
-<li>Look for “unmatched SDF instances” warnings</li>
+<li>Look for “The timing file has no delays for cell” in the log. Fill cells and the like are expected there</li>
 </ul>
 </li>
 <li>
@@ -2366,14 +2374,14 @@ cargo run -r --features metal --bin jacquard -- sim \
     design.v stimulus.vcd functional_output.vcd 1
 
 # Does functional output match CVC?
-compare_outputs.py functional_output.vcd cvc_output.vcd
+compare_simulation.py functional_output.vcd cvc_output.vcd
 </code></pre>
 </li>
 </ol>
 <h3 id="when-arrival-times-seem-wrong"><a class="header" href="#when-arrival-times-seem-wrong">When Arrival Times Seem Wrong</a></h3>
 <ol>
-<li><strong>Verify SDF was loaded</strong>: Check logs for “Failed to load SDF” warnings</li>
-<li><strong>Check corner selection</strong>: Confirm <code>--sdf-corner typ|min|max</code> matches reality</li>
+<li><strong>Verify the delays were loaded</strong>: Look for “The timing file has no delays for cell” in the log. A file that doesn’t load stops the run</li>
+<li><strong>Check corner selection</strong>: Confirm that <code>--corner</code>, and the Liberty file that the SDF was converted with, match the reference. Arrival times use the SDF’s latest value</li>
 <li><strong>Compare against CVC RESULT lines</strong>: If available, extract CVC timing measurements</li>
 <li><strong>Check for pipeline stage effects</strong>: Arrival time = sum of delays across stages</li>
 </ol>
@@ -2392,8 +2400,8 @@ compare_outputs.py functional_output.vcd cvc_output.vcd
 <tr><td>Pre-layout inv_chain</td><td>Library-only SDF generated correctly</td><td>✅ Passing</td></tr>
 <tr><td>Pre-layout logic_cone</td><td>Library-only SDF generated correctly</td><td>✅ Passing</td></tr>
 <tr><td>Pre-layout timing comparison</td><td>Functional output matches CVC</td><td>⏳ In progress (CVC testbenches added)</td></tr>
-<tr><td>CUDA/HIP timing support</td><td>–timed flag on GPU backends</td><td>⏳ Not yet implemented</td></tr>
-<tr><td>Cosim timing mode</td><td>Arrival time readback in cosim</td><td>⏳ Not yet implemented</td></tr>
+<tr><td>CUDA/HIP timing support</td><td>–timed flag on GPU backends</td><td>✅ Implemented</td></tr>
+<tr><td>Cosim timing mode</td><td>Arrival times in the output VCD with –timed</td><td>✅ Implemented</td></tr>
 </tbody>
 </table>
 </div>
@@ -2826,8 +2834,8 @@ if you trace a net and look in the stimulus VCD you’ll see nothing.
 with <code>--output-vcd out.vcd</code> and you get chip outputs and traced nets per
 cycle, with transitions at clock edges (no arrival-time offsets). This is
 the right mode for functional / 4-state X-pessimism debugging, where
-there is no timing data to supply yet. Adding <code>--timing-ir</code> later only
-adds arrival-time offsets to the same VCD.</p>
+there is no timing data to supply yet. Adding <code>--timing-ir</code> and <code>--timed</code>
+later only adds arrival-time offsets to the same VCD.</p>
 <h3 id="top-level-inout-bidir-pads"><a class="header" href="#top-level-inout-bidir-pads">Top-level inout (bidir) pads</a></h3>
 <p>A top-level <code>inout</code> pad is split into two observables in the output VCD:
 <code>&lt;pad&gt;__out</code> (the value the core drives) and <code>&lt;pad&gt;__oe</code> (the pad’s
@@ -6092,7 +6100,7 @@ Every call to OpenSTA crosses a subprocess boundary, driven by
 <strong><code>opensta-to-ir</code></strong>, a standalone preprocessing tool that also owns the
 Liberty/Verilog/SDF/SPEF/SDC parsing on OpenSTA’s side. <code>opensta-to-ir</code> may
 be invoked ahead of time to produce a <code>.jtir</code> file, or subprocessed live by
-<code>jacquard sim --sdf &lt;path&gt;</code> — both are permitted in the shipped runtime, as
+<code>--sdf &lt;path&gt;</code> in <code>sim</code>, <code>cosim</code> and <code>dump-paths</code> — both are permitted in the shipped runtime, as
 long as OpenSTA itself is discovered on <code>PATH</code> rather than bundled into a
 Jacquard release artefact. <a href="#decision-0006--sdf-preprocessing-model-and-interim-to-release-cutover">Decision 0006</a>.</p>
 <p>OpenSTA is vendored as a git submodule at <code>vendor/opensta/</code>, pinned to a
@@ -6113,7 +6121,7 @@ sidecar for CI diffs and human inspection. <code>opensta-to-ir</code> is the pro
 <code>StaticTiming::from_ir</code> in <code>src/path_timing.rs</code> is the consumer. It uses the cell
 arcs, wire delays, clock arrivals and setup/hold times. The IR is
 multi-corner natively — values are min/typ/max across a declared PVT corner
-set, selectable at sim time via <code>--timing-corner</code> — and every arc carries
+set, selectable at sim time via <code>--corner</code> — and every arc carries
 provenance (<code>asserted</code> from the input file, <code>computed</code> by OpenSTA, or
 <code>defaulted</code>). Unrecognised vendor annotations pass through as typed
 <code>VendorExtension</code> blobs rather than being silently dropped. The IR’s scope is
@@ -6129,11 +6137,15 @@ PDKs ship descriptors built in; <code>--cell-descriptor</code> supplies one for 
 library. A runtime <code>.lib</code> parse (<code>liberty_parser::TimingLibrary</code>) remains only
 behind <code>--liberty</code>, for libraries without a descriptor.
 <a href="#decision-0019--cell-model-ir-a-complete-per-cell-type-library-descriptor">Decision 0019</a>.</p>
+<p><code>--corner</code> picks the corner of both. A cell that the timing file lacks takes the library’s corner of the same name, or the
+library’s default with a warning. <code>sim</code>, <code>cosim</code> and <code>dump-paths</code> share one set of timing options (<code>TimingOptions</code> in
+<code>src/sim/setup.rs</code>), and <code>settle_timing</code> in the same file turns them into delays and clocks.
+<a href="#decision-0038--one-meaning-for-each-timing-option">Decision 0038</a>.</p>
 <h2 id="from-sdf-to-a-running-gate"><a class="header" href="#from-sdf-to-a-running-gate">From SDF to a running gate</a></h2>
 <p>The hand-rolled <code>src/sdf_parser.rs</code> is gone. Every path that once consumed
 SDF directly now consumes timing IR instead, which is what makes OpenSTA a
 <strong>required runtime dependency</strong> for any timing-aware flow, not just a CI
-concern: <code>jacquard sim --sdf &lt;path&gt;</code> and the standalone <code>opensta-to-ir</code> tool
+concern: <code>jacquard</code>’s <code>--sdf &lt;path&gt;</code> and the standalone <code>opensta-to-ir</code> tool
 both subprocess OpenSTA to produce the IR that <code>src/path_timing.rs</code> then loads.</p>
 <p>OpenSTA’s own <code>read_verilog</code> accepts only structural Verilog — cell
 instantiations and bare-net assigns, no RTL operators or bit-selects. Some
@@ -6201,7 +6213,7 @@ only sanctioned integration path. <a href="#decision-0006--sdf-preprocessing-mod
 <p>Built and in use: OpenSTA as the sole out-of-process STA oracle; the
 FlatBuffers + JSON timing IR with multi-corner support and provenance
 tagging; the <code>opensta-to-ir</code> subprocess path (both pre-converted <code>--timing-ir</code>
-and live <code>sim --sdf</code>); the structural-Verilog wrapper filter; arrival times
+and live <code>--sdf</code>); the structural-Verilog wrapper filter; arrival times
 and slack per flop on the host; setup/hold violation reports from every <code>sim</code>
 backend; and the
 structured output surface (symbolic violations, <code>--timing-report</code>,
@@ -15463,13 +15475,13 @@ persistent plans here.</p>
 <tbody>
 <tr><td><a href="#plan-config-driven-ahbapb-bus-transaction-tracing">Bus transaction tracing</a></td><td>Phase 1 (APB3) shipped; the rest is <a href="https://github.com/gpu-eda/Jacquard/issues/244">#244</a></td></tr>
 <tr><td><a href="#plan-complete-decision-0012-cdc-jitter-injection">CDC jitter completion</a></td><td>Active — tracks Decision 0012’s deferred scope (<a href="https://github.com/gpu-eda/Jacquard/issues/92">#92</a>)</td></tr>
-<tr><td><a href="#plan--ws3-follow-up-re-add-cosim---sdf-via-opensta-to-ir">WS3 follow-up: re-add cosim <code>--sdf</code> via <code>opensta-to-ir</code></a></td><td>Deferred — the broader proposal is <a href="https://github.com/gpu-eda/Jacquard/issues/257">#257</a></td></tr>
+<tr><td><a href="#plan--ws3-follow-up-re-add-cosim---sdf-via-opensta-to-ir">WS3 follow-up: re-add cosim <code>--sdf</code> via <code>opensta-to-ir</code></a></td><td>Implemented, by <a href="#one-set-of-timing-options">one set of timing options</a>. Caching the converted file is <a href="https://github.com/gpu-eda/Jacquard/issues/257">#257</a></td></tr>
 <tr><td><a href="#multi-clock-and-stimulus-architecture--exploratory-roadmap">Multi-clock and stimulus architecture</a></td><td>Exploratory — demand-driven; MC.1 and MC.2 are <a href="https://github.com/gpu-eda/Jacquard/issues/250">#250</a></td></tr>
 <tr><td><a href="#small-design-cosim-throughput">Small-design cosim throughput</a></td><td>Active — C64 tapeout is the benchmark</td></tr>
 <tr><td><a href="#compiled-cpu-backend">Compiled CPU backend</a></td><td>Active — Phase 1</td></tr>
 <tr><td><a href="#timing-reports-in-cosim">Timing reports in cosim</a></td><td>Built; both phases measured</td></tr>
 <tr><td><a href="#clocks-from-the-design-and-its-sdc">Clocks from the design and its SDC</a></td><td>Active — Phase 2</td></tr>
-<tr><td><a href="#one-set-of-timing-options">One set of timing options</a></td><td>Approved</td></tr>
+<tr><td><a href="#one-set-of-timing-options">One set of timing options</a></td><td>Active — Phase 4 next</td></tr>
 <tr><td><a href="#weekly-benchmarks-on-every-architecture">Weekly benchmarks on every architecture</a></td><td>Approved</td></tr>
 <tr><td><a href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></td><td>Active — Phase 1 built, Phase 2 next</td></tr>
 <tr><td><a href="#plan--python-engine-as-a-bundled-binary-wheel">Python engine as a bundled binary wheel</a></td><td>Deferred — packaging decision is <a href="https://github.com/gpu-eda/Jacquard/issues/161">#161</a></td></tr>
@@ -15552,7 +15564,8 @@ table, and move the file with the doc-move tool, all in one commit:</p>
 </ol>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="plan--ws3-follow-up-re-add-cosim---sdf-via-opensta-to-ir"><a class="header" href="#plan--ws3-follow-up-re-add-cosim---sdf-via-opensta-to-ir">Plan — WS3 follow-up: re-add cosim <code>--sdf</code> via <code>opensta-to-ir</code></a></h1>
-<p><strong>Status:</strong> Deferred. Tracked here so future work can pick it up.
+<p><strong>Status:</strong> Implemented, by Phase 3 of <a href="#one-set-of-timing-options">one set of timing options</a>. <code>cosim</code> takes <code>--sdf</code> with <code>--liberty</code> and <code>--sdc</code>. <code>--sdf-corner</code>,
+<code>--sdf-debug</code> and the config’s SDF fields didn’t come back. The rest of this page is the record from before.
 <strong>Predecessor:</strong> WS3 phase 3.4 (deletes hand-rolled <code>src/sdf_parser.rs</code>).</p>
 <h2 id="background"><a class="header" href="#background">Background</a></h2>
 <p>Phase 3.4 deleted <code>src/sdf_parser.rs</code>. The <code>jacquard sim</code> subcommand kept
@@ -17070,7 +17083,7 @@ clocks gets.</li>
 <h2 id="not-included"><a class="header" href="#not-included">Not included</a></h2>
 <ul>
 <li><strong>Paths from input ports.</strong> Neither <code>sim</code> nor <code>cosim</code> checks them. A peripheral model gives no time within the cycle.</li>
-<li><strong><code>--sdf</code> and <code>--liberty</code> in <code>cosim</code>.</strong> Convert the SDF with <code>opensta-to-ir</code>, as today.</li>
+<li><strong><code>--sdf</code> and <code>--liberty</code> in <code>cosim</code>.</strong> They came later, with <a href="#one-set-of-timing-options">one set of timing options</a>.</li>
 <li><strong>History in checkpoints.</strong> After <code>--restore</code>, the first reports on each clock can’t be checked against values until it has risen
 twice, so they’re kept.</li>
 </ul>
@@ -17160,7 +17173,7 @@ number of picoseconds, and clocks divided from an overridden one.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="one-set-of-timing-options"><a class="header" href="#one-set-of-timing-options">One set of timing options</a></h1>
-<p><strong>Status:</strong> Approved, with <a href="#decision-0038--one-meaning-for-each-timing-option">Decision 0038</a>.</p>
+<p><strong>Status:</strong> Active — Phases 1 to 3 done, Phase 4 next. Approved with <a href="#decision-0038--one-meaning-for-each-timing-option">Decision 0038</a>.</p>
 <p><strong>Goal:</strong> the same timing options in <code>sim</code>, <code>cosim</code> and <code>dump-paths</code>, each doing what it says, and a reference page that can’t go out of date.</p>
 <p>It follows Phase 2 of <a href="#clocks-from-the-design-and-its-sdc">clocks from the design and its SDC</a>, which removes the default clock periods.</p>
 <h2 id="what-was-checked-first-1"><a class="header" href="#what-was-checked-first-1">What was checked first</a></h2>
@@ -17197,12 +17210,23 @@ A timing file with several corners needs <code>--corner</code>, and the error li
 <li>Define the shared options once, as a <code>clap</code> group that each command includes.</li>
 <li>Removed options stop with an error that names the replacement, for one release.</li>
 </ol>
+<p><strong>Done,</strong> with these additions:</p>
+<ul>
+<li><code>dump-paths</code> stops on a clock mismatch too. An override in <code>sim</code> is listed in the log and the timing report, as in <code>cosim</code>.</li>
+<li><code>cosim</code> takes <code>--liberty</code>, and <code>--timed</code> alone, and checks their library delays against its own clocks.</li>
+<li>A timing file that doesn’t load stops the run. Before, it went on without timing.</li>
+<li>Options that can’t have an effect are errors: <code>--corner</code> without delays or for a library without named corners, <code>--override-sdc-period</code> without an SDC,
+and <code>cosim --timed</code> without <code>--output-vcd</code>.</li>
+<li>The debug message about cells without delays is printed five times at most, because a layout has many fill cells.</li>
+</ul>
 <p><strong>Exit:</strong> a test for each removed option’s error, and one that <code>sim</code> and <code>cosim</code> accept the same timing options. The C64’s timing report is unchanged.</p>
 <h2 id="phase-3----sdf-in-cosim"><a class="header" href="#phase-3----sdf-in-cosim">Phase 3 — <code>--sdf</code> in <code>cosim</code></a></h2>
 <ol>
 <li>Accept <code>--sdf</code> with <code>--liberty</code> and <code>--sdc</code> in <code>cosim</code>, through the converter that <code>sim --sdf</code> uses. Convert before the clocks are compared.</li>
 <li>Add <code>--sdc</code> to <code>sim</code> and <code>dump-paths</code> too. Without it, warn that there are no clock arrivals.</li>
 </ol>
+<p><strong>Done.</strong> <code>--sdf</code> takes one Liberty file, so a design that needs several still has to be converted with <code>opensta-to-ir</code> first. The exit check is in
+<code>scripts/ci/opensta_slack_check.sh</code>.</p>
 <p>This closes the <a href="#plan--ws3-follow-up-re-add-cosim---sdf-via-opensta-to-ir">follow-up on <code>cosim --sdf</code></a>. Caching the converted file stays in
 <a href="https://github.com/gpu-eda/Jacquard/issues/257">#257</a>.</p>
 <p><strong>Exit:</strong> the MCU SoC gives the same report from <code>--sdf</code> as from a file converted beforehand.</p>

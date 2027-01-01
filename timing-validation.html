@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-d04c337d.js";
+            window.path_to_searchindex_js = "searchindex-faa397fc.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6a668afe.js"></script>
@@ -194,9 +194,9 @@
 <p><strong>Definition</strong>: Both GEM and reference simulators produce identical output values at each clock cycle.</p>
 <p><strong>Signals compared</strong>: Primary design outputs (e.g., <code>gpio_out[43:0]</code> for MCU SoC), NOT internal timing signals.</p>
 <p><strong>Tolerance</strong>: Exact match required. If output values differ, timing simulation has a correctness bug.</p>
-<p><strong>Tool</strong>: <code>compare_outputs.py</code> script compares VCD outputs cycle-by-cycle.</p>
+<p><strong>Tool</strong>: <code>compare_simulation.py</code> script compares VCD outputs cycle-by-cycle.</p>
 <pre><code class="language-bash"># Example: MCU SoC functional comparison
-uv run tests/mcu_soc/cvc/compare_outputs.py \
+uv run tests/mcu_soc/cvc/compare_simulation.py \
     jacquard_output.vcd cvc_output.vcd \
     --skip-cycles 5  # Skip first 5 cycles (reset/initialization)
 </code></pre>
@@ -234,19 +234,21 @@ uv run tests/mcu_soc/cvc/compare_outputs.py \
 <p><strong>Size</strong>: 9 cells, ~40ps full path delay</p>
 <p><strong>Validation</strong>:</p>
 <pre><code class="language-bash"># Generate CVC reference
-cd tests/timing_test/inv_chain_pnr
-cvc64 +maxdelays tb_cvc.v inv_chain.v 2&gt;&amp;1 | tee cvc.log
-./cvcsim 2&gt;&amp;1 | grep "RESULT:" # Extract: clk_to_q, chain_delay, total_delay
+(cd tests/timing_test/inv_chain_pnr &amp;&amp;
+    cvc64 +maxdelays tb_cvc.v inv_chain.v 2&gt;&amp;1 | tee cvc.log &amp;&amp;
+    ./cvcsim 2&gt;&amp;1 | grep "RESULT:") # Extract: clk_to_q, chain_delay, total_delay
 
 # Generate GEM output
 cargo run -r --features metal --bin jacquard -- sim \
-    6_final.v stimulus.vcd output.vcd 1 \
-    --sdf 6_final.sdf --liberty cells.lib --clock-period 10000 \
-    --timed
+    tests/timing_test/inv_chain_pnr/inv_chain.v \
+    tests/timing_test/inv_chain_pnr/inv_chain_stimulus.vcd output.vcd 1 \
+    --sdf tests/timing_test/inv_chain_pnr/inv_chain_test.sdf \
+    --liberty tests/timing_test/inv_chain_pnr/cells.lib \
+    --clock-period 10000 --timed
 </code></pre>
 <p><strong>Expected results</strong>:</p>
 <ul>
-<li>Jacquard Q arrival ≈ CVC total_delay (within ±5%)</li>
+<li>The arrival at <code>dff_out</code>’s data pin ≈ CVC total_delay (within ±5%). <code>Q</code> itself changes at the flop’s clock-to-Q</li>
 <li>Both simulators show monotonic delay increase with each inverter stage</li>
 </ul>
 <h3 id="mcu-soc-post-layout-complex-case"><a class="header" href="#mcu-soc-post-layout-complex-case">MCU SoC post-layout (Complex Case)</a></h3>
@@ -254,25 +256,27 @@ cargo run -r --features metal --bin jacquard -- sim \
 <p><strong>Description</strong>: Full MCU SoC design with SKY130 cells, post-P&amp;R netlist with SDF timing.</p>
 <p><strong>Size</strong>: 2.7k cells, ~19MB netlist, ~18MB SDF</p>
 <p><strong>Validation</strong>:</p>
-<pre><code class="language-bash"># In CI: .github/workflows/ci.yml mcu-soc-metal job
+<pre><code class="language-bash"># In CI: .github/workflows/test.yml mcu-soc-metal job
 
-# 1. Strip SDF timing checks (remove malformed TIMINGCHECK directives)
-uv run tests/mcu_soc/cvc/strip_sdf_checks.py \
-    tests/mcu_soc/data/6_final.sdf \
-    tests/mcu_soc/data/6_final_stripped.sdf
+# 1. Generate the stimulus and a VCD with arrival times
+cargo run -r --features metal --bin jacquard -- cosim \
+    tests/mcu_soc/data/6_final.v --top-module top \
+    --config tests/mcu_soc/sim_config_selfcontained.json \
+    --sdf tests/mcu_soc/data/6_final.sdf \
+    --liberty sky130_fd_sc_hd__tt_025C_1v80.lib \
+    --timed --max-clock-edges 10000 \
+    --stimulus-vcd tests/mcu_soc/stimulus.vcd \
+    --output-vcd tests/mcu_soc/jacquard_timed_mcu.vcd
 
-# 2. Generate Jacquard timing VCD
+# 2. Replay the stimulus, for the functional comparison
 cargo run -r --features metal --bin jacquard -- sim \
     tests/mcu_soc/data/6_final.v \
     tests/mcu_soc/stimulus.vcd \
-    tests/mcu_soc/jacquard_timed_mcu.vcd 1 \
-    --sdf tests/mcu_soc/data/6_final_stripped.sdf \
-    --liberty sky130_fd_sc_hd__tt_025C_1v80.lib \
-    --sdf-corner typ --clock-period 40000 \
-    --timed \
-    --max-clock-edges 10000
+    tests/mcu_soc/jacquard_replay_mcu.vcd 1 \
+    --top-module top --inputs-at-edge new --max-clock-edges 10000
 
-# 3. Generate CVC reference
+# 3. Generate CVC reference. CVC needs the SDF without its timing checks
+#    (strip_sdf_checks.py). The mcu-soc-cvc job has all the steps.
 cvc64 +typdelays tests/mcu_soc/cvc/tb_cvc.v \
     tests/mcu_soc/data/6_final.v \
     tests/mcu_soc/cvc/sky130_cells.v \
@@ -280,8 +284,8 @@ cvc64 +typdelays tests/mcu_soc/cvc/tb_cvc.v \
 ./cvcsim &gt; cvc_output.vcd 2&gt;&amp;1
 
 # 4. Compare functional outputs
-uv run tests/mcu_soc/cvc/compare_outputs.py \
-    tests/mcu_soc/jacquard_timed_mcu.vcd \
+uv run tests/mcu_soc/cvc/compare_simulation.py \
+    tests/mcu_soc/jacquard_replay_mcu.vcd \
     tests/mcu_soc/cvc/cvc_output.vcd \
     --skip-cycles 5
 </code></pre>
@@ -321,14 +325,14 @@ python3 gen_liberty_sdf.py logic_cone.v
 cvc64 +typdelays tb_inv_chain.v inv_chain.v 2&gt;&amp;1 | tee cvc.log
 ./cvcsim
 
-# Run Jacquard GPU simulation
+# Run Jacquard GPU simulation, with delays from the cell library. Its SDF
+# files here are only for CVC: OpenSTA rejects them.
 cargo run -r --features metal --bin jacquard -- sim \
-    inv_chain.v stimulus.vcd jacquard_output.vcd 1 \
-    --sdf inv_chain.sdf --liberty cells.lib --clock-period 10000 \
-    --timed
+    inv_chain.v inv_chain.vcd jacquard_output.vcd 1 \
+    --clock-period 10000 --timed
 
 # Compare outputs
-uv run ../../mcu_soc/cvc/compare_outputs.py jacquard_output.vcd cvc_output.vcd
+uv run ../../mcu_soc/cvc/compare_simulation.py jacquard_output.vcd cvc_output.vcd
 </code></pre>
 <p><strong>Expected results</strong>:</p>
 <ul>
@@ -344,7 +348,7 @@ uv run ../../mcu_soc/cvc/compare_outputs.py jacquard_output.vcd cvc_output.vcd
 with the genuine sky130 typ/slow/fast Liberty files and asserts the
 emitted timing IR carries three corners with <em>different</em> setup values
 (slow &gt; typ &gt; fast). This is the load-bearing check that
-<code>--timing-corner</code> actually means something — the companion
+<code>--corner</code> actually means something — the companion
 <code>aigpdk_dff_emits_per_corner_timing_values</code> only validates IR shape.</p>
 <p><strong>One-time setup on a fresh Mac:</strong></p>
 <pre><code class="language-sh">uv sync --group dev                                     # installs volare
@@ -369,26 +373,26 @@ volare. Cell models are vendored as submodules at
 <code>vendor/gf180mcu_fd_sc_mcu7t5v0/</code> and <code>vendor/gf180mcu_fd_sc_mcu9t5v0/</code>.</p>
 <h2 id="ci-integration"><a class="header" href="#ci-integration">CI Integration</a></h2>
 <h3 id="mcu-soc-timing-comparison-workflow"><a class="header" href="#mcu-soc-timing-comparison-workflow">MCU SoC Timing Comparison Workflow</a></h3>
-<p>The main CI pipeline (<code>.github/workflows/ci.yml</code>) includes:</p>
+<p>The main CI pipeline (<code>.github/workflows/test.yml</code>) includes:</p>
 <ol>
 <li>
 <p><strong>mcu-soc-metal job</strong>: Generates Jacquard timing VCD</p>
 <ul>
-<li>Includes SDF stripping step (strip_sdf_checks.py)</li>
 <li>Produces jacquard_timed_mcu.vcd with arrival time annotations</li>
+<li>Produces jacquard_replay_mcu.vcd, the same stimulus without timing, for the comparison</li>
 </ul>
 </li>
 <li>
 <p><strong>mcu-soc-cvc job</strong>: Generates CVC reference output</p>
 <ul>
-<li>Uses stripped SDF (6_final_nocheck.sdf)</li>
+<li>Strips the SDF’s timing checks (strip_sdf_checks.py, 6_final_nocheck.sdf)</li>
 <li>Produces cvc_output.vcd for comparison</li>
 </ul>
 </li>
 <li>
 <p><strong>mcu-soc-comparison job</strong>: Validates both produce same functional output</p>
 <ul>
-<li>Runs compare_outputs.py</li>
+<li>Runs compare_simulation.py</li>
 <li>Reports pass/fail in CI summary</li>
 <li>Skips gracefully if either simulator fails</li>
 </ul>
@@ -474,8 +478,7 @@ volare. Cell models are vendored as submodules at
 <li>
 <p><strong>Check SDF parsing</strong>: Did parser successfully load all timing data?</p>
 <ul>
-<li>Enable debug logging: <code>--sdf-debug</code></li>
-<li>Look for “unmatched SDF instances” warnings</li>
+<li>Look for “The timing file has no delays for cell” in the log. Fill cells and the like are expected there</li>
 </ul>
 </li>
 <li>
@@ -492,14 +495,14 @@ cargo run -r --features metal --bin jacquard -- sim \
     design.v stimulus.vcd functional_output.vcd 1
 
 # Does functional output match CVC?
-compare_outputs.py functional_output.vcd cvc_output.vcd
+compare_simulation.py functional_output.vcd cvc_output.vcd
 </code></pre>
 </li>
 </ol>
 <h3 id="when-arrival-times-seem-wrong"><a class="header" href="#when-arrival-times-seem-wrong">When Arrival Times Seem Wrong</a></h3>
 <ol>
-<li><strong>Verify SDF was loaded</strong>: Check logs for “Failed to load SDF” warnings</li>
-<li><strong>Check corner selection</strong>: Confirm <code>--sdf-corner typ|min|max</code> matches reality</li>
+<li><strong>Verify the delays were loaded</strong>: Look for “The timing file has no delays for cell” in the log. A file that doesn’t load stops the run</li>
+<li><strong>Check corner selection</strong>: Confirm that <code>--corner</code>, and the Liberty file that the SDF was converted with, match the reference. Arrival times use the SDF’s latest value</li>
 <li><strong>Compare against CVC RESULT lines</strong>: If available, extract CVC timing measurements</li>
 <li><strong>Check for pipeline stage effects</strong>: Arrival time = sum of delays across stages</li>
 </ol>
@@ -518,8 +521,8 @@ compare_outputs.py functional_output.vcd cvc_output.vcd
 <tr><td>Pre-layout inv_chain</td><td>Library-only SDF generated correctly</td><td>✅ Passing</td></tr>
 <tr><td>Pre-layout logic_cone</td><td>Library-only SDF generated correctly</td><td>✅ Passing</td></tr>
 <tr><td>Pre-layout timing comparison</td><td>Functional output matches CVC</td><td>⏳ In progress (CVC testbenches added)</td></tr>
-<tr><td>CUDA/HIP timing support</td><td>–timed flag on GPU backends</td><td>⏳ Not yet implemented</td></tr>
-<tr><td>Cosim timing mode</td><td>Arrival time readback in cosim</td><td>⏳ Not yet implemented</td></tr>
+<tr><td>CUDA/HIP timing support</td><td>–timed flag on GPU backends</td><td>✅ Implemented</td></tr>
+<tr><td>Cosim timing mode</td><td>Arrival times in the output VCD with –timed</td><td>✅ Implemented</td></tr>
 </tbody>
 </table>
 </div>

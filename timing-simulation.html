@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-d04c337d.js";
+            window.path_to_searchindex_js = "searchindex-faa397fc.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6a668afe.js"></script>
@@ -199,8 +199,8 @@
 <tr><td><strong><code>--timing-report &lt;path.json&gt;</code></strong> structured end-of-run report</td><td>✅ every backend, in <code>sim</code> and <code>cosim</code></td></tr>
 <tr><td><strong><code>--timing-summary</code></strong> human-readable text summary</td><td>✅ every backend, in <code>sim</code> and <code>cosim</code></td></tr>
 <tr><td>OpenSTA detection + version check</td><td>✅</td></tr>
-<tr><td>Multi-corner timing IR (<code>--timing-corner &lt;name&gt;</code>)</td><td>✅</td></tr>
-<tr><td><code>--sdf-corner</code> (min/typ/max selection from one SDF)</td><td>⚠ One corner at a time</td></tr>
+<tr><td>Multi-corner timing IR (<code>--corner &lt;name&gt;</code>)</td><td>✅</td></tr>
+<tr><td>An SDF’s min, typ and max values</td><td>✅ setup uses the latest, hold the earliest</td></tr>
 <tr><td>Per-receiver wire delay</td><td>✅</td></tr>
 <tr><td>Separate rise and fall delays</td><td>✅</td></tr>
 </tbody>
@@ -386,9 +386,9 @@ hold slack  = earliest arrival - capture clock (latest) - hold time
 </code></pre>
 <p>Rising and falling data each have their own arrival, setup time and hold time. The flop’s slack is the
 worse of the two, rounded down to a picosecond.</p>
-<p><code>--clock-period &lt;ps&gt;</code> sets the period. Without it, <code>sim</code> uses the period that all clocks of the <code>--timing-ir</code> file’s SDC share, and stops if
-there isn’t one. <code>cosim</code> gets its periods from the config or the SDC, and
-<a href="timing-violations.html#clocks-that-differ-from-the-sdc">stops if they differ</a>.</p>
+<p><code>--clock-period &lt;ps&gt;</code> sets the period. Without it, <code>sim</code> uses the period that all clocks of the SDC share, and stops if
+there isn’t one. <code>cosim</code> gets its periods from the config or the SDC. Both
+<a href="timing-violations.html#clocks-that-differ-from-the-sdc">stop if the period differs from the SDC’s</a>.</p>
 <h3 id="violations"><a class="header" href="#violations">Violations</a></h3>
 <p>The flops whose slack is negative are known before the run starts, and Jacquard logs how many there
 are. They go to the kernel as two bit masks per state word. When a flop in a mask captures a value
@@ -398,7 +398,7 @@ name, arrival, constraint and slack from its table.</p>
 get used, and when. A flop that captures the value it already holds isn’t reported, because the
 failure would make no difference.</p>
 <h3 id="--timed-output"><a class="header" href="#--timed-output"><code>--timed</code> output</a></h3>
-<p>Each output, and each net traced with <code>--trace-signals</code>, changes at its latest arrival after the
+<p>With <code>--timed</code>, in <code>sim</code> and <code>cosim</code>, each output, and each net traced with <code>--trace-signals</code>, changes at its latest arrival after the
 clock edge. An output driven by a flop changes at that flop’s clock-to-Q. Outputs that only depend on
 inputs change on the edge.</p>
 <h2 id="what-the-model-leaves-out"><a class="header" href="#what-the-model-leaves-out">What the model leaves out</a></h2>

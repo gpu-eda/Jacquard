@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-d04c337d.js";
+            window.path_to_searchindex_js = "../searchindex-faa397fc.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-6a668afe.js"></script>
@@ -278,7 +278,7 @@ clocks gets.</li>
 <h2 id="not-included"><a class="header" href="#not-included">Not included</a></h2>
 <ul>
 <li><strong>Paths from input ports.</strong> Neither <code>sim</code> nor <code>cosim</code> checks them. A peripheral model gives no time within the cycle.</li>
-<li><strong><code>--sdf</code> and <code>--liberty</code> in <code>cosim</code>.</strong> Convert the SDF with <code>opensta-to-ir</code>, as today.</li>
+<li><strong><code>--sdf</code> and <code>--liberty</code> in <code>cosim</code>.</strong> They came later, with <a href="timing-options.html">one set of timing options</a>.</li>
 <li><strong>History in checkpoints.</strong> After <code>--restore</code>, the first reports on each clock can’t be checked against values until it has risen
 twice, so they’re kept.</li>
 </ul>

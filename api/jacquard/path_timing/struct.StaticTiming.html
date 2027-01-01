@@ -7,7 +7,7 @@ simulation’s reports.</p>
     library: &amp;<a class="struct" href="../liberty_parser/struct.TimingLibrary.html" title="struct jacquard::liberty_parser::TimingLibrary">TimingLibrary</a>,
     clocking: impl <a class="trait" href="https://doc.rust-lang.org/1.101.0/core/convert/trait.Into.html" title="trait core::convert::Into">Into</a>&lt;<a class="enum" href="enum.Clocking.html" title="enum jacquard::path_timing::Clocking">Clocking</a>&gt;,
 ) -&gt; Self</h4></section></summary><div class="docblock"><p>Timing from per-cell-type library delays, before layout.</p>
-</div></details><details class="toggle method-toggle" open><summary><section id="method.from_ir" class="method"><a class="src rightside" href="../../src/jacquard/path_timing.rs.html#623-753">Source</a><h4 class="code-header">pub fn <a href="#method.from_ir" class="fn">from_ir</a>(
+</div></details><details class="toggle method-toggle" open><summary><section id="method.from_ir" class="method"><a class="src rightside" href="../../src/jacquard/path_timing.rs.html#622-753">Source</a><h4 class="code-header">pub fn <a href="#method.from_ir" class="fn">from_ir</a>(
     aig: &amp;'a <a class="struct" href="../aig/struct.AIG.html" title="struct jacquard::aig::AIG">AIG</a>,
     netlistdb: &amp;'a NetlistDB,
     input_map: &amp;'a IndexMap&lt;<a class="primitive" href="https://doc.rust-lang.org/1.101.0/std/primitive.usize.html">usize</a>, <a class="primitive" href="https://doc.rust-lang.org/1.101.0/std/primitive.u32.html">u32</a>&gt;,
@@ -15,7 +15,6 @@ simulation’s reports.</p>
     clocking: impl <a class="trait" href="https://doc.rust-lang.org/1.101.0/core/convert/trait.Into.html" title="trait core::convert::Into">Into</a>&lt;<a class="enum" href="enum.Clocking.html" title="enum jacquard::path_timing::Clocking">Clocking</a>&gt;,
     corner_index: <a class="primitive" href="https://doc.rust-lang.org/1.101.0/std/primitive.u32.html">u32</a>,
     fallback: <a class="enum" href="https://doc.rust-lang.org/1.101.0/core/option/enum.Option.html" title="enum core::option::Option">Option</a>&lt;&amp;<a class="struct" href="../liberty_parser/struct.TimingLibrary.html" title="struct jacquard::liberty_parser::TimingLibrary">TimingLibrary</a>&gt;,
-    debug: <a class="primitive" href="https://doc.rust-lang.org/1.101.0/std/primitive.bool.html">bool</a>,
 ) -&gt; Self</h4></section></summary><div class="docblock"><p>Timing from a timing-IR document, at one corner. Cells that the document
 doesn’t cover take their delays from <code>fallback</code>.</p>
 </div></details><details class="toggle method-toggle" open><summary><section id="method.worst_paths" class="method"><a class="src rightside" href="../../src/jacquard/path_timing.rs.html#895-897">Source</a><h4 class="code-header">pub fn <a href="#method.worst_paths" class="fn">worst_paths</a>(&amp;self, limit: <a class="primitive" href="https://doc.rust-lang.org/1.101.0/std/primitive.usize.html">usize</a>) -&gt; <a class="struct" href="struct.WorstPaths.html" title="struct jacquard::path_timing::WorstPaths">WorstPaths</a></h4></section></summary><div class="docblock"><p>The flops with the least slack, at most <code>limit</code> for setup and for hold, with their paths.</p>

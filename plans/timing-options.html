@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-d04c337d.js";
+            window.path_to_searchindex_js = "../searchindex-faa397fc.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-6a668afe.js"></script>
@@ -179,7 +179,7 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="one-set-of-timing-options"><a class="header" href="#one-set-of-timing-options">One set of timing options</a></h1>
-<p><strong>Status:</strong> Approved, with <a href="../architecture/decisions/0038-one-meaning-for-each-timing-option.html">Decision 0038</a>.</p>
+<p><strong>Status:</strong> Active — Phases 1 to 3 done, Phase 4 next. Approved with <a href="../architecture/decisions/0038-one-meaning-for-each-timing-option.html">Decision 0038</a>.</p>
 <p><strong>Goal:</strong> the same timing options in <code>sim</code>, <code>cosim</code> and <code>dump-paths</code>, each doing what it says, and a reference page that can’t go out of date.</p>
 <p>It follows Phase 2 of <a href="clocks-from-sdc.html">clocks from the design and its SDC</a>, which removes the default clock periods.</p>
 <h2 id="what-was-checked-first"><a class="header" href="#what-was-checked-first">What was checked first</a></h2>
@@ -216,12 +216,23 @@ A timing file with several corners needs <code>--corner</code>, and the error li
 <li>Define the shared options once, as a <code>clap</code> group that each command includes.</li>
 <li>Removed options stop with an error that names the replacement, for one release.</li>
 </ol>
+<p><strong>Done,</strong> with these additions:</p>
+<ul>
+<li><code>dump-paths</code> stops on a clock mismatch too. An override in <code>sim</code> is listed in the log and the timing report, as in <code>cosim</code>.</li>
+<li><code>cosim</code> takes <code>--liberty</code>, and <code>--timed</code> alone, and checks their library delays against its own clocks.</li>
+<li>A timing file that doesn’t load stops the run. Before, it went on without timing.</li>
+<li>Options that can’t have an effect are errors: <code>--corner</code> without delays or for a library without named corners, <code>--override-sdc-period</code> without an SDC,
+and <code>cosim --timed</code> without <code>--output-vcd</code>.</li>
+<li>The debug message about cells without delays is printed five times at most, because a layout has many fill cells.</li>
+</ul>
 <p><strong>Exit:</strong> a test for each removed option’s error, and one that <code>sim</code> and <code>cosim</code> accept the same timing options. The C64’s timing report is unchanged.</p>
 <h2 id="phase-3----sdf-in-cosim"><a class="header" href="#phase-3----sdf-in-cosim">Phase 3 — <code>--sdf</code> in <code>cosim</code></a></h2>
 <ol>
 <li>Accept <code>--sdf</code> with <code>--liberty</code> and <code>--sdc</code> in <code>cosim</code>, through the converter that <code>sim --sdf</code> uses. Convert before the clocks are compared.</li>
 <li>Add <code>--sdc</code> to <code>sim</code> and <code>dump-paths</code> too. Without it, warn that there are no clock arrivals.</li>
 </ol>
+<p><strong>Done.</strong> <code>--sdf</code> takes one Liberty file, so a design that needs several still has to be converted with <code>opensta-to-ir</code> first. The exit check is in
+<code>scripts/ci/opensta_slack_check.sh</code>.</p>
 <p>This closes the <a href="ws3-cosim-sdf-followup.html">follow-up on <code>cosim --sdf</code></a>. Caching the converted file stays in
 <a href="https://github.com/gpu-eda/Jacquard/issues/257">#257</a>.</p>
 <p><strong>Exit:</strong> the MCU SoC gives the same report from <code>--sdf</code> as from a file converted beforehand.</p>

@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-d04c337d.js";
+            window.path_to_searchindex_js = "searchindex-faa397fc.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6a668afe.js"></script>
@@ -197,7 +197,7 @@ if the flop fails setup. <a href="timing-simulation.html">Timing simulation</a> 
 <h2 id="enabling-timing-checks"><a class="header" href="#enabling-timing-checks">Enabling Timing Checks</a></h2>
 <h3 id="prerequisites"><a class="header" href="#prerequisites">Prerequisites</a></h3>
 <ol>
-<li><strong>SDF file</strong> with back-annotated delays from your place-and-route tool</li>
+<li><strong>SDF file</strong> with back-annotated delays from your place-and-route tool, and the <strong>SDC file</strong> with its clocks</li>
 <li><strong>Gate-level netlist</strong> synthesized to <code>aigpdk.lib</code> cells</li>
 </ol>
 <h3 id="step-by-step"><a class="header" href="#step-by-step">Step-by-step</a></h3>
@@ -212,7 +212,7 @@ ls my_build/6_final.sdf
 <p><strong>Run the simulator</strong> with <code>--sdf</code> and a clock period in picoseconds:</p>
 <pre><code class="language-bash">cargo run -r --features metal --bin jacquard -- sim \
     design.gv input.vcd output.vcd 1 \
-    --sdf design.sdf --liberty cells.lib \
+    --sdf design.sdf --liberty cells.lib --sdc design.sdc \
     --clock-period 1200 \
     --timing-summary
 </code></pre>
@@ -221,21 +221,24 @@ too: see <a href="#violations-in-cosim">Violations in <code>cosim</code></a>.</p
 </li>
 </ol>
 <h3 id="cli-flags-reference"><a class="header" href="#cli-flags-reference">CLI Flags Reference</a></h3>
+<p>The timing options are the same in <code>sim</code>, <code>cosim</code> and <code>dump-paths</code>.</p>
 <div class="table-wrapper">
 <table>
 <thead>
-<tr><th>Flag</th><th>Binary</th><th>Description</th></tr>
+<tr><th>Flag</th><th>Command</th><th>Description</th></tr>
 </thead>
 <tbody>
-<tr><td><code>--sdf &lt;path&gt;</code></td><td><code>jacquard sim</code></td><td>Path to SDF file with back-annotated delays</td></tr>
-<tr><td><code>--sdf-corner &lt;min|typ|max&gt;</code></td><td>all</td><td>Which SDF corner to use (default: <code>typ</code>)</td></tr>
-<tr><td><code>--sdf-debug</code></td><td>all</td><td>Print unmatched SDF instances for debugging</td></tr>
-<tr><td><code>--clock-period &lt;ps&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code>, <code>dump-paths</code></td><td>Clock period that setup is checked against. It can be left out if the <code>--timing-ir</code> file has the SDC’s clocks, and for <code>sim</code> and <code>dump-paths</code> if they share one period. Otherwise those two need it for timing checks. In <code>cosim</code> it replaces the config’s period, and also sets the speed of the clock. With a <code>clocks</code> list, one of those has to have this period, or the first has to have none. There is no default.</td></tr>
-<tr><td><code>--override-sdc-period &lt;ps&gt;</code></td><td><code>cosim</code></td><td>Allow <code>--clock-period</code> to <a href="#clocks-that-differ-from-the-sdc">differ from the SDC</a>. Takes the SDC’s period.</td></tr>
-<tr><td><code>--timing-report &lt;path.json&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Write a structured end-of-run JSON report (schema in <code>src/timing_report.rs</code>, Decision 0008).</td></tr>
-<tr><td><code>--timing-summary</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Print a human-readable text summary at end of run. Independent of <code>--timing-report</code>; both can be combined.</td></tr>
-<tr><td><code>--timing-report-max-violations &lt;N&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Cap on the per-cycle violations list in <code>--timing-report</code>. Default 100k. <code>0</code> = unbounded. Totals + worst-slack always reflect every event.</td></tr>
-<tr><td><code>--liberty &lt;path&gt;</code></td><td><code>jacquard sim</code></td><td>Liberty library for timing data (optional, falls back to AIGPDK defaults)</td></tr>
+<tr><td><code>--timing-ir &lt;path&gt;</code></td><td>all three</td><td>Take delays from a timing file (<code>.jtir</code>), which <code>opensta-to-ir</code> makes from an SDF file.</td></tr>
+<tr><td><code>--sdf &lt;path&gt;</code></td><td>all three</td><td>The same, with the SDF file converted when the run starts. Needs OpenSTA and <code>--liberty</code>.</td></tr>
+<tr><td><code>--sdc &lt;path&gt;</code></td><td>all three</td><td>The SDC file with the design’s clocks, for converting <code>--sdf</code>. Without it there are no clock arrivals, so <code>cosim</code> doesn’t check hold, and the other slacks can be wrong.</td></tr>
+<tr><td><code>--corner &lt;name&gt;</code></td><td>all three</td><td>Process corner of the delays. Needed if the timing file has several. Cells that the file lacks take the library’s corner of that name, or its default with a warning.</td></tr>
+<tr><td><code>--liberty &lt;path&gt;</code></td><td>all three</td><td>Liberty file of the cell library. <code>--sdf</code> needs it. Without a timing file, delays come from the library alone: from its <a href="adding-a-pdk.html">descriptor</a> if it has one, as SKY130, GF180MCU and SG13G2 do, or else from this file. There’s a warning if the file isn’t used.</td></tr>
+<tr><td><code>--clock-period &lt;ps&gt;</code></td><td>all three</td><td>Clock period that setup is checked against. It can be left out if the timing file has the SDC’s clocks, and for <code>sim</code> and <code>dump-paths</code> if they share one period. Otherwise those two need it for timing checks. In <code>cosim</code> it replaces the config’s period, and also sets the speed of the clock. With a <code>clocks</code> list, one of those has to have this period, or the first has to have none. There is no default.</td></tr>
+<tr><td><code>--override-sdc-period &lt;ps&gt;</code></td><td>all three</td><td>Allow <code>--clock-period</code> to <a href="#clocks-that-differ-from-the-sdc">differ from the SDC</a>. Takes the SDC’s period.</td></tr>
+<tr><td><code>--timed</code></td><td><code>sim</code>, <code>cosim</code></td><td>Put <a href="timing-simulation.html#--timed-output">arrival times</a> in the output VCD.</td></tr>
+<tr><td><code>--timing-report &lt;path.json&gt;</code></td><td><code>sim</code>, <code>cosim</code></td><td>Write a structured end-of-run JSON report (schema in <code>src/timing_report.rs</code>, Decision 0008).</td></tr>
+<tr><td><code>--timing-summary</code></td><td><code>sim</code>, <code>cosim</code></td><td>Print a human-readable text summary at end of run. Independent of <code>--timing-report</code>; both can be combined.</td></tr>
+<tr><td><code>--timing-report-max-violations &lt;N&gt;</code></td><td><code>sim</code>, <code>cosim</code></td><td>Cap on the per-cycle violations list in <code>--timing-report</code>. Default 100k. <code>0</code> = unbounded. Totals + worst-slack always reflect every event.</td></tr>
 </tbody>
 </table>
 </div>
@@ -251,8 +254,7 @@ script. Delays come from <code>--timing-ir</code>, or <code>--sdf</code> with <c
 <p><code>cosim --timing-ir design.jtir --timing-summary</code> checks the cycles that the design runs with its peripherals. The options and the
 report are the same as <code>sim</code>’s, on every backend, with these differences:</p>
 <ul>
-<li><strong>It needs <code>--timing-ir</code>.</strong> Convert an SDF file with <code>opensta-to-ir</code> first, with an SDC file that propagates the clock.
-Without it, hold isn’t checked.</li>
+<li><strong>Hold needs an SDC file that propagates the clock,</strong> given to <code>opensta-to-ir</code> or with <code>--sdc</code>. Without it, hold isn’t checked.</li>
 <li><strong>It allows for several clocks.</strong> A path has the time between the edge that launches it and the one that captures it, from the
 config’s <code>clocks</code>. Paths between clocks that aren’t derived from each other, or from a common one, aren’t checked, and the
 log says how many flops have one. The SDC file has to define the divided clocks, with <code>create_generated_clock</code>. The config doesn’t
@@ -264,31 +266,32 @@ check them against.</li>
 <li><strong>Edges aren’t skipped</strong> while it’s on, so a design that’s mostly idle runs slower on a GPU.</li>
 </ul>
 <h3 id="clocks-that-differ-from-the-sdc"><a class="header" href="#clocks-that-differ-from-the-sdc">Clocks that differ from the SDC</a></h3>
-<p>The delays in a timing file belong to the clocks of the SDC that it was made with, and <code>opensta-to-ir</code> records those clocks. <code>cosim</code>
-compares them with the ones it runs, by the pin that drives them, not by name. It stops if:</p>
+<p>The delays in a timing file belong to the clocks of the SDC that it was made with, and <code>opensta-to-ir</code> records those clocks. So does
+<code>--sdf</code> with <code>--sdc</code>. <code>cosim</code> compares them with the ones it runs, by the pin that drives them, not by name. It stops if:</p>
 <ul>
 <li>a clock has another period than in the SDC</li>
 <li>flops use a clock that the SDC doesn’t define</li>
 <li>a divided clock has another ratio</li>
 </ul>
-<p>If the config gives a clock no period, <code>cosim</code> takes the SDC’s.</p>
-<p>To differ on purpose, say what the SDC has, in the clock’s entry in <code>clocks</code>:</p>
+<p>If the config gives a clock no period, <code>cosim</code> takes the SDC’s. <code>sim</code> and <code>dump-paths</code> have one period for every path, and stop if none of the
+SDC’s clocks has it.</p>
+<p>To differ on purpose, say what the SDC has. In <code>cosim</code>, that goes in the clock’s entry in <code>clocks</code>:</p>
 <pre><code class="language-json">{ "gpio": 0, "name": "clk_pad", "period_ps": 12500, "overrides_sdc": { "period_ps": 15625 } }
 </code></pre>
-<p>With <code>--clock-period 12500</code>, add <code>--override-sdc-period 15625</code>. For a clock that the SDC leaves out, use <code>"overrides_sdc": "missing"</code>. The
+<p>With <code>--clock-period 12500</code>, in any of the commands, add <code>--override-sdc-period 15625</code>. For a clock that the SDC leaves out, use <code>"overrides_sdc": "missing"</code>. The
 run stops again if the SDC changes, or if the override is no longer needed. The log and the timing report (<code>metadata.clock_overrides</code>)
 list every override.</p>
-<p><strong>Hold isn’t checked</strong> on a clock that the SDC doesn’t define or doesn’t propagate (<code>set_propagated_clock</code>), because the delays of its
+<p><strong><code>cosim</code> doesn’t check hold</strong> on a clock that the SDC doesn’t define or doesn’t propagate (<code>set_propagated_clock</code>), because the delays of its
 clock tree aren’t known. The log names each one.</p>
-<p><code>sim</code> doesn’t stop. It warns if <code>--clock-period</code> matches none of the SDC’s clocks. Files from before version 0.4.0 don’t record clocks, so
-<code>cosim</code> warns that it can’t compare them. <code>opensta-to-ir --refresh &lt;file&gt;</code> converts them again.</p>
+<p>Files from before version 0.4.0 don’t record clocks, so there’s a warning that they can’t be compared. <code>opensta-to-ir --refresh &lt;file&gt;</code> converts them again.</p>
 <h3 id="example-inv_chain_pnr-test-case"><a class="header" href="#example-inv_chain_pnr-test-case">Example: inv_chain_pnr Test Case</a></h3>
-<pre><code class="language-bash"># Run with SDF timing
+<pre><code class="language-bash"># Its path takes 1,562 ps, so a 1 ns clock gives setup violations
 cargo run -r --features metal --bin jacquard -- sim \
-    tests/timing_test/inv_chain_pnr/6_final.v \
-    tests/timing_test/inv_chain_pnr/input.vcd \
-    tests/timing_test/inv_chain_pnr/output.vcd 1 \
-    --sdf tests/timing_test/inv_chain_pnr/6_final.sdf --liberty cells.lib --clock-period 25000
+    tests/timing_test/inv_chain_pnr/inv_chain.v \
+    tests/timing_test/inv_chain_pnr/inv_chain_stimulus.vcd output.vcd 1 \
+    --sdf tests/timing_test/inv_chain_pnr/inv_chain_test.sdf \
+    --liberty tests/timing_test/inv_chain_pnr/cells.lib \
+    --clock-period 1000 --timing-summary
 </code></pre>
 <h2 id="reading-violation-reports"><a class="header" href="#reading-violation-reports">Reading Violation Reports</a></h2>
 <h3 id="setup-violation-format"><a class="header" href="#setup-violation-format">Setup Violation Format</a></h3>

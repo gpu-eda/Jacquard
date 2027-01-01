@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["build_netlist_and_aig","load_design","load_design_io_only","resolve_netlist_input","worst_paths"],"struct":["DesignArgs","InputDispatch","LoadedDesign"]};
+window.SIDEBAR_ITEMS = {"constant":["SOURCES_OF_DELAYS"],"fn":["build_netlist_and_aig","load_design","load_design_io_only","resolve_netlist_input","worst_paths"],"struct":["DesignArgs","InputDispatch","LoadedDesign","TimingOptions"]};
