@@ -26,10 +26,10 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
       - #350, committed: the example script in `docs/synthesis-flow.md` keeps assertions and `$display`. Run as written, it gives Icarus's messages and failures.
       - #353, committed: outputs that only follow an input, inverted or not, are in the output VCD. They match Icarus on Metal, on the CPU and with `--xprop`.
         Left to do: a test in CI, a CHANGELOG line, a `cosim` run, `/simplify`, a review and `check.sh`.
-   2. **#349 needs a newer yosys-slang.** The time goes into `read_slang` itself, so a check after it is too late, and it has no option to limit this. 1,024 words take 2 s, 2,048 take
-      12 s, and 4,096 took 13 minutes on a busy machine. `--no-proc` doesn't help. The pin is upstream's `b08e87ca`, about 200 commits old, and later ones skip needless
-      variable updates. Next: time the newest one (`9490321`), built against Homebrew's Yosys 0.72 in the scratchpad's `bigmem/yshead`, on `m1024.sv` to `m8192.sv`, and try the
-      cases in #358 on it. If it's better, rebuild the pinned Yosys with it. If not, the fix belongs upstream. Either way, large arrays that become flops need a limit.
+   2. **#349 needs a newer yosys-slang.** The time goes into `read_slang` itself, so a check after it is too late, and it has no option to limit this. Our pin is upstream's
+      `b08e87ca`, about 200 commits old, and its time grows with the square of the size: 2 s for 1,024 words, 12 s for 2,048, 13 minutes for 4,096 on a busy machine. The
+      newest one (`9490321`), built natively against Homebrew's Yosys 0.72, takes 0.4 s for 8,192. Next: try the cases in #358 on it (`bigmem/yshead` in the scratchpad), then
+      rebuild the pinned Yosys with it in `gpu-eda/yowasp-yosys` and repeat the RTL tests. The array still becomes 8,192 flops, so the limit on memories has to cover those too.
    3. #354, and #346, a late value in the Wishbone trace. Then #358, of which the hang and the lost `%s` text come first, #359, and #362, Rob's idea for skipping edges
       when an assertion has no clock.
    4. Two gaps without an issue. The netlist parser panics on an inversion inside a concatenation, such as `assign b = {a[0], ~a[1]}`
