@@ -26,7 +26,7 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
       Rob's idea for assertions without a clock.
    2. `fix/latch-error`: built-in synthesis refuses latches, naming each. Yosys made them flops with a set and reset, and the new value could be a step late without a
       warning. A netlist that has such flops already, from another tool, isn't checked.
-   3. Several RTL files with include folders (`synth_script` already takes a list).
+   3. `feat/rtl-file-list`: `sim` and `cosim` take a file list (plan in #363). The PR for it deletes the plan.
    4. #349, #350, #353, #354, and #346, a late value in the Wishbone trace. #358 (gaps in yosys-slang, of which the hang and the lost `%s` text come first) and #359.
 2. **The user guide, from the use cases** (#338, #336). Rob agreed: start from the core uses, one page and one CI-tested example each, and every new page deletes those it
    replaces. Fixed list of guide pages checked by `check.sh`, generated reference pages. Finished plans are deleted, decisions are rare, spikes end as a few lines:

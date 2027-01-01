@@ -279,7 +279,8 @@ impl TimingReportArgs {
 
 #[derive(Parser)]
 struct SimArgs {
-    /// Gate-level Verilog path synthesized with AIGPDK, SKY130, or GF180MCU.
+    /// The design: a gate-level netlist (AIGPDK, SKY130 or GF180MCU), an RTL file, or a
+    /// list of RTL files whose name ends in `.f`.
     netlist_verilog: PathBuf,
 
     /// VCD input signal path.
@@ -416,7 +417,8 @@ struct SimArgs {
 
 #[derive(Parser)]
 struct CosimArgs {
-    /// Gate-level Verilog path synthesized with AIGPDK, SKY130, or GF180MCU.
+    /// The design: a gate-level netlist (AIGPDK, SKY130 or GF180MCU), an RTL file, or a
+    /// list of RTL files whose name ends in `.f`.
     netlist_verilog: PathBuf,
 
     /// Testbench configuration JSON file.
