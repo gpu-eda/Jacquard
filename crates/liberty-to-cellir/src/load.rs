@@ -33,7 +33,7 @@ use cell_model_ir::CellModelIr;
 /// (see module docs).
 pub fn generate_descriptor(input: &Path, prefixes: Vec<String>) -> Result<CellModelIr, String> {
     let lib = load_library(input)?;
-    Ok(convert_library(&lib, prefixes).ir)
+    Ok(convert_library(&lib, prefixes)?.ir)
 }
 
 /// Load a Liberty library, transparently merging a split per-cell library if
@@ -117,30 +117,19 @@ fn discover_split_cells(input: &Path, top: &LibertyGroup) -> Result<Vec<LibertyG
     files.sort();
 
     let mut groups = Vec::new();
-    let mut parse_errors = 0usize;
     for path in files {
-        let Ok(src) = std::fs::read_to_string(&path) else {
-            continue;
-        };
+        let src = std::fs::read_to_string(&path)
+            .map_err(|e| format!("reading {}: {e}", path.display()))?;
         // Per-cell `.lib` files in the GF180/SKY130 split layout are bare
         // `cell(...) { .. }` groups (often preceded by a license comment)
         // with no enclosing `library(..)` — they are meant to be `include`d
         // inside the top-level library. The `library`-rooted parser rejects
         // them as-is, so try a bare parse first and fall back to wrapping the
         // content in a synthetic library.
-        let parsed = liberty_parse::parse(&src)
-            .or_else(|_| liberty_parse::parse(&format!("library(_split) {{\n{src}\n}}\n")));
-        match parsed {
-            Ok(cell_lib) => {
-                for g in cell_lib.groups_of_type("cell") {
-                    groups.push(g.clone());
-                }
-            }
-            Err(_) => parse_errors += 1,
-        }
-    }
-    if parse_errors > 0 {
-        eprintln!("split-library: {parse_errors} per-cell .lib files failed to parse");
+        let cell_lib = liberty_parse::parse(&src)
+            .or_else(|_| liberty_parse::parse(&format!("library(_split) {{\n{src}\n}}\n")))
+            .map_err(|e| format!("parsing {}: {e}", path.display()))?;
+        groups.extend(cell_lib.groups_of_type("cell").cloned());
     }
     Ok(groups)
 }
@@ -186,19 +175,6 @@ pub fn load_json_library(header: &Path) -> Result<LibertyGroup, String> {
     let mut lib = liberty_parse::json::parse_group(&content, "library", vec![lib_name.clone()])
         .map_err(|e| format!("parsing {}: {e}", header.display()))?;
 
-    // SKY130's `.lib.json` headers omit the library-level `time_unit`. The
-    // Liberty standard default is `1ns` (and SKY130's native unit is `1ns`),
-    // but the converter's `ps_per_time_unit(None)` falls back to `1ps`, which
-    // would mis-scale every L4 delay by 1000x. Restore the dropped default so
-    // L4 timing is emitted in true picoseconds (a dff setup of `0.0508` ns
-    // becomes 50.8 ps, not 0.05 ps).
-    if lib.attr("time_unit").is_none() {
-        lib.attributes.push(liberty_parse::Attribute {
-            name: "time_unit".to_string(),
-            values: vec![liberty_parse::Value::String("1ns".to_string())],
-        });
-    }
-
     // Corner suffix = the trailing `__<corner>` run of the library name, e.g.
     // `sky130_fd_sc_hd__tt_025C_1v80` ⇒ `__tt_025C_1v80`.
     let corner_suffix = lib_name
@@ -219,26 +195,19 @@ pub fn load_json_library(header: &Path) -> Result<LibertyGroup, String> {
     files.sort();
 
     let mut cells = Vec::new();
-    let mut parse_errors = 0usize;
     for path in &files {
         let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         // Cell name = filename minus the `__<corner>.lib.json` suffix.
         let Some(cell_name) = file_name.strip_suffix(&want_suffix) else {
             continue;
         };
-        let Ok(src) = std::fs::read_to_string(path) else {
-            parse_errors += 1;
-            continue;
-        };
-        match liberty_parse::json::parse_group(&src, "cell", vec![cell_name.to_string()]) {
-            Ok(cell) => cells.push(cell),
-            Err(_) => parse_errors += 1,
-        }
+        let src = std::fs::read_to_string(path)
+            .map_err(|e| format!("reading {}: {e}", path.display()))?;
+        let cell = liberty_parse::json::parse_group(&src, "cell", vec![cell_name.to_string()])
+            .map_err(|e| format!("parsing {}: {e}", path.display()))?;
+        cells.push(cell);
     }
 
-    if parse_errors > 0 {
-        eprintln!("sky130 .lib.json: {parse_errors} per-cell files failed to parse");
-    }
     if cells.is_empty() {
         eprintln!(
             "warning: no per-cell .lib.json files matching `*{want_suffix}` found under {}; \

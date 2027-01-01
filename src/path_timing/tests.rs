@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::aigpdk::AIGPDKLeafPins;
-use crate::liberty_parser::{PinTiming, TimingArc as LibraryArc};
 use crate::sky130::SKY130LeafPins;
-use cell_model_ir::ArcSense; // rather than the timing IR's
+use cell_model_ir::{ArcSense, ClockEdge}; // rather than the timing IR's
 use timing_ir::*;
 
 /// Give each distinct pair of flop input and enable a state bit, as the script
@@ -23,47 +22,41 @@ pub(super) fn flop<'a>(timing: &'a PathTiming, name: &str) -> &'a FlopTiming {
 
 /// Setup 100 ps, hold 500 ps, clock-to-Q 200 to 300 ps, buffers 800 to 1000 ps.
 pub(super) fn test_library() -> TimingLibrary {
-    let delay = |from: &str, kind: Option<&str>, rise, fall| LibraryArc {
+    let arc = |from: &str, kind, rise, fall| LibraryArc {
         related_pin: from.to_string(),
-        timing_type: kind.map(String::from),
-        cell_rise_ps: Some(rise),
-        cell_fall_ps: Some(fall),
-        ..Default::default()
+        kind,
+        rise_ps: Some(rise),
+        fall_ps: Some(fall),
+        sense: ArcSense::Either,
     };
-    let check = |kind: &str, ps| LibraryArc {
-        related_pin: "CLK".to_string(),
-        timing_type: Some(kind.to_string()),
-        rise_constraint_ps: Some(ps),
-        fall_constraint_ps: Some(ps),
-        ..Default::default()
-    };
+    let delay = |from, kind, rise, fall| arc(from, ArcKind::Delay(kind), rise, fall);
+    let check = |kind, ps| arc("CLK", ArcKind::Constraint(kind, ClockEdge::Rising), ps, ps);
     let cell = |pins: Vec<(&str, Vec<LibraryArc>)>| CellTiming {
         pins: pins
             .into_iter()
-            .map(|(name, timing_arcs)| {
-                let pin = PinTiming {
-                    name: name.to_string(),
-                    timing_arcs,
-                    ..Default::default()
-                };
-                (name.to_string(), pin)
-            })
+            .map(|(name, arcs)| (name.to_string(), arcs))
             .collect(),
         ..Default::default()
     };
     let mut library = TimingLibrary::default();
     library.cells.insert(
         "BUF".to_string(),
-        cell(vec![("Y", vec![delay("A", None, 1000, 800)])]),
+        cell(vec![(
+            "Y",
+            vec![delay("A", DelayKind::Combinational, 1000, 800)],
+        )]),
     );
     library.cells.insert(
         "DFF".to_string(),
         cell(vec![
             (
                 "D",
-                vec![check("setup_rising", 100), check("hold_rising", 500)],
+                vec![
+                    check(ConstraintKind::Setup, 100),
+                    check(ConstraintKind::Hold, 500),
+                ],
             ),
-            ("Q", vec![delay("CLK", Some("rising_edge"), 300, 200)]),
+            ("Q", vec![delay("CLK", DelayKind::ClockToOutput, 300, 200)]),
         ]),
     );
     library
@@ -75,7 +68,7 @@ pub(super) fn test_library() -> TimingLibrary {
 fn chain_timing(gate: &str, senses: &[ArcSense], depth: usize) -> FlopTiming {
     let mut library = test_library();
     let mut cell = library.cells["BUF"].clone();
-    let arcs = &mut cell.pins.get_mut("Y").unwrap().timing_arcs;
+    let arcs = cell.pins.get_mut("Y").unwrap();
     let arc = arcs[0].clone();
     *arcs = senses
         .iter()
@@ -85,8 +78,8 @@ fn chain_timing(gate: &str, senses: &[ArcSense], depth: usize) -> FlopTiming {
         })
         .collect();
     library.cells.insert(gate.to_string(), cell);
-    let checks = &mut library.cells["DFF"].pins["D"].timing_arcs;
-    checks[0].fall_constraint_ps = Some(400);
+    let checks = &mut library.cells["DFF"].pins["D"];
+    checks[0].fall_ps = Some(400);
 
     let mut source = "module top(clk, d, o);
   input clk, d;
@@ -298,12 +291,36 @@ endmodule
     let aig = AIG::from_netlistdb(&netlistdb);
     let mut library = test_library();
     let gate = library.cells.get_mut("BUF").unwrap();
-    gate.pins.get_mut("Y").unwrap().timing_arcs.clear();
+    gate.pins.get_mut("Y").unwrap().clear();
     let timing = StaticTiming::from_library(&aig, &netlistdb, &place_flops(&aig), &library, 25_000)
         .into_path_timing();
     let capture = flop(&timing, "capture");
     assert_eq!(capture.setup.unwrap().arrival_ps, 300);
     assert_eq!(capture.hold.unwrap().arrival_ps, 200);
+}
+
+/// Liberty allows several pins in one `related_pin`, for checks as well as delays.
+#[test]
+fn a_check_against_several_pins_counts_for_each() {
+    let source = "module top(clk, d, o);
+  input clk, d;
+  output o;
+  wire q;
+  DFF launch (.CLK(clk), .D(d), .Q(q));
+  DFF capture (.CLK(clk), .D(q), .Q(o));
+endmodule
+";
+    let netlistdb = NetlistDB::from_sverilog_source(source, None, &AIGPDKLeafPins()).unwrap();
+    let aig = AIG::from_netlistdb(&netlistdb);
+    let mut library = test_library();
+    for check in &mut library.cells["DFF"].pins["D"] {
+        check.related_pin = "GATE CLK".to_string();
+    }
+    let timing = StaticTiming::from_library(&aig, &netlistdb, &place_flops(&aig), &library, 25_000)
+        .into_path_timing();
+    let capture = flop(&timing, "capture");
+    assert_eq!(capture.setup.unwrap().constraint_ps, 100);
+    assert_eq!(capture.hold.unwrap().constraint_ps, 500);
 }
 
 #[test]

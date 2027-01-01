@@ -145,7 +145,7 @@ fn sky130_lib_json_assembles_a_real_descriptor() {
     assert!(dff.sequential.is_some(), "dfxtp_1 has L3 sequential");
     assert!(dff.timing.is_some(), "dfxtp_1 has L4 timing");
 
-    // L4 timing scaled to true picoseconds via the restored `1ns` time_unit:
+    // L4 timing scaled to true picoseconds by Liberty's default `time_unit`, 1 ns:
     // the CLK->Q delay is in the tens-to-hundreds of ps, not sub-ps.
     let t = dff.timing.as_ref().unwrap();
     let clk_q = t

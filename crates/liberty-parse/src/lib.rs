@@ -27,6 +27,7 @@
 //!   comma/space-separated value lists.
 
 pub mod json;
+pub mod timing;
 
 /// A single Liberty attribute: `name : value ... ;`.
 #[derive(Debug, Clone, PartialEq)]
@@ -159,18 +160,34 @@ impl LibertyGroup {
     pub fn first_name(&self) -> Option<&str> {
         self.names.first().map(String::as_str)
     }
+
+    /// The first value of a timing table, such as `cell_rise (t) { values ("0.1, 0.2"); }`, in the
+    /// library's time unit. `None` if the table is empty.
+    pub fn first_table_value(&self) -> Result<Option<f64>, String> {
+        let first = self.attr("values").and_then(Attribute::first_string);
+        let separator = |c: char| c.is_whitespace() || [',', '"', '\\'].contains(&c);
+        let Some(token) = first.and_then(|v| v.split(separator).find(|t| !t.is_empty())) else {
+            return Ok(None);
+        };
+        match token.parse::<f64>() {
+            Ok(value) if value.is_finite() => Ok(Some(value)),
+            _ => Err(format!(
+                "{} has {token}, which isn't a number",
+                self.group_type
+            )),
+        }
+    }
 }
 
 /// Parse Liberty `content` into its root `library` group.
 ///
-/// Returns `Err` only on *structural* failure (no `library` keyword, an
-/// unbalanced brace at top level). Constructs the parser does not model
-/// are skipped, not rejected.
+/// Returns `Err` only on *structural* failure: no `library` keyword, a file that
+/// ends inside a group, or one that goes on after the library. Constructs the
+/// parser does not model are skipped, not rejected.
 ///
 /// Assumes a single top-level `library(..) { .. }` group (the case for every
-/// PDK Jacquard consumes). A file containing multiple `library` blocks — rare,
-/// e.g. some split-corner vendor bundles — would need this relaxed to return a
-/// list; not supported today.
+/// PDK Jacquard consumes). A file with several — rare, e.g. some split-corner
+/// vendor bundles — is an error.
 pub fn parse(content: &str) -> Result<LibertyGroup, String> {
     let mut parser = Parser::new(content);
     parser.parse_root()
@@ -272,6 +289,24 @@ impl<'a> Parser<'a> {
         self.content[start..self.pos].to_string()
     }
 
+    /// Whether an unquoted number starts here.
+    fn at_number(&self) -> bool {
+        let rest = &self.content.as_bytes()[self.pos..];
+        let digits = rest.strip_prefix(b"-").or(rest.strip_prefix(b"+"));
+        let digits = digits.unwrap_or(rest);
+        let digits = digits.strip_prefix(b".").unwrap_or(digits);
+        digits.first().is_some_and(u8::is_ascii_digit)
+    }
+
+    /// Read a number such as `-1.5e-3`, with any letters that follow it.
+    fn read_number(&mut self) -> String {
+        let rest = &self.content[self.pos..];
+        let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && !"_.+-".contains(c));
+        let number = &rest[..end.unwrap_or(rest.len())];
+        self.pos += number.len();
+        number.to_string()
+    }
+
     fn read_string(&mut self) -> Result<String, String> {
         self.skip_whitespace();
         if self.peek_byte() != Some(b'"') {
@@ -344,7 +379,19 @@ impl<'a> Parser<'a> {
         if keyword != "library" {
             return Err(format!("Expected 'library', found '{}'", keyword));
         }
-        self.parse_group_body(keyword)
+        let library = self.parse_group_body(keyword)?;
+        while self.peek_char() == Some(';') {
+            self.pos += 1;
+        }
+        if self.peek_byte().is_some() {
+            let line = self.content.as_bytes()[..self.pos].iter();
+            let line = line.filter(|&&b| b == b'\n').count() + 1;
+            return Err(format!(
+                "the library ends before line {line}, but the file goes on. It may have a \
+                 closing brace too many"
+            ));
+        }
+        Ok(library)
     }
 
     /// Read the header `( names... )` then the `{ ... }` body for a group
@@ -382,6 +429,11 @@ impl<'a> Parser<'a> {
                 }
                 Some(',') => {
                     self.expect_char(',')?;
+                }
+                _ if self.at_number() => {
+                    let number = self.read_number();
+                    names.push(number.clone());
+                    values.push(Self::classify_value(number, false));
                 }
                 _ => {
                     let mut name = self.read_identifier();
@@ -484,10 +536,13 @@ impl<'a> Parser<'a> {
     /// already consumed.
     fn parse_block_into(&mut self, group: &mut LibertyGroup) -> Result<(), String> {
         while self.peek_char() != Some('}') {
-            if self.peek_char().is_none() {
-                break;
+            if self.peek_byte().is_none() {
+                return Err(format!(
+                    "the file ends inside {} ({}), so it's incomplete",
+                    group.group_type,
+                    group.names.join(", ")
+                ));
             }
-            self.skip_whitespace();
             let keyword = self.read_identifier();
             if keyword.is_empty() {
                 self.pos += 1;
@@ -495,10 +550,7 @@ impl<'a> Parser<'a> {
             }
             self.parse_statement(keyword, group)?;
         }
-        if self.peek_char() == Some('}') {
-            self.expect_char('}')?;
-        }
-        Ok(())
+        self.expect_char('}')
     }
 
     /// Read a `:`-introduced value list: one or more comma-separated
@@ -523,9 +575,95 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// The picoseconds in a library's `time_unit`, which is 1 ns if it has none.
+pub fn ps_per_time_unit(library: &LibertyGroup) -> Result<f64, String> {
+    let Some(unit) = library.attr("time_unit") else {
+        return Ok(1.0e3);
+    };
+    let unit = unit.first_string().unwrap_or("").trim().trim_matches('"');
+    let unreadable = || format!("time_unit {unit:?} isn't a time");
+    // Split into a leading numeric scale and a unit suffix (e.g. `10ps`).
+    let split = unit.find(|c: char| c.is_alphabetic());
+    let (scale, suffix) = unit.split_at(split.unwrap_or(unit.len()));
+    let scale: f64 = match scale.trim() {
+        "" => 1.0,
+        number => number.parse().map_err(|_| unreadable())?,
+    };
+    let unit_ps = match suffix.trim().to_lowercase().as_str() {
+        "s" => 1.0e12,
+        "ms" => 1.0e9,
+        "us" => 1.0e6,
+        "ns" => 1.0e3,
+        "ps" => 1.0,
+        "fs" => 1.0e-3,
+        _ => return Err(unreadable()),
+    };
+    if scale > 0.0 && scale.is_finite() {
+        Ok(scale * unit_ps)
+    } else {
+        Err(unreadable())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ps_scaling() {
+        let scale = |attribute: &str| {
+            ps_per_time_unit(&root(&format!(
+                "library(t) {{ {attribute} cell(c) {{ }} }}"
+            )))
+        };
+        assert_eq!(scale(r#"time_unit : "1ns";"#), Ok(1000.0));
+        assert_eq!(scale("time_unit : 1ps ;"), Ok(1.0));
+        assert_eq!(scale(r#"time_unit : "10ps";"#), Ok(10.0));
+        assert_eq!(scale("time_unit : ns;"), Ok(1000.0));
+        assert_eq!(scale(""), Ok(1000.0), "Liberty's default");
+        for unreadable in ["1xs", "1", "one ns", "0ns", "-1ns", ""] {
+            let scale = scale(&format!("time_unit : \"{unreadable}\";"));
+            assert!(scale.is_err(), "{unreadable}: {scale:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_ends_inside_a_group_is_an_error() {
+        let whole = r#"library(t) { cell(c) { pin(Y) { timing() { cell_rise(x) { values("0.1, 0.2"); } } } } }"#;
+        assert!(parse(whole).is_ok());
+        for end in 0..whole.len() {
+            assert!(parse(&whole[..end]).is_err(), "{}", &whole[..end]);
+        }
+        let why = parse("library(t) { cell(c) { ").unwrap_err();
+        assert!(why.contains("ends inside cell (c)"), "{why}");
+    }
+
+    #[test]
+    fn a_closing_brace_too_many_is_an_error() {
+        assert!(parse("library(t) { cell(c) { } } ; // end\n").is_ok());
+        let why = parse("library(t) {\ncell(c) { } }\ncell(d) { } }").unwrap_err();
+        assert!(why.contains("line 3"), "{why}");
+    }
+
+    #[test]
+    fn first_table_value_reads_a_number_or_fails() {
+        let value = |values: &str| {
+            let lib = root(&format!("library(t) {{ cell_rise(x) {{ {values} }} }}"));
+            lib.groups[0].first_table_value()
+        };
+        assert_eq!(value(r#"values ("0.1, 0.2", "0.3, 0.4");"#), Ok(Some(0.1)));
+        assert_eq!(
+            value("values ( \\\n \" 0.1 0.2\", \\\n \"0.3\");"),
+            Ok(Some(0.1))
+        );
+        assert_eq!(value("values (-1.5e-3);"), Ok(Some(-0.0015)));
+        assert_eq!(value("values (.5, 2);"), Ok(Some(0.5)));
+        assert_eq!(value(r#"values ("");"#), Ok(None));
+        assert_eq!(value(""), Ok(None));
+        for bad in ["0.1x", "table", "nan", "1.2.3"] {
+            assert!(value(&format!("values (\"{bad}, 1\");")).is_err(), "{bad}");
+        }
+    }
 
     fn root(content: &str) -> LibertyGroup {
         parse(content).expect("parse failed")

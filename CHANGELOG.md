@@ -148,7 +148,10 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 - **An SDF of another design stops the run.** `--sdf` and `opensta-to-ir` used the library's delays and said nothing. If the SDF fits only in part, the log
   now has OpenSTA's warnings and how many delays it gave. If OpenSTA fails, the error shows why.
 - **`--sdf` finds the top module in the netlist.** It used the file's name, so without `--top-module` most conversions failed, and all from RTL.
-- **A `--liberty` file that isn't used gives a warning.** A library with a cell-model descriptor, such as SKY130, takes its delays from that.
+- **`--liberty` overrides the built-in cell data.** For SKY130, GF180MCU and SG13G2 it was ignored, so those runs now give other numbers. Cells that the file
+  lacks still use the built-in data, with a warning that names them.
+- **`--liberty` uses the file's time unit.** It took every value as picoseconds, so a library in nanoseconds, as most are, gave delays near 0.
+- **A damaged `--liberty` file stops the run.** A file that was cut short gave the cells before the cut, and a value that isn't a number became 0 ps.
 - **`cosim --gpu-profile` refuses `--output-vcd`,** which it never wrote.
 - **`dump-paths` reads the timing file.** It ignored `--timing-ir` and `--sdf`, and used library delays instead. It now has the same slacks as
   `sim`'s timing reports, lists every cell and wire on the worst setup and hold paths, and has a `--json` option. The text it prints is different.

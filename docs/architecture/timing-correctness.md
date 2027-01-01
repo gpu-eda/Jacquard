@@ -70,9 +70,11 @@ library's generated **cell-model IR** descriptor, which also carries each
 cell's logic and sequential classification, with the simulation corner picked
 explicitly via `--corner` rather than read from the netlist or SDF. The bundled
 PDKs ship descriptors built in; `--cell-descriptor` supplies one for another
-library. A runtime `.lib` parse (`liberty_parser::TimingLibrary`) remains only
-behind `--liberty`, for libraries without a descriptor.
-[Decision 0019](decisions/0019-cell-model-ir.md).
+library. `--liberty` overrides the descriptor's timing with a `.lib` file read
+at run time. Cells that the file lacks keep the descriptor's, with a warning
+(`liberty_parser::resolve_timing_library`).
+[Decision 0019](decisions/0019-cell-model-ir.md),
+[Decision 0040](decisions/0040-a-given-liberty-file-comes-first.md).
 
 `--corner` picks the corner of both. A cell that the timing file lacks takes the library's corner of the same name, or the
 library's default with a warning. `sim`, `cosim` and `dump-paths` share one set of timing options (`TimingOptions` in

@@ -15,48 +15,18 @@
 //!
 //! Liberty values are in the library's `time_unit` (GF180 / SKY130 use
 //! `1ns`); the IR carries true **picoseconds** as `f64`, so this module scales
-//! by the `time_unit` factor and keeps full `f64` precision. (The legacy
-//! runtime `liberty_parser::TimingLibrary` ignored `time_unit` and rounded to
-//! integer ps — carrying scaled `f64` ps here is strictly more faithful, which
-//! the C2.3 consumer rewrite will consume directly.)
+//! by the `time_unit` factor and keeps full `f64` precision.
 //!
 //! ## Scalar extraction
 //!
 //! Real `.lib` timing tables are 2-D `cell_rise (template) { values(...) }`
-//! LUTs. The schema's `TimingValue` is a single representative scalar, so this
-//! module takes the first table entry — matching what
-//! `liberty_parser::extract_scalar_ps` consumes today.
+//! LUTs. The schema's `TimingValue` is a single representative scalar, so only
+//! the first table entry counts. [`liberty_parse::timing`] reads it, as it does
+//! for Jacquard's `--liberty` files.
 
-use cell_model_ir::{
-    ArcSense, CellTiming, ClockEdge, ConstraintArc, ConstraintKind, Corner, DelayArc, DelayKind,
-    TimingValue,
-};
+use cell_model_ir::{ArcKind, CellTiming, ConstraintArc, Corner, DelayArc, TimingValue};
+use liberty_parse::timing::pin_arcs;
 use liberty_parse::LibertyGroup;
-
-/// Picoseconds-per-`time_unit` for the named Liberty time unit. Defaults to
-/// `1.0` (assume the value is already ps) for an unrecognised / absent unit.
-pub fn ps_per_time_unit(time_unit: Option<&str>) -> f64 {
-    let Some(u) = time_unit else { return 1.0 };
-    let u = u.trim().trim_matches('"').to_lowercase();
-    // Split into a leading numeric scale and a unit suffix (e.g. `10ps`).
-    let split = u.find(|c: char| c.is_alphabetic()).unwrap_or(u.len());
-    let (num, suffix) = u.split_at(split);
-    let scale: f64 = if num.trim().is_empty() {
-        1.0
-    } else {
-        num.trim().parse().unwrap_or(1.0)
-    };
-    let unit_ps = match suffix.trim() {
-        "s" => 1.0e12,
-        "ms" => 1.0e9,
-        "us" => 1.0e6,
-        "ns" => 1.0e3,
-        "ps" => 1.0,
-        "fs" => 1.0e-3,
-        _ => 1.0,
-    };
-    scale * unit_ps
-}
 
 /// Derive a single [`Corner`] from a Liberty library name such as
 /// `gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00` (or a SKY130
@@ -212,65 +182,13 @@ fn parse_voltage(tok: &str) -> Option<f32> {
     replaced.parse().ok()
 }
 
-/// Extract the first scalar value (in the library's native unit) from a timing
-/// table group such as `cell_rise (tmpl) { values("1.0, 2.0", ...) }`.
-fn first_table_value(table: &LibertyGroup) -> Option<f64> {
-    let values = table.attr("values")?;
-    let first = values.first_string()?;
-    let token = first
-        .trim_start()
-        .trim_start_matches('"')
-        .split([',', '"', ')', ' ', '\n', '\\'])
-        .find(|s| !s.trim().is_empty())?
-        .trim();
-    token.parse::<f64>().ok()
-}
-
-/// Build a single-corner [`TimingValue`] (min = typ = max) for a table, scaled
-/// to ps. `None` if the table carries no readable scalar.
-fn timing_value(table: &LibertyGroup, corner_index: u32, ps_scale: f64) -> Option<TimingValue> {
-    let v = first_table_value(table)? * ps_scale;
-    Some(TimingValue {
-        corner_index,
-        min: v,
-        typ: v,
-        max: v,
-    })
-}
-
-/// Classify a Liberty `timing_type` string into a constraint kind + edge, if it
-/// is a constraint arc (setup/hold/recovery/removal).
-fn constraint_kind(timing_type: &str) -> Option<(ConstraintKind, ClockEdge)> {
-    let (kind, edge) = match timing_type {
-        "setup_rising" => (ConstraintKind::Setup, ClockEdge::Rising),
-        "setup_falling" => (ConstraintKind::Setup, ClockEdge::Falling),
-        "hold_rising" => (ConstraintKind::Hold, ClockEdge::Rising),
-        "hold_falling" => (ConstraintKind::Hold, ClockEdge::Falling),
-        "recovery_rising" => (ConstraintKind::Recovery, ClockEdge::Rising),
-        "recovery_falling" => (ConstraintKind::Recovery, ClockEdge::Falling),
-        "removal_rising" => (ConstraintKind::Removal, ClockEdge::Rising),
-        "removal_falling" => (ConstraintKind::Removal, ClockEdge::Falling),
-        _ => return None,
-    };
-    Some((kind, edge))
-}
-
-/// Whether a `timing_type` denotes a sequential (edge / async-control) delay
-/// arc as opposed to a combinational one.
-fn is_sequential_delay(timing_type: Option<&str>) -> bool {
-    matches!(
-        timing_type,
-        Some("rising_edge") | Some("falling_edge") | Some("clear") | Some("preset")
-    )
-}
-
 /// Build the L4 [`CellTiming`] for one cell at `corner_index`. Returns `None`
-/// if the cell carries no readable timing arcs.
+/// if the cell carries no timing arcs, and an error if it has a value that isn't a number.
 pub fn build_cell_timing(
     cell: &LibertyGroup,
     corner_index: u32,
     ps_scale: f64,
-) -> Option<CellTiming> {
+) -> Result<Option<CellTiming>, String> {
     let mut delays: Vec<DelayArc> = Vec::new();
     let mut constraints: Vec<ConstraintArc> = Vec::new();
 
@@ -278,108 +196,52 @@ pub fn build_cell_timing(
         let Some(pin_name) = pin.first_name() else {
             continue;
         };
-        let direction = pin
-            .attr("direction")
-            .and_then(|a| a.first_string())
-            .map(|d| d.trim_matches('"').to_string())
-            .unwrap_or_default();
-
-        for timing in pin.groups_of_type("timing") {
-            let related = timing
-                .attr("related_pin")
-                .and_then(|a| a.first_string())
-                .map(|s| s.trim_matches('"').to_string());
-            let timing_type = timing
-                .attr("timing_type")
-                .and_then(|a| a.first_string())
-                .map(|s| s.trim_matches('"').to_string());
-
-            let Some(related_pin) = related else { continue };
-
-            // Constraint arc (setup/hold/recovery/removal) on an input/data pin.
-            if let Some(tt) = timing_type.as_deref() {
-                if let Some((kind, edge)) = constraint_kind(tt) {
-                    let rise = collect(timing, "rise_constraint", corner_index, ps_scale);
-                    let fall = collect(timing, "fall_constraint", corner_index, ps_scale);
-                    if !rise.is_empty() || !fall.is_empty() {
-                        constraints.push(ConstraintArc {
-                            data_pin: pin_name.to_string(),
-                            related_pin,
-                            kind,
-                            edge,
-                            rise,
-                            fall,
-                        });
-                    }
-                    continue;
-                }
-            }
-
-            // Delay arc — only meaningful for output pins (input pins carry
-            // constraints, not delays). Skip width/period checks (no
-            // cell_rise/cell_fall).
-            if direction != "output" {
-                continue;
-            }
-            let rise = collect(timing, "cell_rise", corner_index, ps_scale);
-            let fall = collect(timing, "cell_fall", corner_index, ps_scale);
-            if rise.is_empty() && fall.is_empty() {
-                continue;
-            }
-            let kind = if is_sequential_delay(timing_type.as_deref()) {
-                DelayKind::ClockToOutput
-            } else {
-                DelayKind::Combinational
+        for arc in pin_arcs(pin, ps_scale)? {
+            let value = |ps: Option<f64>| -> Vec<TimingValue> {
+                let value = |v| TimingValue {
+                    corner_index,
+                    min: v,
+                    typ: v,
+                    max: v,
+                };
+                ps.map(value).into_iter().collect()
             };
-            let sense = timing.attr("timing_sense").and_then(|a| a.first_string());
-            delays.push(DelayArc {
-                from_pin: related_pin,
-                to_pin: pin_name.to_string(),
-                kind,
-                rise,
-                fall,
-                sense: ArcSense::from_liberty(sense, timing_type.as_deref()),
-            });
+            let (rise, fall) = (value(arc.rise_ps), value(arc.fall_ps));
+            match arc.kind {
+                ArcKind::Constraint(kind, edge) => constraints.push(ConstraintArc {
+                    data_pin: pin_name.to_string(),
+                    related_pin: arc.related_pin.to_string(),
+                    kind,
+                    edge,
+                    rise,
+                    fall,
+                }),
+                ArcKind::Delay(kind) => delays.push(DelayArc {
+                    from_pin: arc.related_pin.to_string(),
+                    to_pin: pin_name.to_string(),
+                    kind,
+                    rise,
+                    fall,
+                    sense: arc.sense,
+                }),
+            }
         }
     }
 
     if delays.is_empty() && constraints.is_empty() {
-        return None;
+        return Ok(None);
     }
-    Some(CellTiming {
+    Ok(Some(CellTiming {
         delays,
         constraints,
         sram: None,
-    })
-}
-
-/// Collect a single-corner `TimingValue` for the named child table, returned as
-/// a one-element vec (or empty if absent).
-fn collect(
-    timing: &LibertyGroup,
-    table_type: &str,
-    corner_index: u32,
-    ps_scale: f64,
-) -> Vec<TimingValue> {
-    timing
-        .group_of_type(table_type)
-        .and_then(|t| timing_value(t, corner_index, ps_scale))
-        .into_iter()
-        .collect()
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn ps_scaling() {
-        assert_eq!(ps_per_time_unit(Some("1ns")), 1000.0);
-        assert_eq!(ps_per_time_unit(Some("1ps")), 1.0);
-        assert_eq!(ps_per_time_unit(Some("10ps")), 10.0);
-        assert_eq!(ps_per_time_unit(Some("\"1ns\"")), 1000.0);
-        assert_eq!(ps_per_time_unit(None), 1.0);
-    }
+    use cell_model_ir::{ArcSense, ClockEdge, ConstraintKind, DelayKind};
 
     #[test]
     fn corner_parse_gf180() {
@@ -538,7 +400,7 @@ mod tests {
         }
         "#;
         let cell = parse_cell(src);
-        let t = build_cell_timing(&cell, 0, 1000.0).unwrap();
+        let t = build_cell_timing(&cell, 0, 1000.0).unwrap().unwrap();
         assert_eq!(t.delays.len(), 1);
         let arc = &t.delays[0];
         assert_eq!(arc.from_pin, "A");
@@ -582,7 +444,7 @@ mod tests {
         }
         "#;
         let cell = parse_cell(src);
-        let t = build_cell_timing(&cell, 0, 1000.0).unwrap();
+        let t = build_cell_timing(&cell, 0, 1000.0).unwrap().unwrap();
         // setup + hold constraints on D.
         assert_eq!(t.constraints.len(), 2);
         let setup = t
@@ -624,6 +486,6 @@ mod tests {
         "#;
         let cell = parse_cell(src);
         // No setup/hold/delay → no timing.
-        assert!(build_cell_timing(&cell, 0, 1000.0).is_none());
+        assert_eq!(build_cell_timing(&cell, 0, 1000.0), Ok(None));
     }
 }

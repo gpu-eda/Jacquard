@@ -539,9 +539,9 @@ fn a_real_violation_is_never_ruled_out() {
         // A buffer's times to rise and fall.
         let (rise, fall) = *[(1000, 800), (300, 1500)].choose(&mut rng).unwrap();
         let mut library = test_library();
-        let arcs = &mut library.cells["BUF"].pins.get_mut("Y").unwrap().timing_arcs;
-        arcs[0].cell_rise_ps = Some(rise);
-        arcs[0].cell_fall_ps = Some(fall);
+        let arcs = library.cells["BUF"].pins.get_mut("Y").unwrap();
+        arcs[0].rise_ps = Some(rise);
+        arcs[0].fall_ps = Some(fall);
         arcs[0].sense = ArcSense::Positive;
         let buffer = (rise as i64, fall as i64);
         let netlistdb =

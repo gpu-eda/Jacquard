@@ -1618,6 +1618,7 @@ checksum = "68ab91017fe16c622486840e4c83c9a37afeff978bd239b5293d61ece587de66"
 name = "liberty-parse"
 version = "0.3.0"
 dependencies = [
+ "cell-model-ir",
  "serde_json",
 ]
 

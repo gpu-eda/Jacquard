@@ -67,7 +67,7 @@ fn main() -> ExitCode {
 fn run(cli: &Cli) -> Result<(), String> {
     let lib = load_library(&cli.input)?;
 
-    let conv = convert_library(&lib, cli.prefix.clone());
+    let conv = convert_library(&lib, cli.prefix.clone())?;
     let seq_notes = conv.seq_notes;
     let ir = conv.ir;
 

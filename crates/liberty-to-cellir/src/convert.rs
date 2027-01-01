@@ -59,8 +59,9 @@ pub struct Conversion {
 /// Convert a parsed `library(...)` group into a [`CellModelIr`].
 ///
 /// `prefixes` is the D8 selection prefix set; if empty it is derived from the
-/// common cell-name prefix (see [`derive_prefix`]).
-pub fn convert_library(lib: &LibertyGroup, prefixes: Vec<String>) -> Conversion {
+/// common cell-name prefix (see [`derive_prefix`]). Fails on a time unit or a
+/// timing value that can't be read.
+pub fn convert_library(lib: &LibertyGroup, prefixes: Vec<String>) -> Result<Conversion, String> {
     assert_eq!(lib.group_type, "library", "expected a `library` group");
     let name = lib.first_name().unwrap_or("unnamed").to_string();
 
@@ -70,8 +71,7 @@ pub fn convert_library(lib: &LibertyGroup, prefixes: Vec<String>) -> Conversion 
     // library's `time_unit`. For a single-corner input `.lib` this is a
     // one-entry corner set; a logic-only lib (no PVT, no recognisable corner
     // name) emits no L4 timing.
-    let time_unit = lib.attr("time_unit").and_then(|a| a.first_string());
-    let ps_scale = timing::ps_per_time_unit(time_unit);
+    let ps_scale = liberty_parse::ps_per_time_unit(lib)?;
     let corner = timing::corner_from_library(lib);
     let corner_index = corner.as_ref().map(|_| 0u32);
 
@@ -80,7 +80,7 @@ pub fn convert_library(lib: &LibertyGroup, prefixes: Vec<String>) -> Conversion 
     let mut seq_notes = Vec::new();
 
     for cell_grp in lib.groups_of_type("cell") {
-        let (model, mut cnotes, mut snotes) = convert_cell(cell_grp, corner_index, ps_scale);
+        let (model, mut cnotes, mut snotes) = convert_cell(cell_grp, corner_index, ps_scale)?;
         notes.append(&mut cnotes);
         seq_notes.append(&mut snotes);
         cells.push(model);
@@ -98,11 +98,11 @@ pub fn convert_library(lib: &LibertyGroup, prefixes: Vec<String>) -> Conversion 
         ir.corners = vec![c];
     }
     ir.cells = cells;
-    Conversion {
+    Ok(Conversion {
         ir,
         notes,
         seq_notes,
-    }
+    })
 }
 
 /// Read pin directions, returning `(pins, ordered_input_pin_names)`.
@@ -139,7 +139,7 @@ fn convert_cell(
     cell: &LibertyGroup,
     corner_index: Option<u32>,
     ps_scale: f64,
-) -> (CellModel, Vec<ConvertNote>, Vec<SeqNote>) {
+) -> Result<(CellModel, Vec<ConvertNote>, Vec<SeqNote>), String> {
     let cell_type = cell.first_name().unwrap_or("unnamed").to_string();
     let (pins, input_pins) = read_pins(cell);
     let mut notes = Vec::new();
@@ -161,7 +161,11 @@ fn convert_cell(
     let seq = sequential::build(cell, &cell_type, &input_pins, has_logic);
 
     // L4: per-cell timing, keyed by the single derived corner.
-    let cell_timing = corner_index.and_then(|ci| timing::build_cell_timing(cell, ci, ps_scale));
+    let cell_timing = match corner_index {
+        Some(corner) => timing::build_cell_timing(cell, corner, ps_scale)
+            .map_err(|e| format!("cell {cell_type}, {e}"))?,
+        None => None,
+    };
 
     // A sequential cell carries its data path in `sequential.next_state`, so
     // `logic` is None; a combinational/physical cell carries `logic`.
@@ -171,7 +175,7 @@ fn convert_cell(
         (comb_logic, None)
     };
 
-    (
+    Ok((
         CellModel {
             cell_type,
             kind: seq.kind,
@@ -182,7 +186,7 @@ fn convert_cell(
         },
         notes,
         seq.notes,
-    )
+    ))
 }
 
 /// Compile a non-sequential cell's combinational output cone into one merged
@@ -364,7 +368,7 @@ mod tests {
           }
         }
         "#;
-        let conv = convert_library(&parse_lib(src), vec!["demo__".into()]);
+        let conv = convert_library(&parse_lib(src), vec!["demo__".into()]).unwrap();
         assert_eq!(conv.ir.cells.len(), 1);
         let c = &conv.ir.cells[0];
         assert_eq!(c.cell_type, "demo__and2");
@@ -393,7 +397,7 @@ mod tests {
           }
         }
         "#;
-        let conv = convert_library(&parse_lib(src), vec![]);
+        let conv = convert_library(&parse_lib(src), vec![]).unwrap();
         let c = &conv.ir.cells[0];
         assert_eq!(c.kind, CellKind::Std);
         let logic = c.logic.as_ref().unwrap();
@@ -424,7 +428,7 @@ mod tests {
           }
         }
         "#;
-        let conv = convert_library(&parse_lib(src), vec![]);
+        let conv = convert_library(&parse_lib(src), vec![]).unwrap();
         let c = &conv.ir.cells[0];
         assert_ne!(c.kind, CellKind::Std);
         assert!(c.logic.is_none());
@@ -449,7 +453,7 @@ mod tests {
           }
         }
         "#;
-        let conv = convert_library(&parse_lib(src), vec![]);
+        let conv = convert_library(&parse_lib(src), vec![]).unwrap();
         let c = &conv.ir.cells[0];
         assert_eq!(c.kind, CellKind::Dff);
         assert!(c.logic.is_none());
@@ -469,7 +473,7 @@ mod tests {
           }
         }
         "#;
-        let conv = convert_library(&parse_lib(src), vec![]);
+        let conv = convert_library(&parse_lib(src), vec![]).unwrap();
         let c = &conv.ir.cells[0];
         assert_eq!(c.kind, CellKind::Filler);
         assert!(c.logic.is_none());
@@ -517,9 +521,26 @@ mod tests {
           }
         }
         "#;
-        let conv = convert_library(&parse_lib(src), vec![]);
+        let conv = convert_library(&parse_lib(src), vec![]).unwrap();
         let json = conv.ir.to_json().unwrap();
         let back = CellModelIr::from_json(&json).unwrap();
         assert_eq!(conv.ir, back);
+    }
+    #[test]
+    fn a_unit_or_value_that_cannot_be_read_is_an_error() {
+        let src = r#"library(demo) {
+          time_unit : "1ns"; nom_voltage : 1.8; nom_temperature : 25;
+          cell(demo__inv) {
+            pin(Y) {
+              direction : output;
+              timing() { related_pin : "A"; cell_rise(t) { values("0.05"); } }
+            }
+          }
+        }"#;
+        let convert = |src: &str| convert_library(&parse_lib(src), vec![]).map(|_| ());
+        assert_eq!(convert(src), Ok(()));
+        let why = convert(&src.replace("0.05", "0.0z")).unwrap_err();
+        assert!(why.contains("cell demo__inv, pin Y: cell_rise"), "{why}");
+        assert!(convert(&src.replace("1ns", "1xs")).is_err());
     }
 }
