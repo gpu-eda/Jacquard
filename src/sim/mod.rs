@@ -9,6 +9,8 @@
 //! - [`vcd_io`] — VCD input parsing and output writing utilities
 //! - [`setup`] — Design loading pipeline (netlist → AIG → script)
 
+#[cfg(any(feature = "hip", test))]
+pub mod amd_idle;
 pub mod clocking;
 pub mod cosim;
 pub mod cpu_reference;
