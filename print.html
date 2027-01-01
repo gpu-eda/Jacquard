@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-ede9ccea.js";
+            window.path_to_searchindex_js = "searchindex-3773dfec.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-c38b1d32.js"></script>
+        <script src="toc-6a668afe.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -7836,6 +7836,7 @@ retired as the records are reframed to the immutable model.</em></p>
 <tr><td><a href="#decision-0036--slack-is-worked-out-for-each-pair-of-clocks">0036</a></td><td>Slack is worked out for each pair of clocks</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0037--clocks-come-from-the-design-and-its-sdc">0037</a></td><td>Clocks come from the design and its SDC</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0038--one-meaning-for-each-timing-option">0038</a></td><td>One meaning for each timing option</td><td>Accepted</td></tr>
+<tr><td><a href="#decision-0039--published-benchmarks-come-from-a-weekly-run">0039</a></td><td>Published benchmarks come from a weekly run</td><td>Accepted</td></tr>
 </tbody>
 </table>
 </div>
@@ -12836,9 +12837,50 @@ simpler.</li>
 without the wait.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="decision-0039--published-benchmarks-come-from-a-weekly-run"><a class="header" href="#decision-0039--published-benchmarks-come-from-a-weekly-run">Decision 0039 — Published benchmarks come from a weekly run</a></h1>
+<p><strong>Status:</strong> Accepted</p>
+<p><strong>Relates to:</strong> <a href="#decision-0030--a-cpu-backend-compiled-from-the-aig">Decision 0030</a> (compiled CPU backend) and the
+<a href="#weekly-benchmarks-on-every-architecture">plan</a>.</p>
+<h2 id="context-36"><a class="header" href="#context-36">Context</a></h2>
+<p>The speed job runs on each code change, on a hosted Mac. It measures Metal and the arm64 CPU backend, and <code>main</code>’s results go to the
+<a href="#benchmarks">benchmarks page</a>. Nothing measures the speed of CUDA, HIP or the CPU backend on x86-64. The nearest is a functional test of the MCU
+SoC, which leaves one time per GPU in a log.</p>
+<p>Adding those machines to the job for each change would hold up pull requests. The CUDA and AMD runners share one host and take turns on it. Hosted
+machines are also noisy: one build’s runs vary by up to 60% on GitHub’s Macs.</p>
+<h2 id="decision-35"><a class="header" href="#decision-35">Decision</a></h2>
+<p><strong>The published figures come from a weekly run of <code>main</code> on every architecture. The job on each change only looks for slowdowns.</strong></p>
+<ul>
+<li><strong>Machines.</strong> Every figure names its machine. The AMD one is “integrated RDNA2”, because it says nothing about a discrete card.</li>
+<li><strong>Correctness first.</strong> A time is published only if the outputs match the expected ones. The AMD runner sometimes loses writes
+(<a href="https://github.com/gpu-eda/Jacquard/issues/287">#287</a>), so a mismatch there gets one retry, then the entry reads “no valid result”.</li>
+<li><strong>Size.</strong> GPU comparisons use designs of about 100,000 gates or more. Below that, launches and synchronization dominate. Smaller designs can be
+shown, labelled as small.</li>
+<li><strong>Busy designs only.</strong> An idle design mostly measures how well a backend skips work, so idle Rocket is dropped.</li>
+<li><strong>Slowdowns</strong> open one issue per architecture, which lists the designs that got slower. They don’t block anything, but they don’t fade away either:
+<ul>
+<li>The issue records each design’s speed before its slowdown, and later runs are compared with that, not with the week before.</li>
+<li>Its priority follows the design that has been slow the longest, and goes up each week: <code>priority:low</code>, <code>priority:medium</code>, then <code>priority:high</code>.</li>
+<li>A design leaves the list when its speed is back, or when a maintainer says that the slowdown is expected and why. The new speed is then the one to
+compare with. The issue closes when the list is empty.</li>
+</ul>
+</li>
+</ul>
+<h2 id="consequences-36"><a class="header" href="#consequences-36">Consequences</a></h2>
+<ul>
+<li>A published figure can be a week old.</li>
+<li>Accepting a slowdown is a deliberate act, with a reason on record.</li>
+<li>The weekly run holds the CUDA and AMD host for an estimated 15 to 20 minutes, in two parts, so that pull requests can run between them.</li>
+<li>Verilator doesn’t run on that host, since CPU load is linked to the lost writes. Its x86-64 figures come from a different machine from the GPU ones.</li>
+</ul>
+<h2 id="options-considered-1"><a class="header" href="#options-considered-1">Options considered</a></h2>
+<ul>
+<li><strong>Every architecture on each change.</strong> Finds a slowdown sooner, but the GPU host is already the queue that pull requests wait in.</li>
+<li><strong>Measure by hand.</strong> That’s how the older figures were made. They go out of date, and nobody can tell from which build they came.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0003--opentimer-as-in-process-reference-sta"><a class="header" href="#decision-0003--opentimer-as-in-process-reference-sta">Decision 0003 — OpenTimer as in-process reference STA</a></h1>
 <p><strong>Status:</strong> Superseded (2026-05-01). Spike (<code>../spikes/opentimer-sky130.md</code>) failed Q2 — OpenTimer’s input pipeline cannot handle real OpenROAD-flow <code>.v</code>/<code>.spef</code> for SKY130 designs with bus ports. Fallback is OpenSTA subprocess validation only (Decision 0001); a future ADR may revisit libreda-sta or an in-house walker if an in-process reference is wanted later.</p>
-<h2 id="context-36"><a class="header" href="#context-36">Context</a></h2>
+<h2 id="context-37"><a class="header" href="#context-37">Context</a></h2>
 <p>Jacquard needs an in-process reference STA path to:</p>
 <ul>
 <li>Validate SDF-derived timing against an independent computation at load time and on demand (requirement R2 in <code>timing-correctness.md</code>).</li>
@@ -12852,7 +12894,7 @@ without the wait.</li>
 <li><strong>Tatum</strong> (MIT, C++). Analysis engine only; does not parse Liberty/SDF/Verilog. Using Tatum would require supplying our own parsers, so it does not solve the problem directly.</li>
 <li><strong>In-house Rust walker.</strong> Author-shared blind spots with Jacquard’s main pipeline reduce the independence benefit.</li>
 </ul>
-<h2 id="decision-35"><a class="header" href="#decision-35">Decision</a></h2>
+<h2 id="decision-36"><a class="header" href="#decision-36">Decision</a></h2>
 <p><strong>Subject to the spike’s success</strong>, OpenTimer becomes Jacquard’s in-process reference STA, integrated via C++ FFI (<code>bindgen</code> or equivalent).</p>
 <ul>
 <li>Linked directly; MIT licence satisfies <code>project-scope.md</code>.</li>
@@ -12860,7 +12902,7 @@ without the wait.</li>
 <li>Emits timing IR (per Decision 0002) so its output is directly diffable against Jacquard’s SDF-derived IR.</li>
 </ul>
 <p>Spike criteria in <code>../spikes/opentimer-sky130.md</code>. On spike failure, fallback is to drop the in-process reference entirely and rely on OpenSTA subprocess validation (Decision 0001). This weakens per-PR feedback on timing correctness but is not fatal.</p>
-<h2 id="consequences-36"><a class="header" href="#consequences-36">Consequences</a></h2>
+<h2 id="consequences-37"><a class="header" href="#consequences-37">Consequences</a></h2>
 <ul>
 <li>C++ FFI dependency; <code>bindgen</code>-generated bindings; build complexity rises modestly.</li>
 <li>Direct linking preserves permissive licensing (MIT).</li>
@@ -13034,7 +13076,7 @@ it’s the surrounding ecosystem that doesn’t.</p>
 <p>Q3 (cross-check vs OpenSTA) and Q4 (correlation with Jacquard’s
 <code>timing-analysis</code>) both depend on OpenTimer producing arrivals. With Q2
 unable to produce a single path, they’re moot for this spike.</p>
-<h3 id="decision-36"><a class="header" href="#decision-36">Decision</a></h3>
+<h3 id="decision-37"><a class="header" href="#decision-37">Decision</a></h3>
 <p><strong>Decision 0003 → Superseded.</strong> Per the spike’s decision matrix
 (“Fail on any → Decision 0003 → Superseded. Fall back to OpenSTA-subprocess-only
 validation”), the right move is to retire the in-process-OpenTimer plan
@@ -15421,6 +15463,7 @@ persistent plans here.</p>
 <tr><td><a href="#timing-reports-in-cosim">Timing reports in cosim</a></td><td>Built; both phases measured</td></tr>
 <tr><td><a href="#clocks-from-the-design-and-its-sdc">Clocks from the design and its SDC</a></td><td>Active — Phase 2</td></tr>
 <tr><td><a href="#one-set-of-timing-options">One set of timing options</a></td><td>Approved</td></tr>
+<tr><td><a href="#weekly-benchmarks-on-every-architecture">Weekly benchmarks on every architecture</a></td><td>Approved</td></tr>
 <tr><td><a href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></td><td>Active — Phase 1 built, Phase 2 next</td></tr>
 <tr><td><a href="#plan--python-engine-as-a-bundled-binary-wheel">Python engine as a bundled binary wheel</a></td><td>Deferred — packaging decision is <a href="https://github.com/gpu-eda/Jacquard/issues/161">#161</a></td></tr>
 </tbody>
@@ -17167,6 +17210,104 @@ A timing file with several corners needs <code>--corner</code>, and the error li
 <ul>
 <li><strong>Options that aren’t about timing,</strong> beyond their headings and the reference page.</li>
 <li><strong><code>--timing-report</code>’s format,</strong> which has its own <a href="#decision-0008--structured-timing-output-as-first-class-deliverable">contract</a>.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="weekly-benchmarks-on-every-architecture"><a class="header" href="#weekly-benchmarks-on-every-architecture">Weekly benchmarks on every architecture</a></h1>
+<p><strong>Status:</strong> Approved, with <a href="#decision-0039--published-benchmarks-come-from-a-weekly-run">Decision 0039</a>.</p>
+<p><strong>Goal:</strong> speeds for every architecture on the <a href="#benchmarks">benchmarks page</a>, refreshed weekly from <code>main</code>, with larger designs from
+<a href="https://github.com/zeroasiccorp/logikbench">LogikBench</a>.</p>
+<h2 id="whats-measured-today"><a class="header" href="#whats-measured-today">What’s measured today</a></h2>
+<p>From the workflows, and <code>main</code>’s run <a href="https://github.com/gpu-eda/Jacquard/actions/runs/53044018720">53044018720</a> of 2026-12-31:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Benchmark</th><th>Metal</th><th>CPU, arm64</th><th>CUDA</th><th>HIP</th><th>CPU, x86-64</th></tr>
+</thead>
+<tbody>
+<tr><td>Rocket idle, µs per cycle</td><td>93.7</td><td>1.88</td><td>–</td><td>–</td><td>–</td></tr>
+<tr><td>Rocket running Dhrystone</td><td>110</td><td>70.4</td><td>–</td><td>–</td><td>–</td></tr>
+<tr><td>FFT</td><td>96.5</td><td>45.5</td><td>–</td><td>–</td><td>–</td></tr>
+<tr><td>MCU SoC in <code>cosim</code>, µs per edge, one run in a functional test</td><td>78.0</td><td>–</td><td>28.6 (RTX 5060 Ti)</td><td>139.8</td><td>–</td></tr>
+</tbody>
+</table>
+</div>
+<p>The idle Rocket run goes away: it mostly measures how well a backend skips work. Only the first three rows are published or checked for slowdowns.</p>
+<h2 id="phase-1--the-existing-designs-on-every-architecture"><a class="header" href="#phase-1--the-existing-designs-on-every-architecture">Phase 1 — the existing designs on every architecture</a></h2>
+<p>A weekly workflow on <code>main</code>, which can also be started by hand. It uses the binaries that CI already built, and runs Rocket running Dhrystone, and FFT.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Runner</th><th>Measures</th><th>Time (estimate)</th></tr>
+</thead>
+<tbody>
+<tr><td>Blackwell</td><td>CUDA</td><td>6–8 min</td></tr>
+<tr><td>AMD</td><td>HIP</td><td>6–10 min</td></tr>
+<tr><td><code>ubuntu-24.04</code></td><td>x86-64 CPU backend, Verilator with 1 and 4 threads</td><td>15–20 min</td></tr>
+<tr><td><code>macos-runner-1</code></td><td>Metal, arm64 CPU backend, Verilator with 1 and 4 threads</td><td>20 min</td></tr>
+</tbody>
+</table>
+</div>
+<p>The estimates take 75 seconds for each GPU run of Rocket, as on the Mac. About 2 seconds of that is simulation.</p>
+<ol>
+<li>The Blackwell and AMD jobs join the <code>nvidia1-gpu</code> group, run at a quiet time, and stop after 15 minutes each.</li>
+<li>Key the published history by commit and machine. <code>benchmarks/ci/publish.py</code> keeps one entry per commit, so a second machine would replace the first.</li>
+<li>Each result is a JSON file with the commit, date, machine, driver, tool versions, gate count, every run’s time, and whether the outputs
+matched. It’s uploaded as an artifact, and added to <code>bench-data/</code> on <code>gh-pages</code>, where the page already reads from, because artifacts expire.</li>
+<li>Use one Verilator version on every runner.</li>
+<li>Move the published history from the job on each change to this one, and drop Verilator from that job.</li>
+<li>Remove idle Rocket from both jobs and from the page. That also takes its GPU runs out of the job on each change, which is near its time limit.</li>
+</ol>
+<p><strong>Exit:</strong> the page shows every architecture for both designs, from one weekly run, and each output matches.</p>
+<h2 id="phase-2--an-issue-for-each-architecture-that-slows-down"><a class="header" href="#phase-2--an-issue-for-each-architecture-that-slows-down">Phase 2 — an issue for each architecture that slows down</a></h2>
+<ol>
+<li>Keep one issue per architecture, open while any design is slower there than its reference speed by more than the machine’s noise. Measure the noise in the
+first weeks of Phase 1. The issue has the new label <code>regression</code>, and is assigned to <code>robtaylor</code>, so that GitHub sends a notification when it changes.</li>
+<li>Its description is a table, rewritten each week: the design, the speed before, the speed now, the change, the weeks it has been slow, and the
+range of commits where it started. Add a comment only when a design joins or leaves the list, or the priority changes.</li>
+<li>The priority follows the design that has been slow the longest: <code>priority:low</code> in the first week, <code>priority:medium</code> in the second, then <code>priority:high</code>. The
+first two labels are new.</li>
+<li>A design leaves the list when its speed is back within the noise of the reference. The issue closes when the list is empty.</li>
+<li>To accept a slowdown, a maintainer comments <code>expected &lt;design&gt;: &lt;reason&gt;</code>. The next run takes that design’s new speed as the reference. It ignores the
+comment if it has no reason, or if its author can’t write to the repository, and says so.</li>
+<li>A run with no valid result changes nothing.</li>
+</ol>
+<p><strong>Exit:</strong> tests with made-up histories cover a slowdown that recovers, one that lasts three weeks, one that’s accepted while another design stays slow, and a slow
+creep over several weeks.</p>
+<h2 id="phase-3--larger-designs-from-logikbench"><a class="header" href="#phase-3--larger-designs-from-logikbench">Phase 3 — larger designs from LogikBench</a></h2>
+<p>LogikBench has 250 designs. We already pin it, for the FFT. Most don’t suit us as they are:</p>
+<ul>
+<li><strong>Size.</strong> Of the 212 with published cell counts, 30 have 10,000 cells or more, and 7 have 50,000 or more.</li>
+<li><strong>Stimulus.</strong> 149 come with a testbench. Those we read are short checks. Rocket, CVA6 and NVDLA have none.</li>
+<li><strong>Memories.</strong> Some need RAMs from another library, <code>lambdalib</code>, which would be a new dependency.</li>
+<li><strong>Licences.</strong> The collection is MIT, but some designs have their own terms, and two sets have none.</li>
+</ul>
+<p>So we add designs one at a time, starting with <strong><code>tpu</code></strong>, a systolic matrix multiplier. It has one clock and no RAM, comes under MIT, and its size follows a
+parameter. That shows how each architecture scales on the same logic:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th style="text-align: right"><code>N</code></th><th style="text-align: right">Gates (estimate, scaled from the README’s 10 million at 128)</th></tr>
+</thead>
+<tbody>
+<tr><td style="text-align: right">16</td><td style="text-align: right">156,000</td></tr>
+<tr><td style="text-align: right">32</td><td style="text-align: right">625,000</td></tr>
+<tr><td style="text-align: right">64</td><td style="text-align: right">2.5 million</td></tr>
+</tbody>
+</table>
+</div>
+<ol>
+<li>Synthesize it with the pinned Yosys in <code>benchmarks/ci/prepare.py</code>, as for the FFT. The built-in synthesis takes one file, and <code>tpu</code> has three.</li>
+<li>Generate the stimulus: load the weights, then stream random rows for 10,000 cycles.</li>
+<li>Work out the expected products in Python, and check every simulator against them.</li>
+<li>Start with <code>N</code> of 16 and 32. Add 64 if it maps, and if the job stays within its time.</li>
+<li>Consider <code>qr</code> and <code>bitcoin</code> next, which also have a size parameter.</li>
+</ol>
+<p><strong>Exit:</strong> the page has a chart of speed against size for each architecture and Verilator, with matching outputs.</p>
+<h2 id="not-included-3"><a class="header" href="#not-included-3">Not included</a></h2>
+<ul>
+<li><strong>Caching partitions.</strong> It would save most of the GPU jobs’ time, and help users too, but it’s a feature with its own plan.</li>
+<li><strong>The hosted T4.</strong> It costs money, and the RTX 5060 Ti covers CUDA.</li>
+<li><strong>The Criterion job,</strong> which compares nothing. That’s <a href="https://github.com/gpu-eda/Jacquard/issues/218">#218</a>.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="rise-and-fall-timing-then-a-value-check"><a class="header" href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></h1>
