@@ -62,7 +62,7 @@ jobs:
       - name: Setup sccache
         uses: ./.github/actions/setup-sccache
       - name: Run library tests
-        run: cargo test --lib
+        run: cargo test --lib --bin jacquard
       # Lightweight sub-crates that carry dev-dependencies are not workspace
       # members, so `cargo test --lib` above does not reach them.
       - name: Run cell-model-IR pipeline crate tests

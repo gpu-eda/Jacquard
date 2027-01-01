@@ -7,7 +7,7 @@
 
 Phase 3.4 deleted `src/sdf_parser.rs`. The `jacquard sim` subcommand kept
 SDF input working (Phase 3.3 wired `--sdf` through
-`setup::load_sdf_via_opensta_to_ir`, an internal subprocess wrapper that
+`setup::convert_sdf`, an internal subprocess wrapper that
 calls the `opensta-to-ir` crate to convert SDF→IR). The `jacquard cosim`
 subcommand chose **Option B** of the phase 3.4 handoff: drop `--sdf`
 entirely rather than thread `--liberty` through. As a result, cosim now
@@ -167,7 +167,7 @@ When this becomes a priority, mirror the `jacquard sim` surface:
 4. **Restore the cosim config-file fallback**: in
    `src/sim/cosim_metal.rs::run_cosim`, when timing is not yet enabled
    and the config provides SDF + Liberty paths, call
-   `setup::load_sdf_via_opensta_to_ir`. Match the priority order:
+   `setup::convert_sdf`. Match the priority order:
    CLI > config.timing.* > nothing.
 5. **Update `--output-vcd` error message** to mention `--sdf` again.
 

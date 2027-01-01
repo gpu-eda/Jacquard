@@ -40,8 +40,9 @@ enum Commands {
 
     /// List the paths with the least setup and hold slack.
     ///
-    /// Uses the same delays and checks as the timing reports of `sim` and `cosim`, without a
-    /// simulation. Shows each cell and wire on the path, with its delay.
+    /// Uses the same delays and checks as `sim`'s timing reports, without a simulation. Shows each
+    /// cell and wire on the path, with its delay. Every path has one clock period, so slacks can
+    /// differ from `cosim`'s if the design uses several clocks or both edges of one.
     DumpPaths(DumpPathsArgs),
 
     /// Emit the design's X-source set as JSON (for `cosim --xprop` debugging).
@@ -695,7 +696,7 @@ struct DumpPathsArgs {
 
     /// How many paths to list, for setup and again for hold.
     #[clap(long, default_value = "5")]
-    limit: usize,
+    limit: std::num::NonZeroUsize,
 
     /// Print the paths as JSON.
     #[clap(long)]
@@ -1892,7 +1893,7 @@ fn cmd_dump_paths(args: DumpPathsArgs) {
         testbench: None,
     };
 
-    let paths = setup::worst_paths(&design_args, args.limit);
+    let paths = setup::worst_paths(&design_args, args.limit.get());
     clilog::finish!(timer);
 
     if args.json {
@@ -2222,5 +2223,32 @@ fn cmd_cosim(args: CosimArgs) {
         #[cfg(not(any(feature = "metal", feature = "cuda", feature = "hip")))]
         let result = jacquard::sim::cosim::run_cosim_cpu(&mut design, &config, &opts);
         std::process::exit(if result.passed { 0 } else { 1 });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removed_options_say_what_to_use() {
+        let sim = ["sim", "a.v", "in.vcd", "out.vcd", "1"];
+        for (command, option, advice) in [
+            (&sim[..], "--enable-timing", "dump-paths"),
+            (&sim[..], "--timing-clock-period", "--clock-period"),
+            (&sim[..], "--timing-report-violations", "--timing-summary"),
+            (&["dump-paths", "a.v"][..], "--level-split", "leave it out"),
+        ] {
+            let with_value = format!("{option}=1000");
+            for given in [&[option][..], &[option, "1000"], &[&with_value]] {
+                let args = ["jacquard"].iter().chain(command).chain(given);
+                let error = Cli::try_parse_from(args)
+                    .err()
+                    .expect("an error")
+                    .to_string();
+                let (_, after) = error.split_once("this option was removed. ").unwrap();
+                assert!(after.contains(advice), "{error}");
+            }
+        }
     }
 }
