@@ -19,11 +19,6 @@ Jacquard's timing simulation (both CPU and GPU paths).
 - **Expected combo delay**: Critical path through deepest branch
 - **Purpose**: Validates max-of-inputs arrival time propagation
 
-### 3. `setup_violation.v` - Setup Time Violation
-- **Circuit**: Same as inv_chain but designed to violate setup at tight clock
-- **Expected**: TIMING PASSED at 10ns clock, TIMING FAILED at 1ns clock
-- **Purpose**: Validates setup/hold checking
-
 ## Generating Reference Values
 
 The expected timing values are computed analytically from the SKY130 HD

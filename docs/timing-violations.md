@@ -55,7 +55,7 @@ if the flop fails setup. [Timing simulation](timing-simulation.md) describes the
 | `--sdf <path>` | `jacquard sim` | Path to SDF file with back-annotated delays |
 | `--sdf-corner <min\|typ\|max>` | all | Which SDF corner to use (default: `typ`) |
 | `--sdf-debug` | all | Print unmatched SDF instances for debugging |
-| `--clock-period <ps>` | `jacquard sim`, `cosim` | Clock period that setup is checked against. It can be left out if the `--timing-ir` file has the SDC's clocks, and for `sim` if they share one period. Otherwise `sim` needs it for timing checks. In `cosim` it replaces the config's period, and also sets the speed of the clock. With a `clocks` list, one of those has to have this period, or the first has to have none. There is no default. |
+| `--clock-period <ps>` | `jacquard sim`, `cosim`, `dump-paths` | Clock period that setup is checked against. It can be left out if the `--timing-ir` file has the SDC's clocks, and for `sim` and `dump-paths` if they share one period. Otherwise those two need it for timing checks. In `cosim` it replaces the config's period, and also sets the speed of the clock. With a `clocks` list, one of those has to have this period, or the first has to have none. There is no default. |
 | `--override-sdc-period <ps>` | `cosim` | Allow `--clock-period` to [differ from the SDC](#clocks-that-differ-from-the-sdc). Takes the SDC's period. |
 | `--timing-report <path.json>` | `jacquard sim`, `cosim` | Write a structured end-of-run JSON report (schema in `src/timing_report.rs`, Decision 0008). |
 | `--timing-summary` | `jacquard sim`, `cosim` | Print a human-readable text summary at end of run. Independent of `--timing-report`; both can be combined. |
@@ -64,15 +64,16 @@ if the flop fails setup. [Timing simulation](timing-simulation.md) describes the
 
 ### Listing the worst paths
 
-`jacquard dump-paths` lists the paths with the least slack, without simulating. It uses the same calculation as the timing reports, so its
-slacks agree with theirs.
+`jacquard dump-paths` lists the paths with the least slack, without simulating. It uses the same calculation as `sim`'s timing
+reports, so the slacks agree. Like `sim`, it gives every path one clock period. `cosim` has the time between each pair of clock edges, so its
+slacks differ if the design uses several clocks, or both edges of one.
 
 ```bash
 jacquard dump-paths design.v --timing-ir design.jtir --clock-period 10000 --limit 5
 ```
 
 For each path it prints the slack, when the clock reaches the flop, and every cell and wire with its delay. `--json` prints the same for a
-script. Delays come from `--timing-ir`, or from the cell library without one.
+script. Delays come from `--timing-ir`, or `--sdf` with `--liberty`, or else the cell library.
 
 ### Violations in `cosim`
 

@@ -53,7 +53,7 @@ corpus's manifest is still empty. [Decision 0005](decisions/0005-opensta-vendori
 Everything OpenSTA computes for a design reaches Jacquard through one
 channel: the **timing IR**, a schema-versioned FlatBuffers format with a JSON
 sidecar for CI diffs and human inspection. `opensta-to-ir` is the producer;
-`PathTiming::from_ir` in `src/path_timing.rs` is the consumer. It uses the cell
+`StaticTiming::from_ir` in `src/path_timing.rs` is the consumer. It uses the cell
 arcs, wire delays, clock arrivals and setup/hold times. The IR is
 multi-corner natively — values are min/typ/max across a declared PVT corner
 set, selectable at sim time via `--timing-corner` — and every arc carries
