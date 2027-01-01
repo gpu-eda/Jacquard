@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2027-01-01
-**Branches:** `feat/liberty-first` in `.claude/worktrees/rocket-bench`, `ci/slowdown-issues` in `timing-flags`. Start new work from `main`.
+**Branches:** `fix/amd-idle-writes` and the local and pushed `spike/x86-fft` in `.claude/worktrees/rocket-bench`. Start new work from `main`.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -20,32 +20,39 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 **Next session should pick up:** these, in order.
 
-1. **`--liberty` overrides the built-in cell data** ([Decision 0040](../architecture/decisions/0040-a-given-liberty-file-comes-first.md), accepted).
-   Code on `feat/liberty-first`, not pushed.
-   - The reader took nanoseconds as picoseconds, so real libraries gave delays near 0. That's fixed there. SKY130's typical file now gives exactly the
-     descriptor's slacks on `inv_chain_pnr`.
-   - An agent is fixing what a review found: three-state arcs, a missing time unit, truncated files, and cells without arcs. It also adds a test that reads
-     real libraries through `--liberty` and through the converter, and compares the arcs. Then rebase, check, and open the PR.
-2. **Weekly benchmarks** ([plan](../plans/weekly-benchmarks.md), Decision 0039):
-   - **Phase 1** is [#328](https://github.com/gpu-eda/Jacquard/pull/328), set to merge once CI passes. Then start the workflow "Weekly benchmarks" by hand on `main`.
-     That's the first test of publishing, and until then the page has no figures.
-   - **Phase 2**, slowdown issues, is on `ci/slowdown-issues`, on top of #328: `benchmarks/ci/slowdowns.py`, with tests that cover the plan's cases. To do: call
-     it from the workflow's publish job (`issues: write`), run the tests in CI, create the labels `regression`, `priority:low` and `priority:medium`,
-     and set the noise limits from measurements. They're guesses now.
-   - It departs from the plan in one place. Accepting a slowdown takes the speed that the issue showed when the comment was made, not the next run's. A processor that
-     GitHub doesn't give us again would otherwise keep its issue open.
-   - Once it's live, **keep a weekly check for open `regression` issues running in the session** (`/loop` or a scheduled job), and tell Rob about any.
-     The job ends with the session and expires after 30 days, so set it up again after a restart.
-   - **Phase 3** adds LogikBench's `tpu`.
-3. **Why is FFT slow on x86-64?** (Rob, 2027-01-01: "good plan") The CPU backend takes 71 to 75 µs per cycle on two of GitHub's processors, against 32 to 43 on an M2. Rocket
-   running Dhrystone doesn't show that. First test, in a one-off GitHub job: compile for the exact processor, and turn off skipping idle logic. Suspects are mispredicted
-   branches, the generated code and the cache. It belongs to Phase 4 of the CPU plan, which profiles Rocket running Dhrystone, then `sha256`.
+1. **Get these merged**, in this order:
+   - [#334](https://github.com/gpu-eda/Jacquard/pull/334) fixes the random failures of the GPU suites in the merge queue (`is_heap` in mt-kahypar). It takes mt-kahypar from
+     `robtaylor/mt-kahypar-rs` and `robtaylor/mt-kahypar-sc`, branch `jacquard-integration`, which differ from 0.2.0 by one comparison. Drop the forks when a
+     release of the crate has a newer mt-kahypar. Until #334 is in, requeue any PR that the queue drops for this.
+   - [#335](https://github.com/gpu-eda/Jacquard/pull/335) fixes #287: the GPU in `nvidia1`'s processor loses writes after 300 µs without work. Jacquard sets
+     `AMD_OPT_FLUSH=0` when it finds one. **It isn't set to merge.** First try its HIP build on that GPU. Once the HIP job has been reliable for a while, the
+     shared concurrency group and the free core can go.
+   - #333, one issue for each architecture that gets slower. Then **keep a weekly check for open `regression` issues running in the session** (`/loop` or a scheduled
+     job), and tell Rob about any. It ends with the session and expires after 30 days.
+2. **Make busy designs faster on the CPU backend.** FFT took twice as long as one-thread Verilator on x86-64, and the cause is found.
+   - Each chunk stores its results at its end, so they're all kept until then. With few registers they go to the stack and back: 28% of all instructions.
+   - The spike `spike/x86-fft` has switches for the fixes. `JQ_EARLY=1` stores each result as soon as it's computed, without a branch. `JQ_WIN=30` loads a value again if
+     its last use was over 30 gates ago. `JQ_MAXG=1500` makes smaller chunks. All three together, in µs per cycle, with identical outputs:
+
+     | Processor | Before | After |
+     |---|---:|---:|
+     | Xeon 8573C | 88 | 62 |
+     | EPYC 7763 | 97 | 57 |
+
+   - On an M4 Pro, storing early gives about 18% (36 to 30), and the smaller chunks add nothing.
+   - Mispredicted branches aren't the cause, and Cranelift's optimiser makes it twice as slow.
+   - Next: measure Rocket, `sha256` and the C64 with these, and X and timing. Then build it in `src/compiled/codegen.rs` without the switches, and record it in
+     Phase 4 of the [CPU plan](../plans/compiled-cpu-backend.md).
+3. **Weekly benchmarks** ([plan](../plans/weekly-benchmarks.md)) work from end to end, and the page has its first results.
+   - **Rob suggested using only physical machines** (2027-01-01). I agreed and asked whether to move the x86-64 CPU and Verilator runs from GitHub to `nvidia1`, inside the
+     Blackwell container, with the Verilator models still built on GitHub. Rob hasn't answered. Our reason for keeping CPU load off that host was #287, so #335 helps.
+   - **Phase 3** adds LogikBench's `tpu`. The noise limits for slowdowns are still guesses.
 4. **Phase 4 of the [timing options](../plans/timing-options.md):** a generated reference page. Phases 1 to 3 are merged (#323, #326).
 5. **Threads for the CPU backend** are merged for `sim` (#324). One thread checks all timing violations, which Rob accepted as long as it isn't a problem. On an idle M2, `fft`
    takes 5.1 µs per cycle on four threads, against 14 for Verilator, and Rocket running Dhrystone 28 against 33. Dividing Rocket takes 3.5 s, nearly all in
    the partitioner, so running that beside the simulation is the next gain. `cosim` has no threads yet.
 6. **AMD:** stay on HIP. Rob's interest in HRX is distribution, since it doesn't need ROCm. Rob was asked whether there's an RDNA3 machine to try it on.
-7. Watch whether HIP jobs still fail now that #310 is in. If they do, #287 isn't solved.
+7. Watch that HIP jobs stop failing once #335 is in.
 8. #312, find `sim`'s violations on the host, as in `cosim`. The cost is small.
 
 **Known gap in clocks from the SDC** (Decision 0037): a clock on an inout port that only divides other clocks, with no flop of its own, doesn't get its period from the
@@ -128,10 +135,12 @@ $J cosim --backend cpu --config $K/c64_raster.json \
 
 | PR | What | State |
 |---|---|---|
-| [#328](https://github.com/gpu-eda/Jacquard/pull/328) | Weekly benchmarks, Phase 1 | Merges itself once CI passes |
+| [#333](https://github.com/gpu-eda/Jacquard/pull/333) | Slowdown issues | In the merge queue |
+| [#334](https://github.com/gpu-eda/Jacquard/pull/334) | mt-kahypar fix | Merges itself once CI passes |
+| [#335](https://github.com/gpu-eda/Jacquard/pull/335) | Lost writes on the AMD GPU | Try its HIP build first |
 | [#291](https://github.com/gpu-eda/Jacquard/pull/291) | Open questions on SDF simulation | Don't merge. Rob has asked outside reviewers |
 
-Merged: #285, #288 to #290, #292 to #327, and c64-tapeout #1 to #4.
+Merged: #285, #288 to #290, #292 to #328, #331, and c64-tapeout #1 to #4.
 
 ## Spikes
 
@@ -157,10 +166,8 @@ All three merged in #292.
 5. **CDC jitter Phase 1 needs a new design.** It moved the kernel's arrival times, which #288 removed.
    The open-questions branch says so in the plan.
 6. Bugs filed and not fixed: [#284](https://github.com/gpu-eda/Jacquard/issues/284) (stale output that
-   also feeds a gated flop), [#287](https://github.com/gpu-eda/Jacquard/issues/287) (the CI
-   runner's AMD GPU loses writes when the host's CPUs are all busy. It isn't a Jacquard bug: see
-   `ci/amd-runner/README.md`. Since 2026-12-30 `nvidia1` keeps a core free for that runner, which makes it rarer.
-   Rerun the HIP job if only the `skip_qspi_psram` or `resume_qspi_psram` fixtures fail).
+   also feeds a gated flop), and [#332](https://github.com/gpu-eda/Jacquard/issues/332) (SG13G2's
+   three-state enables aren't timed when the output falls).
 7. Throughput plan: Phase 7 (`clk_pad` logic), the rest of Phases 3 and 5, and batching in Metal's
    `sim`, which takes 140 µs of wall time per NVDLA cycle for 37 µs of GPU time.
 8. `tests/timing_test/cvc/Dockerfile` no longer builds, because upstream removed its makefile. Pinning
@@ -170,7 +177,8 @@ All three merged in #292.
    `sram_preload::preload` does. `CosimBackend::run_edges` could take `&mut self`, which would remove most
    of the `unsafe` in the CPU backends. The GPU kernels still count edges in 32 bits for the UART and bus
    trace, which wraps after about 22 hours at the C64's speed on Metal.
-11. **The HIP runner's software, 2.338.0, stops running jobs on 2027-01-04.** Rob has been told.
+11. Both runners on `nvidia1` have runner 2.339.1 since 2027-01-01. The old images are kept as `runner-2.338.0`. Their containers last for one job, so a
+   rebuilt image is used from the next job on.
 
 12. **c64-tapeout: delay cells used as buffers.** Every slow-corner reset path that fails goes through `dlyd_1`
    cells, about 4.4 ns each. Keeping them out of fanout buffering should fix it. Not tried.
