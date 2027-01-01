@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-1e578b08.js";
+            window.path_to_searchindex_js = "../searchindex-f4b271d3.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-01e41daa.js"></script>
@@ -199,7 +199,8 @@
 </div>
 <p>The idle Rocket run goes away: it mostly measures how well a backend skips work. Only the first three rows are published or checked for slowdowns.</p>
 <h2 id="phase-1--the-existing-designs-on-every-architecture"><a class="header" href="#phase-1--the-existing-designs-on-every-architecture">Phase 1 — the existing designs on every architecture</a></h2>
-<p>A weekly workflow on <code>main</code>, which can also be started by hand. It uses the binaries that CI already built, and runs Rocket running Dhrystone, and FFT.</p>
+<p>A weekly workflow on <code>main</code>, which can also be started by hand. It builds with the workflow that CI uses, because CI keeps its
+own builds for only a day, and runs Rocket running Dhrystone, and FFT.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -223,6 +224,31 @@ matched. It’s uploaded as an artifact, and added to <code>bench-data/</code> o
 <li>Move the published history from the job on each change to this one, and drop Verilator from that job.</li>
 <li>Remove idle Rocket from both jobs and from the page. That also takes its GPU runs out of the job on each change, which is near its time limit.</li>
 </ol>
+<p><strong>Built:</strong> <code>.github/workflows/weekly-benchmarks.yml</code>, with these differences:</p>
+<ul>
+<li>History is kept by workflow run and runner, not by commit and machine. Phase 2 counts weeks, <code>main</code> may not change in one, and GitHub’s Linux machines
+have different processors from week to week.</li>
+<li>A backend with wrong outputs, or that fails, gets an entry without a time. Every timed run of Jacquard has its outputs
+checked, and each Verilator model is checked once before it’s timed.</li>
+<li>Verilator comes from Homebrew on both machines, which has no pinned version. The run records the version, and warns if they differ.</li>
+</ul>
+<p>Measured in a trial of the workflow, with every output correct:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Runner</th><th style="text-align: right">Time</th><th style="text-align: right">Rocket running Dhrystone, µs per cycle</th><th style="text-align: right">FFT, µs per cycle</th></tr>
+</thead>
+<tbody>
+<tr><td>RTX 5060 Ti, CUDA</td><td style="text-align: right">2.5 min</td><td style="text-align: right">11.7</td><td style="text-align: right">11.2</td></tr>
+<tr><td>Ryzen 5 7600’s integrated GPU, HIP</td><td style="text-align: right">2.5 min</td><td style="text-align: right">287</td><td style="text-align: right">73</td></tr>
+<tr><td>M2, Metal</td><td style="text-align: right">8 min, with the next row</td><td style="text-align: right">129</td><td style="text-align: right">42</td></tr>
+<tr><td>M2, CPU backend</td><td style="text-align: right"></td><td style="text-align: right">66</td><td style="text-align: right">43</td></tr>
+<tr><td>GitHub’s x86-64 machine, CPU backend</td><td style="text-align: right">22 min</td><td style="text-align: right">82</td><td style="text-align: right">75</td></tr>
+</tbody>
+</table>
+</div>
+<p>Two trials got different x86-64 processors. Verilator with one thread took 346 µs per cycle for Rocket on a Xeon 6975P-C, and 89 on an EPYC 9V74. The CPU
+backend took 103 and 82.</p>
 <p><strong>Exit:</strong> the page shows every architecture for both designs, from one weekly run, and each output matches.</p>
 <h2 id="phase-2--an-issue-for-each-architecture-that-slows-down"><a class="header" href="#phase-2--an-issue-for-each-architecture-that-slows-down">Phase 2 — an issue for each architecture that slows down</a></h2>
 <ol>
@@ -236,6 +262,7 @@ first two labels are new.</li>
 <li>To accept a slowdown, a maintainer comments <code>expected &lt;design&gt;: &lt;reason&gt;</code>. The next run takes that design’s new speed as the reference. It ignores the
 comment if it has no reason, or if its author can’t write to the repository, and says so.</li>
 <li>A run with no valid result changes nothing.</li>
+<li>Compare only runs on the same processor. GitHub’s x86-64 machines have several, so each needs its own reference speed.</li>
 </ol>
 <p><strong>Exit:</strong> tests with made-up histories cover a slowdown that recovers, one that lasts three weeks, one that’s accepted while another design stays slow, and a slow
 creep over several weeks.</p>

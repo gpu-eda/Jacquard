@@ -1,45 +1,74 @@
-// Fills in docs/benchmarks.md from the histories that CI keeps on gh-pages.
+// Fills in docs/benchmarks.md from the histories that the weekly run keeps on gh-pages.
+const labels = {
+  "cuda": "Jacquard, CUDA",
+  "hip": "Jacquard, HIP",
+  "metal": "Jacquard, Metal",
+  "cpu-arm64": "Jacquard, CPU, 1 thread",
+  "cpu-x64": "Jacquard, CPU, 1 thread",
+  "verilator-1": "Verilator, 1 thread",
+  "verilator-4": "Verilator, 4 threads",
+  "verilator-rtl": "Verilator on the RTL, 1 thread",
+};
+
+const element = (kind, ...children) => {
+  const made = document.createElement(kind);
+  made.append(...children);
+  return made;
+};
+
+const table = (head, rows) => {
+  const line = (kind, cells) => element("tr", ...cells.map((cell) => element(kind, cell)));
+  return element("table", line("th", head), ...rows.map((row) => line("td", row)));
+};
+
+const speed = (entry, name) => {
+  const result = entry?.results[name];
+  if (!result) return "";
+  return result.runs ? Math.min(...result.runs).toFixed(2) : "no valid result";
+};
+
 const show = async (design) => {
-  const place = document.getElementById(`${design}-results`);
   const site = `https://gpu-eda.github.io/Jacquard/bench-data/${design}.json`;
   const answer = await fetch(site);
   if (!answer.ok) return;
-  const history = (await answer.json()).reverse();
+  // Results from before the weekly run have another format, and come from varying machines.
+  const history = (await answer.json()).filter((entry) => entry.results).reverse();
   if (history.length === 0) return;
 
-  const table = (head, rows) => {
-    const made = document.createElement("table");
-    for (const [cells, kind] of [[head, "th"], ...rows.map((row) => [row, "td"])]) {
-      const line = made.insertRow();
-      for (const cell of cells) {
-        line.appendChild(document.createElement(kind)).textContent = cell;
-      }
-    }
-    return made;
-  };
-  const text = (kind, words) => {
-    const made = document.createElement(kind);
-    made.textContent = words;
-    return made;
-  };
-
-  const latest = history[0];
-  const names = Object.keys(latest.us_per_cycle);
-  const speed = (run, name) => run.us_per_cycle[name]?.toFixed(2) ?? "";
-  place.replaceChildren(
-    text("p", `Commit ${latest.commit.slice(0, 8)}, ${latest.date}, on an ${latest.machine}:`),
-    table(["", "µs per cycle"], names.map((name) => [name, speed(latest, name)])),
-    text("p", "The last 20 merges, in µs per cycle:"),
+  // A machine that was offline keeps its last entry, with that one's commit.
+  const runners = [...new Set(history.map((entry) => entry.runner))].sort();
+  const columns = runners
+    .map((runner) => history.find((entry) => entry.runner === runner))
+    .flatMap((latest) => Object.keys(latest.results).map((name) => [latest, name]));
+  const runs = [...new Set(history.map((entry) => entry.run))].slice(0, 20);
+  document.getElementById(`${design}-results`).replaceChildren(
     table(
-      ["Date", "Commit", ...names],
-      history.slice(0, 20).map((run) => [
-        run.date,
-        run.commit.slice(0, 8),
-        ...names.map((name) => speed(run, name)),
+      ["Machine", "", "µs per cycle", "Commit", "Date"],
+      columns.map(([latest, name]) => [
+        latest.machine,
+        labels[name] ?? name,
+        speed(latest, name),
+        latest.commit.slice(0, 8),
+        latest.date,
       ]),
+    ),
+    element("p", "The last 20 runs, in µs per cycle:"),
+    table(
+      ["Date", "Commit", ...columns.map(([{ runner }, name]) => `${labels[name] ?? name} (${runner})`)],
+      runs.map((run) => {
+        const entries = history.filter((entry) => entry.run === run);
+        return [
+          entries[0].date,
+          entries[0].commit.slice(0, 8),
+          ...columns.map(([latest, name]) => {
+            const entry = entries.find((entry) => entry.runner === latest.runner);
+            const moved = entry && entry.machine !== latest.machine;
+            return speed(entry, name) + (moved ? ` (on ${entry.machine})` : "");
+          }),
+        ];
+      }),
     ),
   );
 };
-show("rocket");
 show("rocket-dhrystone");
 show("fft");
