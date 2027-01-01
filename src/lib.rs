@@ -85,6 +85,8 @@ pub mod sim;
 
 pub mod compiled;
 
+pub mod rtl_files;
+
 // ADR 0021: behavioral-RTL on-ramp (`jacquard build`) via embedded YoWASP Yosys.
 #[cfg(feature = "synth")]
 pub mod synth;

@@ -43,6 +43,30 @@ design.v: behavioral RTL → synthesized [YoWASP Yosys, functional QoR] → <cac
 
 ---
 
+### Several files
+
+Give a file list whose name ends in `.f` in place of the design:
+
+```
+jacquard sim chip.f in.vcd out.vcd NUM_BLOCKS
+```
+
+```
+// chip.f
++incdir+include
++define+WIDTH=8
+rtl/pkg.sv      // a package goes before the files that import it
+rtl/top.sv
+-F ip/uart.f    // another list
+```
+
+Paths are relative to the folder of the list they're in. `-I <folder>` and `-D <define>` also work. Anything else is an
+error.
+
+- If a define is given twice, the last one counts. Write a quote in one as `\"`.
+- Headers are found beside the file that includes them and in the include folders, for a single RTL file too.
+- An `` `include `` needs a name in quotes or `<>`. One made by a macro, as in `` `include `HEADER ``, is an error.
+
 ## Providing `yosys.wasm`
 
 The synthesis engine requires `yosys.wasm` (the YoWASP Yosys WebAssembly
@@ -176,7 +200,8 @@ blocks) synthesize correctly via the `GEM_ASSERT` mapping above.
 controls and most `initial` blocks (other than register initialization) without a
 warning.
 
-**Latches are not supported.** Synthesis stops and lists each one with its source line.
+**Latches are not supported**, and neither are flops with an asynchronous reset to a value
+that can change. Synthesis stops and lists each one with its source line.
 To gate a clock, use an enable in the flop's block, or a `CKLNQD` cell.
 
 ---

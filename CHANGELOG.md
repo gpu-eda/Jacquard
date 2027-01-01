@@ -11,6 +11,9 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Added
 
+- **RTL in several files.** `sim` and `cosim` take a file list (`chip.f`) in place of the design, with include
+  folders, defines and other lists. Headers beside a single RTL file are found too, and errors in the RTL are
+  named in Jacquard's own error. See `docs/accepted-rtl.md`.
 - **`jacquard sim --backend cpu`.** Compiles a gate-level design to machine code and runs it
   on one CPU thread, with no GPU, compiler or partitioning. It skips logic whose inputs
   haven't changed, so it suits small or mostly idle designs. A cycle of Rocket takes 1.9 µs
@@ -79,8 +82,8 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Fixed
 
-- **A latch in the RTL stops the run with an error that names it.** Before, `sim` and `cosim` could run the design
-  with the latch's new value one step late.
+- **A latch in the RTL stops the run with an error that names it**, and so does a flop with an asynchronous reset
+  to a value that isn't constant. Before, `sim` and `cosim` could run the design with the new value one step late.
 - **With `--xprop`, an assertion of an unknown value fails, as in Verilog.** Before, `sim` used whatever bit stood for it.
 - **`cosim` checks the design's assertions, and prints its `$display` messages.** It ignored both, so a run with a
   failing assertion passed. Now it ends with `SIMULATION: FAILED` and a non-zero exit code.

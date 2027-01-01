@@ -348,6 +348,12 @@ pub fn resolve_netlist_input(design: &Path, d: &InputDispatch) -> anyhow::Result
         return synth_input(design, d);
     }
 
+    if crate::rtl_files::is_file_list(design) {
+        clilog::info!("{}: a list of RTL files → synthesizing", design.display());
+        return synth_input(design, d)
+            .map_err(|e| anyhow::anyhow!("{}: synthesis error: {e:#}", design.display()));
+    }
+
     match sverilogparse::SVerilog::parse_file(design) {
         Ok(sv) => {
             let unrecognized = unrecognized_cells(&sv);

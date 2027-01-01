@@ -14,10 +14,12 @@
 //! functional on-ramp; bring-your-own DC remains the performance path
 //! (synthesis quality sets GPU speed).
 
+use crate::rtl_files::{is_file_list, RtlFiles};
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 use wasmtime::{Engine, Linker, Module, Store};
 use wasmtime_wasi::p1::{self, WasiP1Ctx};
+use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
 use wasmtime_wasi::{DirPerms, FilePerms, I32Exit, WasiCtxBuilder};
 
 /// The aigpdk files that the script reads, embedded so that `build` is self-contained
@@ -39,6 +41,9 @@ const SUPPORT_FILES: [(&str, &str); 4] = [
 /// A memory that isn't mapped to a RAM becomes flops, which takes minutes at this many
 /// words and grows with the size.
 const MAX_FLOP_MEMORY_WORDS: u32 = 4096;
+
+/// Writing more than this to stderr would stop Yosys.
+const MAX_STDERR_BYTES: usize = 64 << 20;
 
 /// Options controlling an embedded-Yosys synthesis run (ADR 0021).
 pub struct SynthOptions {
@@ -65,39 +70,35 @@ impl Default for SynthOptions {
     }
 }
 
-/// Synthesize a single behavioral RTL `design` to a gate-level aigpdk netlist,
+/// Synthesize a behavioral RTL `design`, one file or a file list, to a gate-level aigpdk netlist,
 /// returning the path to the (cached) `.gv`.
 ///
 /// The result is cached under `$XDG_CACHE_HOME/jacquard` keyed by the content
-/// hash of the design source, the generated synthesis script, and the
+/// hash of the design's files, the generated synthesis script, and the
 /// `yosys.wasm` module — so a repeat `sim`/`cosim` run of the same RTL skips
 /// synthesis entirely (mirroring the compiled-module cache next to it).
 pub fn synthesize(design: &Path, opts: &SynthOptions) -> Result<PathBuf> {
     let (wasm_path, share_dir) = locate_yosys_wasm(opts.yosys_wasm.as_deref())?;
 
-    let design_bytes =
-        std::fs::read(design).with_context(|| format!("reading design {}", design.display()))?;
+    let rtl = RtlFiles::read(design)?;
     let wasm_bytes =
         std::fs::read(&wasm_path).with_context(|| format!("reading {}", wasm_path.display()))?;
 
     // Pick the SystemVerilog frontend once per wasm module (probe + cache).
     let use_slang = read_slang_available(&wasm_path, &share_dir);
 
-    // The design is copied into the work dir under its basename; the script
-    // references that basename.
-    let base = design
-        .file_name()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "input.v".to_string());
+    if !use_slang && is_file_list(design) {
+        bail!("a file list needs a Yosys with yosys-slang, which the pinned one has");
+    }
     let script = synth_script(
-        std::slice::from_ref(&base),
+        &rtl.sources,
         opts.top_module.as_deref(),
         opts.keep_assertions,
         use_slang,
     );
 
     let cache_key = synth_cache_key(
-        &design_bytes,
+        &rtl,
         &script,
         &wasm_bytes,
         &SUPPORT_FILES.map(|(_, contents)| contents),
@@ -122,7 +123,19 @@ pub fn synthesize(design: &Path, opts: &SynthOptions) -> Result<PathBuf> {
         for (name, contents) in SUPPORT_FILES {
             std::fs::write(wp.join(name), contents)?;
         }
-        std::fs::write(wp.join(&base), &design_bytes)?;
+        for (name, contents) in &rtl.files {
+            let copy = wp.join(name);
+            // One name can also be there in another case, if the system ignores that.
+            if copy.exists() && std::fs::read(&copy)? != *contents {
+                bail!(
+                    "{name} has the name of another file that Yosys needs, maybe in upper or \
+                     lower case. Please rename it"
+                );
+            }
+            std::fs::create_dir_all(copy.parent().expect("it's in the work dir"))?;
+            std::fs::write(copy, contents)?;
+        }
+        std::fs::write(wp.join("rtl_files.f"), slang_args(&rtl.args))?;
         std::fs::write(wp.join("synth.ys"), &script)?;
 
         // `-l`: Yosys tees its log to the file as well as stdout, so a crash can
@@ -199,15 +212,10 @@ pub fn synthesize(design: &Path, opts: &SynthOptions) -> Result<PathBuf> {
 /// can't change it, and a test that cannot fail is worse than none.
 ///
 /// If the synthesis run gains an input file, add it to `SUPPORT_FILES`.
-fn synth_cache_key(
-    design_bytes: &[u8],
-    script: &str,
-    wasm_bytes: &[u8],
-    support: &[&str],
-) -> String {
+fn synth_cache_key(rtl: &RtlFiles, script: &str, wasm_bytes: &[u8], support: &[&str]) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    design_bytes.hash(&mut h);
+    rtl.hash(&mut h);
     script.hash(&mut h);
     wasm_bytes.hash(&mut h);
     for s in support {
@@ -262,6 +270,12 @@ fn probe_help(wasm_path: &Path, share_dir: &Path, cmd: &str) -> Result<String> {
     Ok(std::fs::read_to_string(wp.join("probe.log")).unwrap_or_default())
 }
 
+/// Arguments for `read_slang -f`, in single quotes, where slang doesn't replace a `$name`.
+fn slang_args(args: &[String]) -> String {
+    let quoted = |arg: &String| format!("'{}'\n", arg.replace('\'', r#"'"'"'"#));
+    args.iter().map(quoted).collect()
+}
+
 /// Generate the aigpdk synthesis script (Yosys path of `docs/synthesis-flow.md`,
 /// plus memory mapping and assertion lowering). Fronts SystemVerilog with
 /// `read_slang` when available (`use_slang`), else `read_verilog -sv`.
@@ -273,7 +287,8 @@ fn synth_script(
 ) -> String {
     let reads = if use_slang {
         // yosys-slang is a whole-program elaborator: read all files in one call.
-        format!("read_slang {}", inputs.join(" "))
+        // On more threads by default from 4 files, and WASM has none.
+        "read_slang --threads=1 -f rtl_files.f".to_string()
     } else {
         inputs
             .iter()
@@ -314,10 +329,13 @@ flatten
 proc
 opt_expr; opt_dff; opt_merge; opt_clean
 # The latches left would become flops with a set and reset, whose new value is seen a step
-# late. yosys_error explains this one.
+# late. So would flops with a reset value that can change. yosys_error explains these two.
 select -set latches t:$dlatch t:$adlatch t:$dlatchsr
-dump -o latches.il @latches
+dump -o refused.il @latches
 select -assert-none @latches
+select -set async_loads t:$aldff t:$aldffe
+dump -o refused.il @async_loads
+select -assert-none @async_loads
 memory -nomap
 memory_libmap -D ASYNC_READ_AS_FLOPS -lib memlib_yosys.txt -logic-cost-rom 100 -logic-cost-ram 100
 # The memories left become flops. yosys_error explains this one.
@@ -568,7 +586,12 @@ fn run_yosys_wasm(
     p1::add_to_linker_sync(&mut linker, |t| t)?;
 
     let mut builder = WasiCtxBuilder::new();
-    builder.inherit_stdin().inherit_stdout().inherit_stderr();
+    // yosys-slang's errors are only on stderr, and not in Yosys's log.
+    let stderr = MemoryOutputPipe::new(MAX_STDERR_BYTES);
+    builder
+        .inherit_stdin()
+        .inherit_stdout()
+        .stderr(stderr.clone());
     builder.args(argv);
     // cwd -> work dir (relative reads/writes land here)
     builder.preopened_dir(work_dir, ".", DirPerms::all(), FilePerms::all())?;
@@ -585,7 +608,11 @@ fn run_yosys_wasm(
     let instance = linker.instantiate(&mut store, &module)?;
     let start = instance.get_typed_func::<(), ()>(&mut store, "_start")?;
 
-    match start.call(&mut store, ()) {
+    let result = start.call(&mut store, ());
+    let stderr = stderr.contents();
+    eprint!("{}", String::from_utf8_lossy(&stderr));
+    std::fs::write(work_dir.join("stderr.log"), &stderr)?;
+    match result {
         Ok(()) => Ok(()),
         Err(e) => match e.downcast_ref::<I32Exit>() {
             Some(exit) if exit.0 == 0 => Ok(()),
@@ -613,20 +640,47 @@ fn yosys_error(code: i32, work_dir: &Path) -> String {
             names.split_whitespace().collect::<Vec<_>>().join(", ")
         );
     }
+    let refused_signals = || {
+        let cells = std::fs::read_to_string(work_dir.join("refused.il")).unwrap_or_default();
+        signal_list(&cells)
+    };
     if error.contains("@latches") {
-        let cells = std::fs::read_to_string(work_dir.join("latches.il")).unwrap_or_default();
         return format!(
             "latches aren't supported, and this design has some:\n{}  \
              If you didn't mean to make one, give the signal a value on every path through its \
              block. To gate a clock, use an enable in the flop's block instead, or a CKLNQD cell.",
-            latch_list(&cells)
+            refused_signals()
+        );
+    }
+    if error.contains("@async_loads") {
+        return format!(
+            "these flops have an asynchronous reset to a value that isn't constant, which isn't \
+             supported:\n{}  \
+             Reset them to a constant, or load the value at the clock edge.",
+            refused_signals()
+        );
+    }
+    // yosys-slang writes its own as `file:line:column: error: text`.
+    let stderr = std::fs::read_to_string(work_dir.join("stderr.log")).unwrap_or_default();
+    let errors: Vec<&str> = stderr.lines().filter(|l| l.contains("error: ")).collect();
+    if error.starts_with("Compilation failed") && !errors.is_empty() {
+        const SHOWN: usize = 10;
+        let more = errors.len().saturating_sub(SHOWN);
+        let more = if more > 0 {
+            format!("\n    and {more} more, above")
+        } else {
+            String::new()
+        };
+        return format!(
+            "the RTL has errors:\n    {}{more}",
+            errors[..errors.len().min(SHOWN)].join("\n    ")
         );
     }
     error.trim_end().to_string()
 }
 
-/// A line for each signal and source line in Yosys's dump of the latches.
-fn latch_list(cells: &str) -> String {
+/// A line for each signal and source line in Yosys's dump of some flops or latches.
+fn signal_list(cells: &str) -> String {
     let mut latches = std::collections::BTreeSet::new();
     let mut src = "";
     for line in cells.lines().map(str::trim) {
@@ -690,17 +744,25 @@ fn describe_wasm_trap(e: &anyhow::Error, work_dir: &Path) -> String {
 mod tests {
     use super::*;
 
+    fn rtl(text: &str) -> RtlFiles {
+        RtlFiles {
+            files: [("m.v".to_string(), text.into())].into(),
+            args: vec!["m.v".to_string()],
+            sources: vec!["m.v".to_string()],
+        }
+    }
+
     const SUP: &[&str] = &["a library", "memory rules"];
 
     #[test]
-    fn latches_are_listed_once_each() {
+    fn signals_are_listed_once_each() {
         let cell = |src, q| {
             format!("  attribute \\src \"{src}\"\n  cell $dlatch $4\n    connect \\Q {q}\n  end\n")
         };
         let cells = cell("a.sv:2.2", "\\u0.q [0]")
             + &cell("a.sv:2.2", "\\u0.q [1]")
             + &cell("a.sv:8.2", "\\b");
-        assert_eq!(latch_list(&cells), "    u0.q  a.sv:2.2\n    b  a.sv:8.2\n");
+        assert_eq!(signal_list(&cells), "    u0.q  a.sv:2.2\n    b  a.sv:8.2\n");
     }
 
     /// Every input that changes the netlist must change the key. A miss here is
@@ -709,7 +771,7 @@ mod tests {
     #[test]
     fn cache_key_covers_each_direct_input() {
         let base = synth_cache_key(
-            b"module m(); endmodule",
+            &rtl("module m(); endmodule"),
             "read_verilog m.v\n",
             b"\0asm-a",
             SUP,
@@ -718,7 +780,7 @@ mod tests {
         assert_ne!(
             base,
             synth_cache_key(
-                b"module n(); endmodule",
+                &rtl("module n(); endmodule"),
                 "read_verilog m.v\n",
                 b"\0asm-a",
                 SUP
@@ -728,7 +790,7 @@ mod tests {
         assert_ne!(
             base,
             synth_cache_key(
-                b"module m(); endmodule",
+                &rtl("module m(); endmodule"),
                 "read_slang m.v\n",
                 b"\0asm-a",
                 SUP
@@ -738,7 +800,7 @@ mod tests {
         assert_ne!(
             base,
             synth_cache_key(
-                b"module m(); endmodule",
+                &rtl("module m(); endmodule"),
                 "read_verilog m.v\n",
                 b"\0asm-b",
                 SUP
@@ -751,7 +813,7 @@ mod tests {
     /// design, the script, the wasm, nor `CARGO_PKG_VERSION`, which only moves at release.
     #[test]
     fn cache_key_covers_the_support_files() {
-        let k = |support: &[&str]| synth_cache_key(b"d", "s", b"w", support);
+        let k = |support: &[&str]| synth_cache_key(&rtl("d"), "s", b"w", support);
         for i in 0..SUP.len() {
             let mut edited = SUP.to_vec();
             edited[i] = "edited";
@@ -773,7 +835,7 @@ mod tests {
     /// Keys are filenames; a stray path separator would escape the cache dir.
     #[test]
     fn cache_key_is_a_plain_filename() {
-        let k = synth_cache_key(b"d", "s", b"w", SUP);
+        let k = synth_cache_key(&rtl("d"), "s", b"w", SUP);
         assert!(k.starts_with("synth-") && k.ends_with(".gv"), "{k}");
         assert!(!k.contains('/') && !k.contains(".."), "{k}");
     }

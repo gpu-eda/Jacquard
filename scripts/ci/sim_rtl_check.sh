@@ -65,4 +65,28 @@ if "$BIN" sim "$RTL/latch.sv" "$RTL/display_stimulus.vcd" "$OUT/latch.vcd" 1 "$@
   fail "a design with a latch ran"
 fi
 grep -q "    held  latch.sv:9" "$OUT/log" || fail "the error doesn't name the latch"
+# A file list, with a package, an include folder, a header beside its source and a define. The
+# messages are Icarus Verilog's. They change with a header, so the cache has to notice that.
+cp -R "$RTL/several" "$OUT/several"
+several() {
+  "$BIN" sim "$OUT/several/several.f" "$RTL/display_stimulus.vcd" "$OUT/out.vcd" 1 \
+    --emit-synth "$OUT/several.gv" "$@" > "$OUT/messages" 2> "$OUT/log"
+}
+for start in 1234 4321; do
+  sed "s/1234/$start/" "$RTL/several/rtl/beside.svh" > "$OUT/several/rtl/beside.svh"
+  # Twice, as the first also prints Yosys's log.
+  several "$@" || fail "sim several.f exited with an error"
+  several "$@" || fail "sim several.f exited with an error"
+  grep -q "^$start + " "$OUT/messages" || fail "a change to an included file was missed"
+  if [ "$start" = 1234 ]; then
+    diff "$RTL/expected/several.txt" "$OUT/messages" || fail "several.f's messages changed"
+  fi
+done
+grep -q 'src = "rtl/accumulator.sv:14\.' "$OUT/several.gv" || fail "several.f lost a file's name or line"
+echo "assign gone = nowhere;" >> "$OUT/several/rtl/beside.svh"
+if several "$@"; then
+  fail "RTL with an error ran"
+fi
+grep -q "^    rtl/beside.svh:2:.*error: " "$OUT/log" || fail "the error doesn't name the included file"
+
 echo "RTL with memories, assertions and a \$display is simulated correctly"
