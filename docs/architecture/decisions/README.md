@@ -121,6 +121,7 @@ retired as the records are reframed to the immutable model.*
 | [0038](0038-one-meaning-for-each-timing-option.md) | One meaning for each timing option | Accepted |
 | [0039](0039-published-benchmarks-come-from-a-weekly-run.md) | Published benchmarks come from a weekly run | Accepted |
 | [0040](0040-a-given-liberty-file-comes-first.md) | A given Liberty file comes before the built-in cell data | Accepted |
+| [0041](0041-users-and-developers-get-separate-books.md) | Users and developers get separate books | Proposed |
 
 ## How the decisions relate
 
