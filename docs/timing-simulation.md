@@ -292,6 +292,10 @@ inputs change on the edge.
 - **Reset recovery and removal aren't checked.**
 - **Common clock path pessimism isn't removed.**
 
+An event-driven simulator with SDF delays covers some of these. The
+[multi-clock plan](plans/multi-clock-and-stimulus-architecture.md#open-questions-what-gate-level-simulation-with-sdf-finds)
+lists what Jacquard might do about each one.
+
 ## How close it is to OpenSTA
 
 This compares each flop's slack with OpenSTA's, from the same delays. Negative differences are on the

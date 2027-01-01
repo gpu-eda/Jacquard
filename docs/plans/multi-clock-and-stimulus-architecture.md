@@ -53,8 +53,9 @@ Worth pinning down so the gap is precise:
   VCD with no host-side reactive logic. This is, in effect, the "Level 1"
   precomputed-edge mode described below; the gap is between cosim's reactive
   loop and sim's flat replay, not in the kernel itself.
-- **CDC checking.** None today. SDF setup/hold checks exist
-  (`src/timing_report.rs`) but are not wired through any CDC-specific path.
+- **CDC checking.** None today. Setup and hold are checked against one clock
+  period for the whole design (`src/path_timing.rs`), whichever domains a path
+  connects.
 
 ## Architecture: two orthogonal axes
 
@@ -297,6 +298,111 @@ Documented now so the design space is on record:
   [`cdc-jitter-completion.md`](cdc-jitter-completion.md). X-injection
   stays deferred until MC.1 lands.
 
+## Open questions: what gate-level simulation with SDF finds
+
+Commercial teams sign off timing with static analysis, then still run some gate-level simulation in
+an event-driven simulator with delays from SDF. This section lists why, what Jacquard does about each
+reason after [Decision 0031](../architecture/decisions/0031-arrival-times-computed-once.md), and where
+the two axes might help. Nothing here is decided or scheduled, and the first steps are ideas that
+nobody has tested.
+
+The axes suggest one approach for all of it: **find the place and the moment quickly, then examine
+them slowly.** Islands and static slack give the place, a small cone of gates. A fast run gives the
+moment, a window of cycles. Replay from a checkpoint
+([Decision 0024](../architecture/decisions/0024-traces-from-checkpoints.md), replay not built) could
+hand both to an event-driven simulator, which would then have little to do.
+
+| Reason for SDF simulation | Jacquard today | Axis that might help |
+|---|---|---|
+| Q1. Timing constraints can be wrong | One clock period for every path, and no exceptions | Both |
+| Q2. Reset release | X-propagation finds unreset flops. Recovery and removal aren't checked | Both |
+| Q3. Clock-domain crossings | Jitter moves VCD timestamps only | Spatial |
+| Q4. Glitches on clocks and resets | Not modelled | Both |
+| Q5. Power and IR drop from real activity | No activity output | Temporal |
+| Q6. The final netlist behaves like the RTL | Covered for function, and speed is the advantage | Temporal |
+
+### Q1. Can a run show that a timing exception is wrong?
+
+STA believes the false paths, multicycle paths and clocks it's given. Jacquard reads none of them, so
+it reports valid exceptions as violations along with the wrong ones.
+
+- **First step, spatial:** give each pair of launch and capture domains its own period. This also
+  fixes the half-period limit in [Timing simulation](../timing-simulation.md#what-the-model-leaves-out).
+  MC.1's domain tags supply the pairs.
+- **Then, temporal:** report a failing flop only if a flop that launches one of its failing paths
+  changed on the previous edge. A multicycle path whose source has been still for a cycle would stop
+  being reported. Paths longer than two periods need a longer history.
+- **Open:** how many reports does that remove on a real design? Are arrivals that depend on the values
+  of each gate's inputs worth their cost after that? They need a time for each signal, which rules out
+  the GPU kernel but may suit the [compiled CPU backend](compiled-cpu-backend.md).
+- **Measured (2026-12-29):** [on the MCU SoC](../architecture/decisions/spikes/false-timing-reports.md),
+  every setup report is false. Tracking rise and fall with unateness removes 94% of them and matches
+  OpenSTA. The filter on launching flops leaves 28% of the rest. Checking the values on the path, for the
+  reported cycles only, removes them all. That runs on the host and needs no time for each signal in the
+  engine.
+- **Open:** should Jacquard read SDC exceptions and report the ones that a run contradicts?
+
+### Q2. Does the design start correctly whenever reset is released?
+
+- **First step, spatial:** check recovery and removal on the host, next to setup and hold. The arrival
+  at each reset pin is a static path like any other, but the timing IR has to carry the two limits.
+- **Then, temporal:** move the release by a few edges, from a seed, over many runs. The seeds of
+  [Decision 0012](../architecture/decisions/0012-cdc-jitter-injection.md) could drive it.
+- **Open:** if some flops of an island leave reset one cycle after the others, does the design still
+  start? The static check says which flops could.
+
+### Q3. Do the crossings survive any phase between the clocks?
+
+STA usually excludes these paths. Decision 0012 covers jitter, and
+[its plan](cdc-jitter-completion.md) has the remaining work.
+
+- **First step, spatial:** use MC.1's boundary to tell crossings from ordinary paths, and check a
+  crossing by the distance between the two edges and not by a period.
+- **Then:** when the data changes inside the capture flop's setup and hold window, capture X or a
+  random value. This gives the effect of metastability on the logic without simulating it.
+- **Open:** X spreads pessimistically and a random value needs many runs. Which one finds real bugs
+  with fewer false alarms?
+
+### Q4. Can a glitch reach a clock or a reset?
+
+A lockstep kernel never sees a glitch, and this is the question that needs event-driven simulation
+most.
+
+- **First step, spatial:** list the clock-gate enables and the asynchronous set and reset pins that are
+  driven by logic, not directly by a flop. That list needs no simulation, and we expect it to be short.
+- **Then, temporal:** flag the cycles in which two or more inputs of such a cone change. Only those
+  cycles can glitch if a single changing input has one path to the output. Reconvergent paths need
+  their own rule.
+- **Open:** is an event-driven simulation of just those cones and cycles practical? It could be ours,
+  on the CPU backend, or CVC, which CI already uses as a timing reference.
+- **Measured (2026-12-29):** [five designs](../architecture/decisions/spikes/glitch-cones.md) have almost no
+  such cones, but none has a clock gate, and Jacquard rejects a PDK's clock gates. The
+  [C64's chip selects](../architecture/decisions/spikes/chip-select-glitches.md) do glitch. Recording in
+  Jacquard and replaying the distinct steps in CVC showed it, so our own event-driven simulator isn't
+  needed for cones like these.
+
+### Q5. Can Jacquard find the window that a power tool should analyse?
+
+- **First step, temporal:** count toggles per region over a long run and report the busiest windows.
+  Power tools take activity files, and long workloads are where Jacquard's speed pays.
+- **Open:** zero-delay toggles leave out glitch power. Is the ranking of windows still right without it?
+- **Open:** feeding IR drop back into delays
+  ([#13](https://github.com/gpu-eda/Jacquard/issues/13)) depends on the answer.
+
+### Q6. What else does the final netlist need?
+
+Scan insertion, clock-tree synthesis and late ECOs change the netlist after the RTL is verified.
+Jacquard already runs that netlist.
+
+- **Open:** what do teams need to use it for this? Candidates are scan and test-mode patterns, and
+  MC.5's comparison of a run with a recording, applied between the RTL and the final netlist.
+
+### What to try first
+
+Q1's period for each domain pair and Q4's list of driven clock and reset pins. Both are host-side
+analysis on data that Jacquard has already loaded, and later steps build on both. MC.1 comes first
+for a design with several clocks.
+
 ## Out of scope (explicit non-goals)
 
 These come up adjacent and are worth being clear about:
@@ -312,11 +418,12 @@ These come up adjacent and are worth being clear about:
 - **Structural CDC checking** (synchronizer recognition rules, gray-code
   analysis). Different product. MC.1's boundary metadata enables a *light*
   diagnostic but not a verification flow.
-- **DUT-internal `#delay`.** Requires an event-driven kernel; destroys the
-  batched dataflow that gives Jacquard its speedup. Permanently
-  unsupported.
-- **Async resets / latches in DUT.** Same reason. Permanently unsupported
-  (already documented in `CLAUDE.md`).
+- **DUT-internal `#delay` in the GPU kernel.** Requires an event-driven kernel;
+  destroys the batched dataflow that gives Jacquard its speedup. Permanently
+  unsupported there. Q4 above asks about event-driven simulation of a few cones
+  outside the kernel.
+- **Latches in DUT.** Same reason (already documented in `CLAUDE.md`).
+  Asynchronous set and reset on flops are supported.
 
 ## Implementation triggers
 
