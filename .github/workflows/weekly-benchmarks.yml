@@ -171,6 +171,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      issues: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -184,3 +185,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 benchmarks/ci/publish.py results
+      - name: Open, update or close the issues on slowdowns
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 benchmarks/ci/slowdowns.py results

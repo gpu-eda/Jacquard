@@ -51,7 +51,8 @@ The results load from the project's site. If they don't appear, see the
 
 ## How CI uses it
 
-The weekly run adds its results to this page. It can also be started by hand, as the workflow "Weekly benchmarks".
+The weekly run adds its results to this page. If a design got slower, it opens an
+[issue](https://github.com/gpu-eda/Jacquard/issues?q=label%3Aregression) for that architecture. It can also be started by hand, as the workflow "Weekly benchmarks".
 
 Every pull request that changes code also runs the benchmarks on one of GitHub's Macs, with its own build and with
 the last one from `main`. If a backend is more than 20% slower, the pull request gets a warning, but it doesn't fail.
