@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-f4b271d3.js";
+            window.path_to_searchindex_js = "../searchindex-89ea2774.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-01e41daa.js"></script>
@@ -241,9 +241,11 @@ library’s generated <strong>cell-model IR</strong> descriptor, which also carr
 cell’s logic and sequential classification, with the simulation corner picked
 explicitly via <code>--corner</code> rather than read from the netlist or SDF. The bundled
 PDKs ship descriptors built in; <code>--cell-descriptor</code> supplies one for another
-library. A runtime <code>.lib</code> parse (<code>liberty_parser::TimingLibrary</code>) remains only
-behind <code>--liberty</code>, for libraries without a descriptor.
-<a href="decisions/0019-cell-model-ir.html">Decision 0019</a>.</p>
+library. <code>--liberty</code> overrides the descriptor’s timing with a <code>.lib</code> file read
+at run time. Cells that the file lacks keep the descriptor’s, with a warning
+(<code>liberty_parser::resolve_timing_library</code>).
+<a href="decisions/0019-cell-model-ir.html">Decision 0019</a>,
+<a href="decisions/0040-a-given-liberty-file-comes-first.html">Decision 0040</a>.</p>
 <p><code>--corner</code> picks the corner of both. A cell that the timing file lacks takes the library’s corner of the same name, or the
 library’s default with a warning. <code>sim</code>, <code>cosim</code> and <code>dump-paths</code> share one set of timing options (<code>TimingOptions</code> in
 <code>src/sim/setup.rs</code>), and <code>settle_timing</code> in the same file turns them into delays and clocks.

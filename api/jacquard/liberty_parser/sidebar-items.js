@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["LibraryCorner"],"fn":["resolve_timing_library"],"struct":["CellTiming","PinTiming","TimingArc","TimingLibrary"]};
+window.SIDEBAR_ITEMS = {"enum":["LibraryCorner"],"fn":["resolve_timing_library"],"struct":["CellTiming","TimingArc","TimingLibrary"]};

@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-f4b271d3.js";
+            window.path_to_searchindex_js = "searchindex-89ea2774.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-01e41daa.js"></script>
@@ -232,7 +232,7 @@ too: see <a href="#violations-in-cosim">Violations in <code>cosim</code></a>.</p
 <tr><td><code>--sdf &lt;path&gt;</code></td><td>all three</td><td>The same, with the SDF file converted when the run starts. Needs OpenSTA and <code>--liberty</code>.</td></tr>
 <tr><td><code>--sdc &lt;path&gt;</code></td><td>all three</td><td>The SDC file with the design’s clocks, for converting <code>--sdf</code>. Without it there are no clock arrivals, so <code>cosim</code> doesn’t check hold, and the other slacks can be wrong.</td></tr>
 <tr><td><code>--corner &lt;name&gt;</code></td><td>all three</td><td>Process corner of the delays. Needed if the timing file has several. Cells that the file lacks take the library’s corner of that name, or its default with a warning.</td></tr>
-<tr><td><code>--liberty &lt;path&gt;</code></td><td>all three</td><td>Liberty file of the cell library. <code>--sdf</code> needs it. Without a timing file, delays come from the library alone: from its <a href="adding-a-pdk.html">descriptor</a> if it has one, as SKY130, GF180MCU and SG13G2 do, or else from this file. There’s a warning if the file isn’t used.</td></tr>
+<tr><td><code>--liberty &lt;path&gt;</code></td><td>all three</td><td>Liberty file of the cell library. <code>--sdf</code> needs it. Without a timing file, every delay comes from it. With one, it covers the cells that the timing file lacks. Cells that this file lacks too take theirs from the library’s <a href="adding-a-pdk.html">descriptor</a>, if it has one, with a warning.</td></tr>
 <tr><td><code>--clock-period &lt;ps&gt;</code></td><td>all three</td><td>Clock period that setup is checked against. It can be left out if the timing file has the SDC’s clocks, and for <code>sim</code> and <code>dump-paths</code> if they share one period. Otherwise those two need it for timing checks. In <code>cosim</code> it replaces the config’s period, and also sets the speed of the clock. With a <code>clocks</code> list, one of those has to have this period, or the first has to have none. There is no default.</td></tr>
 <tr><td><code>--override-sdc-period &lt;ps&gt;</code></td><td>all three</td><td>Allow <code>--clock-period</code> to <a href="#clocks-that-differ-from-the-sdc">differ from the SDC</a>. Takes the SDC’s period.</td></tr>
 <tr><td><code>--timed</code></td><td><code>sim</code>, <code>cosim</code></td><td>Put <a href="timing-simulation.html#--timed-output">arrival times</a> in the output VCD.</td></tr>
