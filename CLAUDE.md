@@ -79,7 +79,6 @@ NetlistDB (Verilog) → AIG → StagedAIG → Partitions → FlattenedScript →
 ### Binary Tools (`src/bin/`)
 
 - **`jacquard.rs`**: Unified CLI — `jacquard sim` (GPU simulation), `jacquard cosim` (co-simulation), `jacquard dump-paths` (timing analysis, no GPU)
-- **`timing_analysis.rs`**: Static timing analysis utility (development tool)
 
 ### Dependencies (`vendor/eda-infra-rs` submodule)
 

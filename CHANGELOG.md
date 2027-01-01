@@ -128,6 +128,10 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Changed
 
+- **Removed: `sim --enable-timing`, `--timing-clock-period` and `--timing-report-violations`, `dump-paths --level-split`, and the
+  `timing_analysis` program.** They used a second timing calculation, which ignored the timing file. Use `jacquard dump-paths` for the worst
+  paths, with `--json` in place of `timing_analysis --format json`, and `--timing-summary` for the violations of a run. For one release, the removed
+  options stop with an error that says what to use. See Decision 0038.
 - **`dump-paths` reads the timing file.** It ignored `--timing-ir` and `--sdf`, and used library delays instead. It now has the same slacks as
   the timing reports, lists every cell and wire on the worst setup and hold paths, and has a `--json` option. The text it prints is different.
 - **Clock periods have no defaults.** `sim` used 25,000 ps for timing checks, `cosim` 40,000 ps, and `dump-paths`, `timing_analysis`

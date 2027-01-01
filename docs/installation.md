@@ -41,7 +41,7 @@ cargo binstall --git https://github.com/gpu-eda/Jacquard jacquard-sim \
   --disable-strategies compile,quick-install
 ```
 
-Installs the `jacquard` binary (+ `timing_analysis`) on **macOS/Metal**. The
+Installs the `jacquard` binary on **macOS/Metal**. The
 crate is the **`jacquard-sim`** package (the binary it installs is still
 `jacquard`); the `--git` form is required because it's **not on crates.io**
 (its dependencies are a vendored fork carrying in-flight patches), so binstall
@@ -74,7 +74,7 @@ input directly.
 
 Download `jacquard-<version>-<target>.tar.gz` from the
 [releases page](https://github.com/gpu-eda/Jacquard/releases), extract,
-and put `jacquard`, `timing_analysis`, and `opensta-to-ir` on your `PATH`.
+and put `jacquard` and `opensta-to-ir` on your `PATH`.
 The GPU kernel is embedded, but the binary still needs Homebrew LLVM at
 runtime (`brew install llvm`) — see the note above.
 

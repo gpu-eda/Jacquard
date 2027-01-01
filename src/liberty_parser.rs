@@ -149,7 +149,7 @@ pub struct TimingLibrary {
 /// ADR 0019 D5 precedence — the single implementation shared by the `sim
 /// --timed` static-timing path, the no-SDF pre-layout timing path
 /// (`src/sim/setup.rs`), the SDF / timing-IR `liberty_fallback`, and the
-/// `dump-paths` / standalone `timing_analysis` dev tools.
+/// `dump-paths` command.
 ///
 /// Precedence:
 /// 1. **descriptor L4** — cell-model-IR (ADR 0019): explicit
@@ -221,7 +221,7 @@ impl TimingLibrary {
     /// The resulting library exposes the *same* aggregate views the runtime
     /// consumes (`and_gate_delay` / `dff_timing` / `sram_timing` /
     /// `max_combinational_delay` / `clock_to_q` / `setup_time` / `hold_time`),
-    /// so [`crate::aig::AIG::load_timing_library`] needs no changes.
+    /// so its users needn't know which one the library came from.
     ///
     /// `corner_index` selects which within-corner derate triple to read; the
     /// **typ** value is rounded to integer ps (the legacy `TimingLibrary` is

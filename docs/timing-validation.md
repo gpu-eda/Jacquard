@@ -6,7 +6,7 @@ This document describes how GEM validates timing simulation accuracy against ref
 
 ## Overview
 
-GEM's timing simulation (`--timed` and `--enable-timing` flags) must be validated against independent reference simulators to ensure correctness. We use two reference tools:
+GEM's timing simulation (the `--timed` flag) must be validated against independent reference simulators to ensure correctness. We use two reference tools:
 
 - **CVC** (Cadence Verilog Compiler): For post-layout SDF-annotated designs (commercial tool, high confidence)
 - **Icarus Verilog**: For structural Verilog and Liberty-based timing (open source, good for pre-layout)
