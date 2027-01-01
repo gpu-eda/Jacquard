@@ -1920,6 +1920,8 @@ fn main() {
     clilog::init_stderr_color_debug();
     clilog::set_max_print_count(clilog::Level::Warn, "NL_SV_LIT", 1);
     let cli = Cli::parse();
+    #[cfg(feature = "hip")]
+    jacquard::sim::amd_idle::keep_writes();
 
     match cli.command {
         Commands::Sim(args) => cmd_sim(args),

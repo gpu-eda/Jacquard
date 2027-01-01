@@ -148,6 +148,8 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 - **An SDF of another design stops the run.** `--sdf` and `opensta-to-ir` used the library's delays and said nothing. If the SDF fits only in part, the log
   now has OpenSTA's warnings and how many delays it gave. If OpenSTA fails, the error shows why.
 - **`--sdf` finds the top module in the netlist.** It used the file's name, so without `--top-module` most conversions failed, and all from RTL.
+- **Results on the GPU in Ryzen 7000 and 9000 processors are no longer wrong now and then.** It loses writes when it's idle for about 300 µs.
+  Jacquard now sets `AMD_OPT_FLUSH=0` when it finds one.
 - **`--liberty` overrides the built-in cell data.** For SKY130, GF180MCU and SG13G2 it was ignored, so those runs now give other numbers. Cells that the file
   lacks still use the built-in data, with a warning that names them.
 - **`--liberty` uses the file's time unit.** It took every value as picoseconds, so a library in nanoseconds, as most are, gave delays near 0.

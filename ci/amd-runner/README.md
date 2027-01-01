@@ -39,51 +39,33 @@ numeric groups, and runs with `seccomp=unconfined`, which ROCm needs.
 
 ## Lost updates
 
-**This GPU sometimes loses writes when the host's CPUs are all busy.** A kernel
-launch then misses what the launch before it wrote, or the host copies memory from
-before the last launch. HIP results are wrong when that happens, and CI fails now
-and then ([#287](https://github.com/gpu-eda/Jacquard/issues/287)).
+**This GPU loses writes when it has been idle for about 300 µs.** It powers part of itself down, and what kernels wrote that is still in its cache is
+gone. The next launch misses those writes, and so does a copy to the host. It's a known fault of the GPU in Ryzen 7000 and 9000 processors:
+[ROCm's issue](https://github.com/ROCm/rocm-systems/issues/13469), [the driver's](https://gitlab.freedesktop.org/drm/amd/-/issues/5923), and
+[a proposed fix for HIP](https://github.com/ROCm/rocm-systems/pull/17936), which was still open on 2027-01-01.
 
-It isn't caused by Jacquard. [`lost_updates.hip.cpp`](lost_updates.hip.cpp) is a
-standalone HIP program that shows it. Each run below makes 8,000 launches, with
-16 busy loops running on the 12-CPU host:
+Jacquard sets `AMD_OPT_FLUSH=0` when it finds this GPU (`src/sim/amd_idle.rs`), so that each launch writes its results to memory. That costs about 0.5 µs
+a launch. Other HIP programs on this host need the setting too.
 
-| Where the busy loops may run | Runs with a lost or late write |
-|---|---|
-| Any CPU | 17 of 200 |
-| Any CPU but 5 and 11, one physical core | 1 of 200 |
-| The same, with the test kept off that core too | 28 of 200 |
-| Any CPU, but limited to 10 CPUs' worth of time | 28 of 80 |
+[`lost_updates.hip.cpp`](lost_updates.hip.cpp) shows the fault without Jacquard. Measured on this host on 2027-01-01, with ROCm 7.2.4:
 
-On a quiet host, 1,600 runs had no failures (2026-12-31). So the two runners on this host take turns:
+| Wait after each launch | Launches that missed the last write | With `AMD_OPT_FLUSH=0` |
+|---|---:|---:|
+| None | 0 of 10,000 | |
+| 100 µs | 8 of 10,000 | |
+| 300 µs | 9,995 of 10,000 | 0 |
+| 1 ms | 9,995 of 10,000 | 0 |
 
-- **One GPU job at a time.** The HIP and Blackwell jobs in `test.yml` share the concurrency group `nvidia1-gpu`,
-  with `queue: max` so that waiting jobs aren't cancelled. If the Blackwell runner is down, its waiting job
-  holds up the HIP job too. A new job on this host needs the same group.
-- **A free core.** `--cpuset-cpus` keeps the Blackwell runner off one core. This was tried alone first, and wasn't
-  enough. Of the HIP jobs that overlapped a Blackwell job, 4 of 37 failed this way before the change, and 5 of 38 after it.
+It made CI's HIP job fail now and then ([#287](https://github.com/gpu-eda/Jacquard/issues/287)), mostly beside other work, because busy CPUs delay the next launch.
+Two measures against that are still in place: the HIP and Blackwell jobs take turns through the concurrency group `nvidia1-gpu`, and `--cpuset-cpus`
+keeps the Blackwell runner off one core. A new job on this host needs the same group while it's there.
 
-In CI the fault nearly always shows as a `flash_state.bin` that differs in one of the QSPI checkpoint tests, at edge 111 or
-185. The host's copy is from before the last launch. The places repeat because a late copy only shows where the
-last edge changed that state.
-
-CI's QSPI tests, run again and again on this host, failed in 1 of 50 rounds beside the Blackwell suite and in 0 of 53 without it.
-It isn't known what in that suite sets it off. Busy loops, large memory writes and short-lived processes on the same CPUs didn't, in 100 to
-200 runs of the test program each.
-
-None of these prevents it: waiting after every launch, `AMD_SERIALIZE_KERNEL=3`,
-`AMD_SERIALIZE_COPY=3`, or code built for `gfx1036` and run without the override.
-The cause isn't known. This GPU isn't on ROCm's supported list, and no other AMD
-GPU has been tested.
-
-Run the test again after a kernel, driver or ROCm update, with the CPUs loaded and no
-CI job running. With this directory mounted at `/hip` in an `amd-runner` container
-that has the GPU:
+To run the test, with this directory mounted at `/hip` in an `amd-runner` container that has the GPU:
 
 ```sh
 cd /tmp && hipcc -O2 --offload-arch=gfx1030 -x hip /hip/lost_updates.hip.cpp -o lost_updates
-for i in $(seq 16); do timeout 60 sh -c 'while :; do :; done' & done
-./lost_updates 100
+./lost_updates 1 1000
+AMD_OPT_FLUSH=0 ./lost_updates 1 1000
 ```
 
 ## Host hygiene
