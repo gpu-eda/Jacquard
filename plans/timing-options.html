@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-3773dfec.js";
+            window.path_to_searchindex_js = "../searchindex-d04c337d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-6a668afe.js"></script>
@@ -196,8 +196,10 @@
 <li>Work out paths from <code>PathTiming</code>, with every source of delays. For the worst flops, print setup and hold slack, and each cell and wire on the path with its delay.</li>
 <li>Add <code>--json</code>, which <code>timing_analysis</code> has as <code>--format json</code>.</li>
 <li>Remove <code>--enable-timing</code> with its two options, the <code>timing_analysis</code> binary, and the calculation in <code>aig.rs</code> that only they used. The release
-workflow and <code>docs/installation.md</code> name the binary.</li>
+workflow, the Homebrew formula and <code>docs/installation.md</code> name the binary.</li>
 </ol>
+<p><strong>Done,</strong> with two additions. <code>dump-paths</code> no longer partitions the design, which took 42 s of its 43 s on the MCU SoC, so its <code>--level-split</code> had
+no effect and is removed too. The errors for removed options, planned for Phase 2, came with the first options to go.</p>
 <p><strong>Exit:</strong></p>
 <ul>
 <li><code>dump-paths</code> agrees with the timing report on <code>inv_chain_pnr</code>.</li>

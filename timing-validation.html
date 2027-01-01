@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-3773dfec.js";
+            window.path_to_searchindex_js = "searchindex-d04c337d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6a668afe.js"></script>
@@ -184,7 +184,7 @@
 </blockquote>
 <p>This document describes how GEM validates timing simulation accuracy against reference simulators (CVC, Icarus Verilog). It covers test cases, comparison metrics, known simulator differences, and acceptance criteria.</p>
 <h2 id="overview"><a class="header" href="#overview">Overview</a></h2>
-<p>GEM’s timing simulation (<code>--timed</code> and <code>--enable-timing</code> flags) must be validated against independent reference simulators to ensure correctness. We use two reference tools:</p>
+<p>GEM’s timing simulation (the <code>--timed</code> flag) must be validated against independent reference simulators to ensure correctness. We use two reference tools:</p>
 <ul>
 <li><strong>CVC</strong> (Cadence Verilog Compiler): For post-layout SDF-annotated designs (commercial tool, high confidence)</li>
 <li><strong>Icarus Verilog</strong>: For structural Verilog and Liberty-based timing (open source, good for pre-layout)</li>

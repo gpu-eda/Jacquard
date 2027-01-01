@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-3773dfec.js";
+            window.path_to_searchindex_js = "../searchindex-d04c337d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-6a668afe.js"></script>
@@ -225,7 +225,7 @@ corpus’s manifest is still empty. <a href="decisions/0005-opensta-vendoring-an
 <p>Everything OpenSTA computes for a design reaches Jacquard through one
 channel: the <strong>timing IR</strong>, a schema-versioned FlatBuffers format with a JSON
 sidecar for CI diffs and human inspection. <code>opensta-to-ir</code> is the producer;
-<code>PathTiming::from_ir</code> in <code>src/path_timing.rs</code> is the consumer. It uses the cell
+<code>StaticTiming::from_ir</code> in <code>src/path_timing.rs</code> is the consumer. It uses the cell
 arcs, wire delays, clock arrivals and setup/hold times. The IR is
 multi-corner natively — values are min/typ/max across a declared PVT corner
 set, selectable at sim time via <code>--timing-corner</code> — and every arc carries

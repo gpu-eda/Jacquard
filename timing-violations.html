@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-3773dfec.js";
+            window.path_to_searchindex_js = "searchindex-d04c337d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6a668afe.js"></script>
@@ -230,9 +230,8 @@ too: see <a href="#violations-in-cosim">Violations in <code>cosim</code></a>.</p
 <tr><td><code>--sdf &lt;path&gt;</code></td><td><code>jacquard sim</code></td><td>Path to SDF file with back-annotated delays</td></tr>
 <tr><td><code>--sdf-corner &lt;min|typ|max&gt;</code></td><td>all</td><td>Which SDF corner to use (default: <code>typ</code>)</td></tr>
 <tr><td><code>--sdf-debug</code></td><td>all</td><td>Print unmatched SDF instances for debugging</td></tr>
-<tr><td><code>--clock-period &lt;ps&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Clock period that setup is checked against. It can be left out if the <code>--timing-ir</code> file has the SDC’s clocks, and for <code>sim</code> if they share one period. Otherwise <code>sim</code> needs it for timing checks. In <code>cosim</code> it replaces the config’s period, and also sets the speed of the clock. With a <code>clocks</code> list, one of those has to have this period, or the first has to have none. There is no default.</td></tr>
+<tr><td><code>--clock-period &lt;ps&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code>, <code>dump-paths</code></td><td>Clock period that setup is checked against. It can be left out if the <code>--timing-ir</code> file has the SDC’s clocks, and for <code>sim</code> and <code>dump-paths</code> if they share one period. Otherwise those two need it for timing checks. In <code>cosim</code> it replaces the config’s period, and also sets the speed of the clock. With a <code>clocks</code> list, one of those has to have this period, or the first has to have none. There is no default.</td></tr>
 <tr><td><code>--override-sdc-period &lt;ps&gt;</code></td><td><code>cosim</code></td><td>Allow <code>--clock-period</code> to <a href="#clocks-that-differ-from-the-sdc">differ from the SDC</a>. Takes the SDC’s period.</td></tr>
-<tr><td><code>--enable-timing</code></td><td><code>jacquard sim</code></td><td>Print a separate critical-path summary after the run, from library delays only. It doesn’t affect violation checks. <code>--timing-clock-period &lt;ps&gt;</code> gives it another period than <code>--clock-period</code>, and <code>--timing-report-violations</code> belongs to it.</td></tr>
 <tr><td><code>--timing-report &lt;path.json&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Write a structured end-of-run JSON report (schema in <code>src/timing_report.rs</code>, Decision 0008).</td></tr>
 <tr><td><code>--timing-summary</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Print a human-readable text summary at end of run. Independent of <code>--timing-report</code>; both can be combined.</td></tr>
 <tr><td><code>--timing-report-max-violations &lt;N&gt;</code></td><td><code>jacquard sim</code>, <code>cosim</code></td><td>Cap on the per-cycle violations list in <code>--timing-report</code>. Default 100k. <code>0</code> = unbounded. Totals + worst-slack always reflect every event.</td></tr>
@@ -240,6 +239,14 @@ too: see <a href="#violations-in-cosim">Violations in <code>cosim</code></a>.</p
 </tbody>
 </table>
 </div>
+<h3 id="listing-the-worst-paths"><a class="header" href="#listing-the-worst-paths">Listing the worst paths</a></h3>
+<p><code>jacquard dump-paths</code> lists the paths with the least slack, without simulating. It uses the same calculation as <code>sim</code>’s timing
+reports, so the slacks agree. Like <code>sim</code>, it gives every path one clock period. <code>cosim</code> has the time between each pair of clock edges, so its
+slacks differ if the design uses several clocks, or both edges of one.</p>
+<pre><code class="language-bash">jacquard dump-paths design.v --timing-ir design.jtir --clock-period 10000 --limit 5
+</code></pre>
+<p>For each path it prints the slack, when the clock reaches the flop, and every cell and wire with its delay. <code>--json</code> prints the same for a
+script. Delays come from <code>--timing-ir</code>, or <code>--sdf</code> with <code>--liberty</code>, or else the cell library.</p>
 <h3 id="violations-in-cosim"><a class="header" href="#violations-in-cosim">Violations in <code>cosim</code></a></h3>
 <p><code>cosim --timing-ir design.jtir --timing-summary</code> checks the cycles that the design runs with its peripherals. The options and the
 report are the same as <code>sim</code>’s, on every backend, with these differences:</p>

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Clocking","TimedEdge"],"struct":["ClockTree","EndpointCheck","FlopTiming","PathTiming","Relation","States","Ticks","ValueCheck"]};
+window.SIDEBAR_ITEMS = {"enum":["Clocking","TimedEdge"],"struct":["ClockTree","EndpointCheck","FlopTiming","PathStep","PathTiming","Relation","States","StaticTiming","Ticks","TracedPath","ValueCheck","WorstPaths"]};

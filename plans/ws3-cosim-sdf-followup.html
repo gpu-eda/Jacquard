@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-3773dfec.js";
+            window.path_to_searchindex_js = "../searchindex-d04c337d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-6a668afe.js"></script>
@@ -184,7 +184,7 @@
 <h2 id="background"><a class="header" href="#background">Background</a></h2>
 <p>Phase 3.4 deleted <code>src/sdf_parser.rs</code>. The <code>jacquard sim</code> subcommand kept
 SDF input working (Phase 3.3 wired <code>--sdf</code> through
-<code>setup::load_sdf_via_opensta_to_ir</code>, an internal subprocess wrapper that
+<code>setup::convert_sdf</code>, an internal subprocess wrapper that
 calls the <code>opensta-to-ir</code> crate to convert SDF→IR). The <code>jacquard cosim</code>
 subcommand chose <strong>Option B</strong> of the phase 3.4 handoff: drop <code>--sdf</code>
 entirely rather than thread <code>--liberty</code> through. As a result, cosim now
@@ -328,7 +328,7 @@ plus a new <code>liberty_file</code> field for the OpenSTA invocation. Update
 <li><strong>Restore the cosim config-file fallback</strong>: in
 <code>src/sim/cosim_metal.rs::run_cosim</code>, when timing is not yet enabled
 and the config provides SDF + Liberty paths, call
-<code>setup::load_sdf_via_opensta_to_ir</code>. Match the priority order:
+<code>setup::convert_sdf</code>. Match the priority order:
 CLI &gt; config.timing.* &gt; nothing.</li>
 <li><strong>Update <code>--output-vcd</code> error message</strong> to mention <code>--sdf</code> again.</li>
 </ol>

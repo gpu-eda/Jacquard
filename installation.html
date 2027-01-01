@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-3773dfec.js";
+            window.path_to_searchindex_js = "searchindex-d04c337d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6a668afe.js"></script>
@@ -215,7 +215,7 @@ tap instead (it tracks the latest <code>-rc</code> tag):</p>
 cargo binstall --git https://github.com/gpu-eda/Jacquard jacquard-sim \
   --disable-strategies compile,quick-install
 </code></pre>
-<p>Installs the <code>jacquard</code> binary (+ <code>timing_analysis</code>) on <strong>macOS/Metal</strong>. The
+<p>Installs the <code>jacquard</code> binary on <strong>macOS/Metal</strong>. The
 crate is the <strong><code>jacquard-sim</code></strong> package (the binary it installs is still
 <code>jacquard</code>); the <code>--git</code> form is required because it’s <strong>not on crates.io</strong>
 (its dependencies are a vendored fork carrying in-flight patches), so binstall
@@ -247,7 +247,7 @@ install LLVM first.</p>
 <h3 id="prebuilt-release-tarball"><a class="header" href="#prebuilt-release-tarball">Prebuilt release tarball</a></h3>
 <p>Download <code>jacquard-&lt;version&gt;-&lt;target&gt;.tar.gz</code> from the
 <a href="https://github.com/gpu-eda/Jacquard/releases">releases page</a>, extract,
-and put <code>jacquard</code>, <code>timing_analysis</code>, and <code>opensta-to-ir</code> on your <code>PATH</code>.
+and put <code>jacquard</code> and <code>opensta-to-ir</code> on your <code>PATH</code>.
 The GPU kernel is embedded, but the binary still needs Homebrew LLVM at
 runtime (<code>brew install llvm</code>) — see the note above.</p>
 <h3 id="from-source-any-backend"><a class="header" href="#from-source-any-backend">From source (any backend)</a></h3>
