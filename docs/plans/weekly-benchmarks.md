@@ -77,6 +77,16 @@ backend took 103 and 82.
 6. A run with no valid result changes nothing.
 7. Compare only runs on the same processor. GitHub's x86-64 machines have several, so each needs its own reference speed.
 
+**Built:** `benchmarks/ci/slowdowns.py`, which the weekly workflow runs after publishing. It keeps what it knows in `bench-data/slowdowns.json` on `gh-pages`,
+so that losing old results from a history can't hide a slowdown. Its choices:
+
+- An accepted speed is the one that the issue showed when the comment was made, not the next run's. Nobody has seen the next one yet. A comment counts
+  once, at the next weekly run, and only from someone who can write to the repository.
+- The reference is the slower of two runs in a row, so that a lucky run doesn't set the bar. It never gets slower by itself. A design's first run on a machine
+  therefore can't show a slowdown.
+- A slowdown leaves the issue if that machine hasn't run the design for eight weeks, because GitHub may not give us that processor again.
+- The noise limits are guesses until there are enough runs: 5% for CUDA and HIP, 10% on the M2, and 20% on GitHub's x86-64 machines.
+
 **Exit:** tests with made-up histories cover a slowdown that recovers, one that lasts three weeks, one that's accepted while another design stays slow, and a slow
 creep over several weeks.
 

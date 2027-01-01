@@ -13,7 +13,9 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 # GitHub's API can't read a file over 1 MB, and an entry takes about 1 KB.
 KEEP = 500
@@ -40,49 +42,61 @@ def merge(history: list[dict], new: list[dict]) -> list[dict]:
     return merged[-KEEP:]
 
 
-def publish(design: str, new: list[dict]) -> bool:
-    """False if it couldn't update the history."""
-    history_path = f"bench-data/{design}.json"
-    url = f"repos/{os.environ['GITHUB_REPOSITORY']}/contents/{history_path}"
+def update_file(path: str, message: str, change: Callable[[Any], Any]) -> bool:
+    """Rewrite a JSON file on gh-pages. `change` gets its content, or None if there's no file.
+    False if that didn't work."""
+    url = f"repos/{os.environ['GITHUB_REPOSITORY']}/contents/{path}"
     for attempt in range(5):
         got = gh(f"{url}?ref=gh-pages")
         if got.returncode == 0:
             file = json.loads(got.stdout)
-            history = json.loads(base64.b64decode(file["content"]))
+            old = json.loads(base64.b64decode(file["content"]))
             sha = {"sha": file["sha"]}
         elif "HTTP 404" in got.stderr:
-            history, sha = [], {}
+            old, sha = None, {}
         else:
-            # Don't take a failed read for an empty history, which would erase it.
+            # Don't take a failed read for an empty file, which would erase it.
             print(got.stderr, file=sys.stderr)
             time.sleep(10 * (attempt + 1))
             continue
-        history = merge(history, new)
-        content = base64.b64encode((json.dumps(history, indent=1) + "\n").encode())
+        content = (json.dumps(change(old), indent=1) + "\n").encode()
         body = {
-            "message": f"bench: {design} at {new[0]['commit'][:8]}",
+            "message": message,
             "branch": "gh-pages",
-            "content": content.decode(),
+            "content": base64.b64encode(content).decode(),
             **sha,
         }
         # This fails if something else wrote to the file or the branch in between.
         put = gh("--method", "PUT", url, body=body)
         if put.returncode == 0:
-            print(f"{len(new)} new of {len(history)} results in {history_path}")
             return True
         print(put.stderr, file=sys.stderr)
         time.sleep(10 * (attempt + 1))
-    print(f"::error::could not update {history_path}")
+    print(f"::error::could not update {path}")
     return False
 
 
-def main() -> None:
+def publish(design: str, new: list[dict]) -> bool:
+    return update_file(
+        f"bench-data/{design}.json",
+        f"bench: {design} at {new[0]['commit'][:8]}",
+        lambda history: merge(history or [], new),
+    )
+
+
+def read_results(results_dir: Path) -> dict[str, list[dict]]:
+    """The results of each design."""
     results: dict[str, list[dict]] = {}
-    for path in sorted(Path(sys.argv[1]).glob("*.json")):
+    for path in sorted(results_dir.glob("*.json")):
         design = path.name.split(".")[0]
         results.setdefault(design, []).append(json.loads(path.read_text()))
     if not results:
-        sys.exit(f"no results in {sys.argv[1]}")
+        sys.exit(f"no results in {results_dir}")
+    return results
+
+
+def main() -> None:
+    results = read_results(Path(sys.argv[1]))
     found = {e["tools"].get("verilator") for new in results.values() for e in new}
     if len(versions := found - {None}) > 1:
         print(f"::warning::the runners have different Verilators: {sorted(versions)}")
