@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2027-01-01
-**Branches:** `feat/rtl-file-list` in `.claude/worktrees/rocket-bench`, and the pushed `spike/x86-fft`.
+**Branches:** `fix/large-memory-error` in `.claude/worktrees/rocket-bench`, and the pushed `spike/x86-fft`.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -22,11 +22,23 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 1. **Correct results first.** Jacquard has two core uses, which the docs and code mix up: simulating RTL, for which AIGPDK is only the mechanism, and simulating a
    netlist in a real library's cells. Rob's order:
-   1. Merge the PR from `feat/rtl-file-list` when CI is green. Synthesis refuses latches and flops with an asynchronous reset to a changing value, and `sim` and `cosim` take
-      a file list. A netlist from another tool that has latches built from set and reset flops isn't checked. `sim` still exits with 0 when an assertion fails.
-   2. #362, Rob's idea for skipping edges when an assertion has no clock.
-   3. For #343: LogikBench designs can write their own file list (`write_fileset`). `sha256` from its four files matched Icarus. Rob was asked about adding this to the issue.
-   4. #349, #350, #353, #354, and #346, a late value in the Wishbone trace. #358 (gaps in yosys-slang, of which the hang and the lost `%s` text come first) and #359.
+   1. **Finish `fix/large-memory-error`**, which has two fixes and no PR yet. The branch name no longer fits, as #349 needs more than it.
+      - #350, committed: the example script in `docs/synthesis-flow.md` keeps assertions and `$display`. Run as written, it gives Icarus's messages and failures.
+      - #353, committed: outputs that only follow an input, inverted or not, are in the output VCD. They match Icarus on Metal, on the CPU and with `--xprop`.
+        Left to do: a test in CI, a CHANGELOG line, a `cosim` run, `/simplify`, a review and `check.sh`.
+   2. **#349 needs a newer yosys-slang.** The time goes into `read_slang` itself, so a check after it is too late, and it has no option to limit this. 1,024 words take 2 s, 2,048 take
+      12 s, and 4,096 took 13 minutes on a busy machine. `--no-proc` doesn't help. The pin is upstream's `b08e87ca`, about 200 commits old, and later ones skip needless
+      variable updates. Next: time the newest one (`9490321`), built against Homebrew's Yosys 0.72 in the scratchpad's `bigmem/yshead`, on `m1024.sv` to `m8192.sv`, and try the
+      cases in #358 on it. If it's better, rebuild the pinned Yosys with it. If not, the fix belongs upstream. Either way, large arrays that become flops need a limit.
+   3. #354, and #346, a late value in the Wishbone trace. Then #358, of which the hang and the lost `%s` text come first, #359, and #362, Rob's idea for skipping edges
+      when an assertion has no clock.
+   4. Two gaps without an issue. The netlist parser panics on an inversion inside a concatenation, such as `assign b = {a[0], ~a[1]}`
+      (`sverilogparse/src/sverilognom.rs:317`), so RTL with one never gets to synthesis. And built-in synthesis doesn't find `$readmemh` files.
+   5. For #343, Rob was asked about a comment: FFT could be given to Jacquard as RTL, `sha256` could run from its four files (it matched Icarus), and LogikBench designs can
+      write their own file list (`write_fileset`).
+
+   File lists, and the error for latches and asynchronous loads, are merged (#364). Latches in another tool's netlist, built from set and reset flops, aren't checked. `sim` still
+   exits with 0 when an assertion fails.
 2. **The user guide, from the use cases** (#338, #336). Rob agreed: start from the core uses, one page and one CI-tested example each, and every new page deletes those it
    replaces. Fixed list of guide pages checked by `check.sh`, generated reference pages. Finished plans are deleted, decisions are rare, spikes end as a few lines:
    `CLAUDE.md` and `docs/development.md` need those rules. No schedules or status in docs. #340 was closed. `docs/run-your-own-design` is an empty branch for it.
