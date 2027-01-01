@@ -81,8 +81,7 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 - **With `--xprop`, an assertion of an unknown value fails, as in Verilog.** Before, `sim` used whatever bit stood for it.
 - **`cosim` checks the design's assertions, and prints its `$display` messages.** It ignored both, so a run with a
-  failing assertion passed. Now it ends with `SIMULATION: FAILED` and a non-zero exit code. A design with
-  either is read back after every edge, so it can't skip idle edges.
+  failing assertion passed. Now it ends with `SIMULATION: FAILED` and a non-zero exit code.
 - **`$display` and `$write` print their text when `sim` simulates RTL directly.** Before, they printed only a
   cell number. Values of any width are printed, `--xprop` shows unknown digits as `x`, and the order within
   a block is kept. `docs/accepted-rtl.md` lists the forms that differ from Verilog.

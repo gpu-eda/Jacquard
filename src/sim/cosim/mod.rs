@@ -3323,10 +3323,6 @@ fn run_cosim_generic<B: CosimBackend>(
             !config.effective_signal_streams().is_empty(),
             "a signal stream",
         ),
-        (
-            StateEvents::is_needed(script),
-            "the design's assertions or $display",
-        ),
         (n_uarts > 0, "a UART"),
         (!bus_lanes.is_empty(), "a bus trace"),
         (backend.traces_wishbone(), "a Wishbone trace"),
@@ -3649,13 +3645,18 @@ fn run_cosim_generic<B: CosimBackend>(
     }
 
     // Streaming taps also need the per-edge snapshot ring.
-    let vcd_enabled = stimulus_vcd_state.is_some()
+    let reads_every_edge = stimulus_vcd_state.is_some()
         || output_vcd_state.is_some()
         || !stream_taps.is_empty()
-        || StateEvents::is_needed(script)
         || opts.timing_report.is_some();
+    // Assertions and `$display` only need the evaluated edges: with a skip plan, none of
+    // them can fire on the others.
+    let vcd_enabled = reads_every_edge || StateEvents::is_needed(script);
     if vcd_enabled {
-        assert!(skip_plan.is_none(), "a snapshot would miss skipped edges");
+        assert!(
+            skip_plan.is_none() || !reads_every_edge,
+            "a snapshot would miss skipped edges"
+        );
         backend.enable_vcd_ring();
         if opts.timing_report.is_some() {
             backend.record_flops();
@@ -4097,7 +4098,12 @@ fn run_cosim_generic<B: CosimBackend>(
         if vcd_enabled {
             let t_snapshot = std::time::Instant::now();
 
+            let mut evaluated = evaluated_edges(skip_plan.as_ref(), batch_schedule_start, batch)
+                .map(|(edge, _)| edge)
+                .peekable();
             for edge_in_batch in 0..batch {
+                // A skipped edge leaves its snapshot as it was.
+                let is_evaluated = evaluated.next_if_eq(&edge_in_batch).is_some();
                 let slot_base = backend.vcd_snapshot(edge_in_batch);
                 let input_state = &slot_base[..state_size];
                 let output_state = &slot_base[state_size..];
@@ -4109,8 +4115,10 @@ fn run_cosim_generic<B: CosimBackend>(
                     }
                 }
                 let time = edge_tick as u64 * backend.gcd_ps();
-                let goes_on = state_events.check(output_state, edge_tick, time);
-                assert!(goes_on, "cosim can't end a run on a $finish yet");
+                if is_evaluated {
+                    let goes_on = state_events.check(output_state, edge_tick, time);
+                    assert!(goes_on, "cosim can't end a run on a $finish yet");
+                }
                 // Draw on every edge whether or not an output VCD consumes it,
                 // so the streams' positions depend only on the edge count and
                 // a checkpoint taken without a VCD resumes them correctly.
