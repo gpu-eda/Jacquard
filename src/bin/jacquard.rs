@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use jacquard::path_timing::States;
-use jacquard::sim::setup::DesignArgs;
+use jacquard::sim::setup::{DesignArgs, TimingOptions, SOURCES_OF_DELAYS};
 use jacquard::sim::vcd_io::InputsAtEdge;
 use jacquard::sim::violations::{log_ruled_out, TimingReportConfig, Violations};
 
@@ -139,6 +139,28 @@ struct RemovedSimOptions {
         value_parser = Removed::instead("`jacquard dump-paths` lists the worst paths, and \
             --timing-summary the violations of a run"))]
     timing_report_violations: Option<Removed>,
+
+    #[clap(flatten)]
+    sdf_corner: RemovedSdfCorner,
+
+    #[clap(long, hide = true, num_args = 0..=1, default_missing_value = "",
+        value_parser = Removed::instead("The log's debug messages name the first cells without \
+            delays, so leave it out"))]
+    sdf_debug: Option<Removed>,
+
+    #[clap(long, hide = true, num_args = 0..=1, default_missing_value = "",
+        value_parser = Removed::instead("Use --corner"))]
+    timing_corner: Option<Removed>,
+}
+
+/// An option of `sim` and `dump-paths` that was removed after 0.3.0.
+#[allow(dead_code)]
+#[derive(clap::Args, Debug)]
+struct RemovedSdfCorner {
+    #[clap(long, hide = true, num_args = 0..=1, default_missing_value = "",
+        value_parser = Removed::instead("It had no effect, so leave it out: setup uses the latest \
+            of an SDF's three values, and hold the earliest. --corner chooses a process corner"))]
+    sdf_corner: Option<Removed>,
 }
 
 /// Options of `dump-paths` that were removed after 0.3.0.
@@ -148,13 +170,49 @@ struct RemovedDumpPathsOptions {
     #[clap(long, hide = true, num_args = 0..=1, default_missing_value = "",
         value_parser = Removed::instead("It had no effect on the paths, so leave it out"))]
     level_split: Option<Removed>,
+
+    #[clap(flatten)]
+    sdf_corner: RemovedSdfCorner,
+}
+
+/// The timing options of `sim` and `cosim`.
+#[derive(clap::Args)]
+struct SimTimingArgs {
+    #[clap(flatten)]
+    source: TimingOptions,
+
+    /// Put arrival times in the output VCD. Each signal then changes when its slowest path
+    /// settles, instead of at the clock edge. Without another source of delays, they come from
+    /// the cell library.
+    #[clap(long)]
+    timed: bool,
+
+    #[clap(flatten)]
+    report: TimingReportArgs,
+}
+
+impl SimTimingArgs {
+    /// The options for loading the design. Stops if a report is wanted without any delays,
+    /// which would look as if every flop passed.
+    fn options(&self) -> TimingOptions {
+        let options = TimingOptions {
+            timed: self.timed,
+            ..self.source.clone()
+        };
+        if self.report.requested() && !options.has_source() {
+            usage_error(format_args!(
+                "--timing-report and --timing-summary need a source of delays: \
+                 {SOURCES_OF_DELAYS}"
+            ));
+        }
+        options
+    }
 }
 
 /// The timing report options of `sim` and `cosim`.
 #[derive(clap::Args)]
 struct TimingReportArgs {
-    /// Write a structured JSON timing report to <PATH> at end of run. `cosim` needs
-    /// `--timing-ir` for it.
+    /// Write a structured JSON timing report to <PATH> at end of run. Needs a source of delays.
     /// Schema documented in `src/timing_report.rs` and ADR 0008.
     #[clap(long)]
     timing_report: Option<PathBuf>,
@@ -183,9 +241,10 @@ impl TimingReportArgs {
         &self,
         design: &std::path::Path,
         vector_source: &std::path::Path,
-        timing_source: Option<&std::path::Path>,
-        clock_period_ps: u64,
+        timing: &TimingOptions,
+        loaded: &jacquard::sim::setup::LoadedDesign,
     ) -> TimingReportConfig {
+        let timing_source = timing.timing_ir.as_deref().or(timing.sdf.as_deref());
         let name = |path: &std::path::Path| Some(path.file_name()?.to_str()?.to_string());
         TimingReportConfig {
             json_path: self.timing_report.clone(),
@@ -199,10 +258,11 @@ impl TimingReportArgs {
                 design: name(design),
                 vector_source: name(vector_source),
                 timing_source: timing_source.and_then(name),
-                clock_period_ps,
+                clock_period_ps: (loaded.script.path_timing.as_ref())
+                    .map_or(0, |timing| timing.clock_period_ps),
                 cycles_run: 0,
                 jacquard_version: env!("CARGO_PKG_VERSION").to_string(),
-                clock_overrides: Vec::new(),
+                clock_overrides: loaded.clock_overrides.clone(),
             },
         }
     }
@@ -267,17 +327,11 @@ struct SimArgs {
     #[clap(long)]
     json_path: Option<PathBuf>,
 
-    /// Path to SDF file for per-instance back-annotated delays.
-    #[clap(long, conflicts_with = "timing_ir")]
-    sdf: Option<PathBuf>,
+    #[clap(flatten)]
+    timing: SimTimingArgs,
 
-    /// SDF corner selection: min, typ, or max.
-    #[clap(long, default_value = "typ")]
-    sdf_corner: String,
-
-    /// Enable SDF debug output.
-    #[clap(long)]
-    sdf_debug: bool,
+    #[clap(flatten)]
+    removed: RemovedSimOptions,
 
     /// Path to a user-supplied Verilog cell library. Repeatable. Each
     /// file is parsed at startup; modules found in it become known to
@@ -302,12 +356,6 @@ struct SimArgs {
     #[clap(long = "bundled-descriptor", value_name = "NAME")]
     bundled_descriptor: Option<String>,
 
-    /// PVT corner to read L4 timing from when `--cell-descriptor` is set
-    /// (ADR 0019 D5). Names a corner in the descriptor's corner set; absent
-    /// uses the descriptor's `default_corner`. Ignored without a descriptor.
-    #[clap(long = "corner", value_name = "NAME")]
-    corner: Option<String>,
-
     /// Path to a file listing internal signals to surface in the
     /// output VCD. One hierarchical signal name per line (`.` for
     /// hierarchy, optional trailing `[N]` for bit index). `#`
@@ -318,11 +366,6 @@ struct SimArgs {
     #[clap(long = "trace-signals", value_name = "PATH")]
     trace_signals: Option<PathBuf>,
 
-    /// Path to a Jacquard timing-IR (.jtir) file. Generate with the
-    /// `opensta-to-ir` preprocessing tool. Mutually exclusive with `--sdf`.
-    #[clap(long)]
-    timing_ir: Option<PathBuf>,
-
     /// Enable selective X-propagation.
     ///
     /// Tracks unknown (X) values through DFF and SRAM outputs. Only partitions
@@ -330,37 +373,6 @@ struct SimArgs {
     /// output VCD as 'x'.
     #[clap(long)]
     xprop: bool,
-
-    /// Clock period in picoseconds for setup checks during simulation, with
-    /// --timing-ir, --sdf, --liberty or --timed. It can only be left out if the --timing-ir
-    /// file has clocks that share one period.
-    #[clap(long)]
-    clock_period: Option<u64>,
-
-    #[clap(flatten)]
-    removed: RemovedSimOptions,
-
-    /// Path to Liberty library file for timing data.
-    #[clap(long)]
-    liberty: Option<PathBuf>,
-
-    /// Timing-annotate the output VCD with per-signal arrival times.
-    ///
-    /// Requires a timing source (`--sdf`, `--liberty`, or `--timing-ir`).
-    /// Signal transitions in the output VCD are offset from clock edges by
-    /// their computed arrival times rather than placed at the clock edge.
-    #[clap(long)]
-    timed: bool,
-
-    #[clap(flatten)]
-    report: TimingReportArgs,
-
-    /// Select a specific PVT corner from the timing IR by name.
-    /// Defaults to corner index 0 (first declared) when unset. Required
-    /// when the IR carries multiple corners and the first isn't the
-    /// intended one.
-    #[clap(long)]
-    timing_corner: Option<String>,
 
     /// Force the behavioral-RTL synthesis path (ADR 0021), overriding
     /// auto-detection. Requires a `--features synth` build.
@@ -419,22 +431,8 @@ struct CosimArgs {
     #[clap(long)]
     flash_verbose: bool,
 
-    /// Clock period in picoseconds, instead of the config's `clock_period_ps`. With a `clocks`
-    /// list, one of its clocks has to have this period, or the first has to have none. The
-    /// period comes from the `--timing-ir` file if neither gives it.
-    #[clap(long)]
-    clock_period: Option<u64>,
-
-    /// Allow `--clock-period` to differ from the clocks in the `--timing-ir` file. Give the
-    /// period in picoseconds that the file's SDC has, so that a later change of the SDC still
-    /// stops the run.
-    #[clap(
-        long,
-        value_name = "SDC_PERIOD",
-        requires = "clock_period",
-        requires = "timing_ir"
-    )]
-    override_sdc_period: Option<u64>,
+    #[clap(flatten)]
+    timing: SimTimingArgs,
 
     /// Verify GPU results against CPU baseline.
     #[clap(long)]
@@ -443,19 +441,6 @@ struct CosimArgs {
     /// Run GPU kernel profiling.
     #[clap(long)]
     gpu_profile: bool,
-
-    /// Path to a Jacquard timing-IR (.jtir) file. Generate with the
-    /// `opensta-to-ir` preprocessing tool.
-    ///
-    /// Cosim does not currently accept raw SDF — pre-convert with
-    /// `opensta-to-ir` and pass the IR. Adding a subprocess wrapper to
-    /// cosim (matching `jacquard sim --sdf`) is a deferred follow-up in
-    /// `docs/plans/ws3-cosim-sdf-followup.md`; not release-gating.
-    #[clap(long)]
-    timing_ir: Option<PathBuf>,
-
-    #[clap(flatten)]
-    report: TimingReportArgs,
 
     /// Path to write stimulus VCD (all primary inputs driven by cosim).
     /// Per-cycle values are captured via a GPU ring buffer, so batched
@@ -468,9 +453,8 @@ struct CosimArgs {
     /// (pre-PnR) output path — the only flag that dumps observable
     /// design state for a functional run.
     ///
-    /// `--timing-ir` is OPTIONAL here: with it, transitions are offset
-    /// from clock edges by their computed arrival times; without it,
-    /// transitions emit at clock edges (no timing data needed).
+    /// Signals change at clock edges, or with `--timed` at their
+    /// arrival times. Only `--timed` needs timing data.
     /// Per-cycle values are captured via a GPU ring buffer, so batched
     /// dispatch is preserved (no single-tick penalty).
     #[clap(long = "output-vcd")]
@@ -652,27 +636,8 @@ struct DumpPathsArgs {
     #[clap(flatten)]
     removed: RemovedDumpPathsOptions,
 
-    /// Path to Liberty library file for timing data.
-    #[clap(long)]
-    liberty: Option<PathBuf>,
-
-    /// Clock period in picoseconds for timing analysis. It can only be left out if the
-    /// --timing-ir file has clocks that share one period.
-    #[clap(long)]
-    clock_period: Option<u64>,
-
-    /// Path to SDF file for per-instance back-annotated delays.
-    #[clap(long, conflicts_with = "timing_ir")]
-    sdf: Option<PathBuf>,
-
-    /// SDF corner selection: min, typ, or max.
-    #[clap(long, default_value = "typ")]
-    sdf_corner: String,
-
-    /// Path to a Jacquard timing-IR (.jtir) file. Generate with the
-    /// `opensta-to-ir` preprocessing tool. Mutually exclusive with `--sdf`.
-    #[clap(long)]
-    timing_ir: Option<PathBuf>,
+    #[clap(flatten)]
+    timing: TimingOptions,
 
     /// Generated cell-model-IR descriptor (ADR 0019), same as `sim`/`cosim`.
     /// When set (or auto-selected from the netlist), supplies L4 timing.
@@ -683,11 +648,6 @@ struct DumpPathsArgs {
     /// same as `sim`/`cosim`.
     #[clap(long = "bundled-descriptor", value_name = "NAME")]
     bundled_descriptor: Option<String>,
-
-    /// PVT corner to read L4 timing from in the descriptor (ADR 0019 D5).
-    /// Absent uses the descriptor's `default_corner`.
-    #[clap(long = "corner", value_name = "NAME")]
-    corner: Option<String>,
 
     /// Verilog file with the pins of cells that Jacquard doesn't know. May be repeated. The same as
     /// in `sim` and `cosim`.
@@ -793,6 +753,7 @@ fn cmd_sim(args: SimArgs) {
         None if on_cpu => 0,
         None => usage_error(format_args!("NUM_BLOCKS is required on a GPU")),
     };
+    let timing = args.timing.options();
 
     // ADR 0021 §1: classify the input (gate-level netlist vs behavioral RTL)
     // and, for RTL, synthesize transparently. Returns the path to load.
@@ -820,22 +781,14 @@ fn cmd_sim(args: SimArgs) {
         level_split: args.level_split.clone(),
         num_blocks,
         json_path: args.json_path.clone(),
-        sdf: args.sdf.clone(),
-        sdf_corner: args.sdf_corner.clone(),
-        sdf_debug: args.sdf_debug,
-        clock_period_ps: args.clock_period,
+        timing: timing.clone(),
         xprop: args.xprop,
         xprop_undriven_inputs: false,
-        liberty: args.liberty.clone(),
-        timing_ir: args.timing_ir.clone(),
-        timing_corner: args.timing_corner.clone(),
         cell_library: args.cell_library.clone(),
         cell_descriptor: args.cell_descriptor.clone(),
         bundled_descriptor: args.bundled_descriptor.clone(),
         trace_signals: args.trace_signals.clone(),
         extra_observable_signals: Vec::new(),
-        corner: args.corner.clone(),
-        timed: args.timed,
         // Derived clocks are declared in a cosim config, which `sim` doesn't take.
         derived_clock_nets: Vec::new(),
         testbench: None,
@@ -846,24 +799,6 @@ fn cmd_sim(args: SimArgs) {
     } else {
         setup::load_design(&design_args)
     };
-
-    // These accept any timing source, including a descriptor that matches the netlist,
-    // so check that one was loaded rather than look for a flag. A report without one
-    // would look as if every flop passed.
-    let needs_timing = [
-        (args.timed, "--timed"),
-        (args.report.timing_report.is_some(), "--timing-report"),
-        (args.report.timing_summary, "--timing-summary"),
-    ];
-    if let Some((_, option)) = needs_timing.iter().find(|(given, _)| *given) {
-        if design.script.path_timing.is_none() {
-            eprintln!(
-                "Error: {option} requires a timing source (--sdf, --liberty, \
-                 --timing-ir, or a cell-model-IR descriptor matching the netlist)"
-            );
-            std::process::exit(1);
-        }
-    }
 
     // Parse input VCD. These are user-supplied paths and user-authored files, so
     // failures here are ordinary bad input, not bugs: report them the way the
@@ -959,17 +894,15 @@ fn cmd_sim(args: SimArgs) {
     let offsets_timestamps = parsed.offsets_timestamps;
     let num_cycles = offsets_timestamps.len();
 
-    let period = (design.script.path_timing.as_ref()).map_or(0, |t| t.clock_period_ps);
-    let source = args.timing_ir.as_deref().or(args.sdf.as_deref());
-    let report_cfg = (args.report).config(
+    let report_cfg = (args.timing.report).config(
         &args.netlist_verilog,
         args.input_vcd.as_ref(),
-        source,
-        period,
+        &timing,
+        &design,
     );
 
     let mut write_output = |script: &jacquard::flatten::FlattenedScriptV1, states: &[u32]| {
-        if !args.timed {
+        if !args.timing.timed {
             write_untimed_output(
                 &mut writer,
                 &output_mapping,
@@ -1870,23 +1803,14 @@ fn cmd_dump_paths(args: DumpPathsArgs) {
         level_split: Vec::new(), // It isn't partitioned
         num_blocks: 1,           // Not needed for path analysis
         json_path: None,
-        sdf: args.sdf.clone(),
-        sdf_corner: args.sdf_corner.clone(),
-        sdf_debug: false,
-        clock_period_ps: args.clock_period,
+        timing: args.timing.clone(),
         xprop: false,
         xprop_undriven_inputs: false,
-        liberty: args.liberty.clone(),
-        timing_ir: args.timing_ir.clone(),
-        timing_corner: None,
         cell_library: args.cell_library.clone(),
         cell_descriptor: args.cell_descriptor.clone(),
         bundled_descriptor: args.bundled_descriptor.clone(),
         trace_signals: None,
         extra_observable_signals: Vec::new(),
-        corner: args.corner.clone(),
-        // Without a file of delays, take the library's.
-        timed: true,
         // dump-paths is static timing analysis; no reactive scheduler, so no
         // derived-clock cut.
         derived_clock_nets: Vec::new(),
@@ -2049,11 +1973,21 @@ fn cmd_cosim(args: CosimArgs) {
         let reader = std::io::BufReader::new(file);
         let mut config: TestbenchConfig =
             serde_json::from_reader(reader).expect("Failed to parse config JSON");
-        if let Some(period) = args.clock_period {
-            if let Err(e) = config.set_clock_period(period, args.override_sdc_period) {
-                eprintln!("Error: --clock-period: {e}");
-                std::process::exit(1);
+        let timing = args.timing.options();
+        if let Some(period) = timing.clock_period_ps {
+            if let Err(e) = config.set_clock_period(period, timing.override_sdc_period_ps) {
+                usage_error(format_args!("--clock-period: {e}"));
             }
+        }
+        if args.timing.report.requested() && args.gpu_profile {
+            usage_error(format_args!(
+                "--timing-report and --timing-summary don't work with --gpu-profile"
+            ));
+        }
+        if args.timing.timed && args.output_vcd.is_none() && !args.timing.report.requested() {
+            usage_error(format_args!(
+                "--timed puts arrival times in the output VCD, so it needs --output-vcd"
+            ));
         }
         clilog::info!("Loaded testbench config: {:?}", config);
 
@@ -2127,25 +2061,14 @@ fn cmd_cosim(args: CosimArgs) {
             level_split: args.level_split.clone(),
             num_blocks: args.num_blocks,
             json_path: None,
-            sdf: None,
-            sdf_corner: "typ".to_string(),
-            sdf_debug: false,
-            clock_period_ps: None,
+            timing: timing.clone(),
             xprop: args.xprop,
             xprop_undriven_inputs: args.xprop,
-            liberty: None,
-            timing_ir: args.timing_ir.clone(),
-            timing_corner: None,
             cell_library: args.cell_library.clone(),
             cell_descriptor: args.cell_descriptor.clone(),
             bundled_descriptor: args.bundled_descriptor.clone(),
             trace_signals: args.trace_signals.clone(),
             extra_observable_signals: config.observed_nets(),
-            // cosim has no `--corner`/`--timed`; its no-SDF path stays off
-            // unless a timing IR is supplied (handled by load_timing_ir, whose
-            // descriptor fallback still uses `default_corner`).
-            corner: None,
-            timed: false,
             derived_clock_nets,
             testbench: Some(config.clone()),
         };
@@ -2158,25 +2081,10 @@ fn cmd_cosim(args: CosimArgs) {
 
         // Its clocks now all have a period.
         let config = design.testbench.take().expect("cosim has a config");
-        let clock_overrides = std::mem::take(&mut design.clock_overrides);
 
-        let timing_report = args.report.requested().then(|| {
-            let refuse = |why: &str| -> ! {
-                eprintln!("Error: --timing-report and --timing-summary {why}");
-                std::process::exit(1);
-            };
-            let Some(timing) = &design.script.path_timing else {
-                refuse("need --timing-ir, with a file that loads");
-            };
-            if args.gpu_profile {
-                refuse("don't work with --gpu-profile");
-            }
-            let (source, period_ps) = (args.timing_ir.as_deref(), timing.clock_period_ps);
-            let mut report =
-                (args.report).config(&args.netlist_verilog, &args.config, source, period_ps);
-            report.metadata.clock_overrides = clock_overrides;
-            report
-        });
+        let report = &args.timing.report;
+        let timing_report = (report.requested())
+            .then(|| report.config(&args.netlist_verilog, &args.config, &timing, &design));
 
         let opts = CosimOpts {
             timing_report,
@@ -2187,6 +2095,7 @@ fn cmd_cosim(args: CosimArgs) {
             gpu_profile: args.gpu_profile,
             stimulus_vcd: args.stimulus_vcd.clone(),
             output_vcd: args.output_vcd.clone(),
+            timed: args.timing.timed,
             dump_dff: args.dump_dff.clone(),
             dump_dff_cycles: args.dump_dff_cycles,
             jtag_replay: args.jtag_replay.clone(),
@@ -2233,11 +2142,16 @@ mod tests {
     #[test]
     fn removed_options_say_what_to_use() {
         let sim = ["sim", "a.v", "in.vcd", "out.vcd", "1"];
+        let dump_paths = ["dump-paths", "a.v"];
         for (command, option, advice) in [
             (&sim[..], "--enable-timing", "dump-paths"),
             (&sim[..], "--timing-clock-period", "--clock-period"),
             (&sim[..], "--timing-report-violations", "--timing-summary"),
-            (&["dump-paths", "a.v"][..], "--level-split", "leave it out"),
+            (&sim[..], "--timing-corner", "--corner"),
+            (&sim[..], "--sdf-corner", "setup uses the latest"),
+            (&sim[..], "--sdf-debug", "leave it out"),
+            (&dump_paths[..], "--sdf-corner", "setup uses the latest"),
+            (&dump_paths[..], "--level-split", "leave it out"),
         ] {
             let with_value = format!("{option}=1000");
             for given in [&[option][..], &[option, "1000"], &[&with_value]] {
@@ -2249,6 +2163,88 @@ mod tests {
                 let (_, after) = error.split_once("this option was removed. ").unwrap();
                 assert!(after.contains(advice), "{error}");
             }
+        }
+    }
+
+    /// Decision 0038: a timing option is the same in every command that has it.
+    #[test]
+    fn commands_have_the_same_timing_options() {
+        use clap::CommandFactory;
+        let cli = Cli::command();
+        let options = |command: &str| {
+            let command = cli.find_subcommand(command).unwrap();
+            let visible = command.get_arguments().filter(|arg| !arg.is_hide_set());
+            visible
+                .map(|arg| (arg.get_id().to_string(), arg.clone()))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let (sim, cosim, dump_paths) = (options("sim"), options("cosim"), options("dump-paths"));
+        let sources = [
+            "timing_ir",
+            "sdf",
+            "sdc",
+            "liberty",
+            "corner",
+            "clock_period",
+            "override_sdc_period",
+        ];
+        let simulated = [
+            "timed",
+            "timing_report",
+            "timing_summary",
+            "timing_report_max_violations",
+        ];
+        let same = |a: &clap::Arg, b: &clap::Arg| {
+            let text = |arg: &clap::Arg| {
+                let help = (arg.get_help(), arg.get_long_help());
+                format!(
+                    "{help:?} {:?} {:?}",
+                    arg.get_value_names(),
+                    arg.get_action()
+                )
+            };
+            assert_eq!(text(a), text(b));
+        };
+        for name in sources {
+            same(&sim[name], &cosim[name]);
+            same(&sim[name], &dump_paths[name]);
+        }
+        for name in simulated {
+            same(&sim[name], &cosim[name]);
+            assert!(!dump_paths.contains_key(name), "{name}");
+        }
+        // One that only some of them have would be missing from the lists above.
+        for (name, _) in sim.iter().chain(&cosim).chain(&dump_paths) {
+            let words = [
+                "timing", "timed", "sdf", "sdc", "liberty", "corner", "period",
+            ];
+            if words.iter().any(|word| name.contains(word)) {
+                let listed = sources.iter().chain(&simulated).any(|known| known == name);
+                assert!(listed, "{name} isn't shared");
+            }
+        }
+    }
+
+    #[test]
+    fn timing_options_that_need_each_other() {
+        for command in [
+            &["sim", "a.v", "in.vcd", "out.vcd", "1"][..],
+            &["cosim", "a.v", "--config", "c.json"],
+            &["dump-paths", "a.v"],
+        ] {
+            let parses = |options: &str| {
+                let args = ["jacquard"].into_iter().chain(command.iter().copied());
+                Cli::try_parse_from(args.chain(options.split(' '))).is_ok()
+            };
+            assert!(parses(
+                "--sdf d.sdf --liberty l.lib --sdc d.sdc --corner slow"
+            ));
+            assert!(parses(
+                "--timing-ir d.jtir --clock-period 9 --override-sdc-period 8"
+            ));
+            assert!(!parses("--sdf d.sdf --timing-ir d.jtir"));
+            assert!(!parses("--timing-ir d.jtir --sdc d.sdc"));
+            assert!(!parses("--timing-ir d.jtir --override-sdc-period 8"));
         }
     }
 }

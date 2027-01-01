@@ -596,11 +596,8 @@ impl TestbenchConfig {
 
 /// Configuration for post-layout timing simulation.
 ///
-/// Timing data must be supplied via the `--timing-ir` CLI flag (a `.jtir`
-/// file produced by `opensta-to-ir`). Cosim no longer accepts raw SDF
-/// directly; the previous `sdf_file` / `sdf_corner` fields were removed in
-/// WS3 phase 3.4. To migrate, run `opensta-to-ir` to convert the SDF into
-/// IR and pass that to `jacquard cosim --timing-ir`.
+/// The delays come from the command line: `--timing-ir`, or `--sdf` with
+/// `--liberty` and `--sdc`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct TimingSimConfig {
     /// Clock period in picoseconds for timing checks.

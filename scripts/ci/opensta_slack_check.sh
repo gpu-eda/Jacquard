@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Compare Jacquard's setup and hold slack with OpenSTA's on every flop of the
 # MCU SoC, and of a small design with paths between clock edges. A flop with more slack than OpenSTA gives it could hide a violation.
+# Also check that --sdf gives the same results as a file converted beforehand.
 #
 # Usage: LIBERTY=<sky130_fd_sc_hd__tt_025C_1v80.lib> \
 #          bash scripts/ci/opensta_slack_check.sh [output directory]
@@ -52,6 +53,29 @@ uv run scripts/compare_slack.py "$OUT_DIR/jacquard.tsv" "$OUT_DIR/opensta.tsv" \
   --clock-period "${PERIOD_NS}000" --limit 1000000 --json \
   > "$OUT_DIR/paths.json" 2> "$OUT_DIR/paths.log" || { tail -20 "$OUT_DIR/paths.log"; exit 1; }
 uv run scripts/check_worst_paths.py "$OUT_DIR/paths.json" "$OUT_DIR/jacquard.tsv"
+
+# --sdf converts the same way at the start of a run. So dump-paths has the same paths, and cosim
+# the same timing report, here at a period that fails.
+sdf=(--sdf "$SDF" --sdc "$SDC" --liberty "$LIBERTY")
+JACQUARD_OPENSTA_BIN="$STA" "$JACQUARD_BIN" dump-paths "$NETLIST" --top-module "$TOP" "${sdf[@]}" \
+  --limit 1000000 --json > "$OUT_DIR/paths-sdf.json" 2> "$OUT_DIR/paths-sdf.log" ||
+  { tail -20 "$OUT_DIR/paths-sdf.log"; exit 1; }
+cmp "$OUT_DIR/paths.json" "$OUT_DIR/paths-sdf.json"
+cosim_report() {
+  local report="$OUT_DIR/$1.json"
+  shift
+  JACQUARD_OPENSTA_BIN="$STA" "$JACQUARD_BIN" cosim "$NETLIST" --top-module "$TOP" --backend cpu \
+    --config tests/mcu_soc/sim_config_selfcontained.json --max-clock-edges 2000 \
+    --clock-period 12500 --override-sdc-period "${PERIOD_NS}000" --timing-report "$report" "$@" \
+    > "$report.log" 2>&1 || { tail -20 "$report.log"; exit 1; }
+  jq 'del(.metadata.timing_source)' "$report" > "$report.compare"
+}
+cosim_report cosim --timing-ir "$OUT_DIR/soc.jtir"
+cosim_report cosim-sdf "${sdf[@]}"
+cmp "$OUT_DIR/cosim.json.compare" "$OUT_DIR/cosim-sdf.json.compare"
+jq -e '.violations != [] and .metadata.clock_overrides != []' "$OUT_DIR/cosim-sdf.json" > /dev/null ||
+  { echo "ERROR: the report has no violations or no override, so it tests nothing"; exit 1; }
+echo "same paths and same timing report from --sdf as from a converted file"
 
 # Paths between the edges of one clock, and of clocks divided from it.
 EDGES="$PWD/tests/clock_edge_slack"

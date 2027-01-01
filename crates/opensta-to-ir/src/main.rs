@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use clap::Parser;
 use opensta_to_ir::conversion::{Conversion, Inputs};
 use opensta_to_ir::dump::DumpDocument;
-use opensta_to_ir::opensta::{CornerSpec, Invocation};
+use opensta_to_ir::opensta::{CornerSpec, Invocation, DEFAULT_CORNER};
 
 const EXIT_OK: u8 = 0;
 const EXIT_OPENSTA_FAILED: u8 = 1;
@@ -221,7 +221,7 @@ fn parse_corner_specs(liberty_args: &[String]) -> Result<Vec<CornerSpec>, String
     for arg in liberty_args {
         let (name, path) = match arg.split_once('=') {
             Some((name, path)) => (name.to_string(), path),
-            None => ("default".to_string(), arg.as_str()),
+            None => (DEFAULT_CORNER.to_string(), arg.as_str()),
         };
         if name.is_empty() {
             return Err(format!(

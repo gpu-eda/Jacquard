@@ -55,9 +55,9 @@ check 800 "" $T/multi_mem_cosim/multi_mem_dut_synth.gv --top-module multi_mem_du
 # Again with arrival times in the output VCD.
 cp "$OUT/cpu.vcd" "$OUT/untimed.vcd"
 check 800 "" $T/multi_mem_cosim/multi_mem_dut_synth.gv --top-module multi_mem_dut \
-  --config $T/multi_mem_cosim/sim_config.json --timing-ir $T/kernel_variants/multi_mem.jtir
+  --config $T/multi_mem_cosim/sim_config.json --timing-ir $T/kernel_variants/multi_mem.jtir --timed
 if cmp -s "$OUT/cpu.vcd" "$OUT/untimed.vcd"; then
-  echo "ERROR: --timing-ir made no difference to the output, so it tests nothing"
+  echo "ERROR: --timed made no difference to the output, so it tests nothing"
   exit 1
 fi
 # Timing reports. Each backend has its own places for the state, so those can differ.

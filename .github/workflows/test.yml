@@ -793,7 +793,7 @@ jobs:
             tests/mcu_soc/data/6_final.v \
             --config tests/mcu_soc/sim_config.json --top-module top \
             --max-clock-edges 10000 \
-            --timing-ir tests/mcu_soc/data/6_final.jtir \
+            --timing-ir tests/mcu_soc/data/6_final.jtir --timed \
             --stimulus-vcd tests/mcu_soc/stimulus.vcd \
             --output-vcd tests/mcu_soc/jacquard_timed_mcu.vcd \
             2>&1 | tee cosim_stimulus.txt

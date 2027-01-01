@@ -195,6 +195,9 @@ pub fn locate_and_check(explicit: Option<&Path>) -> Result<LocatedOpensta, Locat
 /// the binary is self-contained.
 const TCL_DRIVER: &str = include_str!("../tcl/dump_timing.tcl");
 
+/// The corner of Liberty files that aren't given one.
+pub const DEFAULT_CORNER: &str = "default";
+
 /// One PVT corner the producer should define inside OpenSTA. Each
 /// corner gets its own `read_liberty -corner <name>` calls, its own
 /// CORNER record in the dump, and contributes one TimingValue entry
@@ -210,14 +213,6 @@ pub struct CornerSpec {
 }
 
 impl CornerSpec {
-    /// Build a single-corner spec from a list of Liberty files. Used
-    /// by the `--liberty` backward-compat path in `main.rs` and by the
-    /// internal subprocess in `src/sim/setup.rs`. Process / voltage /
-    /// temperature default to `tt / 1.0V / 25C`.
-    pub fn single_default(liberty: Vec<PathBuf>) -> Self {
-        Self::named("default", liberty)
-    }
-
     /// A corner with the default process, voltage and temperature, which
     /// `--liberty` has no way to set.
     pub fn named(name: &str, liberty: Vec<PathBuf>) -> Self {

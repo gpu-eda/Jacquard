@@ -431,28 +431,11 @@ mod tests {
     fn load(netlist: PathBuf, derived_clock_nets: Vec<String>, xprop: bool) -> LoadedDesign {
         load_design(&DesignArgs {
             netlist_verilog: netlist,
-            top_module: None,
-            level_split: Vec::new(),
             num_blocks: 1,
-            json_path: None,
-            sdf: None,
-            sdf_corner: "typ".into(),
-            sdf_debug: false,
-            clock_period_ps: None,
             xprop,
             xprop_undriven_inputs: xprop,
-            liberty: None,
-            timing_ir: None,
-            timing_corner: None,
-            cell_library: Vec::new(),
-            trace_signals: None,
-            cell_descriptor: None,
-            bundled_descriptor: None,
-            extra_observable_signals: Vec::new(),
-            corner: None,
-            timed: false,
             derived_clock_nets,
-            testbench: None,
+            ..Default::default()
         })
     }
 
@@ -618,6 +601,7 @@ mod tests {
                 gpu_profile: false,
                 stimulus_vcd: None,
                 output_vcd: None,
+                timed: false,
                 dump_dff: None,
                 dump_dff_cycles: 0,
                 jtag_replay: None,

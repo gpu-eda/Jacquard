@@ -126,7 +126,7 @@ fn refresh_needs_the_inputs_it_recorded() {
     }
     let sdf = path("c.sdf");
     let inputs = Inputs {
-        corners: vec![CornerSpec::single_default(vec![path("a.lib")])],
+        corners: vec![CornerSpec::named("default", vec![path("a.lib")])],
         verilog: vec![path("b.v")],
         sdf: Some(sdf.clone()),
         ..Inputs::default()

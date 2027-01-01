@@ -16,6 +16,7 @@ use crate::path_timing::PathTiming;
 use crate::pe::{Partition, BOOMERANG_NUM_STAGES};
 use crate::staging::StagedAIG;
 use indexmap::IndexMap;
+use opensta_to_ir::opensta::DEFAULT_CORNER;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ulib::UVec;
@@ -1517,36 +1518,31 @@ impl FlattenedScriptV1 {
     }
 }
 
-/// Resolve `--timing-corner <NAME>` to the IR's corner index. Returns 0
-/// when no name is given or the IR has no corners table; errors when a
-/// name is given but no matching corner exists.
-pub fn resolve_corner_index(
-    ir: &timing_ir::TimingIR<'_>,
+/// Find the corner that `--corner` names in a timing file. Without a name, the file mustn't have
+/// several. Returns its index and name. Errors list the corners it has.
+pub fn resolve_corner<'a>(
+    ir: &timing_ir::TimingIR<'a>,
     requested: Option<&str>,
-) -> Result<u32, String> {
-    let Some(name) = requested else {
-        return Ok(0);
-    };
-    let Some(corners) = ir.corners() else {
-        return Err(format!(
-            "--timing-corner {name} requested but the IR has no corners table"
-        ));
-    };
+) -> Result<(u32, &'a str), String> {
     // Corners are positional in the table; the slot index *is* the
     // value referenced by TimingValue.corner_index.
-    for i in 0..corners.len() {
-        let c = corners.get(i);
-        if c.name() == Some(name) {
-            return Ok(i as u32);
-        }
+    let corners = ir.corners().into_iter().flatten();
+    let names: Vec<&'a str> = corners.map(|corner| corner.name().unwrap_or("?")).collect();
+    let listed = || names.join(", ");
+    match requested {
+        None if names.len() > 1 => Err(format!(
+            "the timing file has several corners. Choose one with --corner: {}",
+            listed()
+        )),
+        None => Ok((0, names.first().copied().unwrap_or(DEFAULT_CORNER))),
+        Some(name) => match names.iter().position(|&known| known == name) {
+            Some(index) => Ok((index as u32, names[index])),
+            None => Err(format!(
+                "the timing file has no corner {name}. It has: {}",
+                listed()
+            )),
+        },
     }
-    let names: Vec<String> = (0..corners.len())
-        .map(|i| corners.get(i).name().unwrap_or("?").to_string())
-        .collect();
-    Err(format!(
-        "--timing-corner {name} not found in IR; available corners: [{}]",
-        names.join(", ")
-    ))
 }
 
 #[cfg(test)]
@@ -1707,26 +1703,30 @@ mod corner_resolution_tests {
     }
 
     #[test]
-    fn resolve_corner_index_default_is_zero() {
+    fn only_a_lone_corner_needs_no_name() {
+        let buf = build_ir_with_corners(&["typ"]);
+        let ir = root_as_timing_ir(&buf).unwrap();
+        assert_eq!(resolve_corner(&ir, None), Ok((0, "typ")));
         let buf = build_ir_with_corners(&["typ", "slow"]);
         let ir = root_as_timing_ir(&buf).unwrap();
-        assert_eq!(resolve_corner_index(&ir, None), Ok(0));
+        let err = resolve_corner(&ir, None).unwrap_err();
+        assert!(err.contains("--corner: typ, slow"), "got: {err}");
     }
 
     #[test]
-    fn resolve_corner_index_finds_named_corner() {
+    fn resolve_corner_finds_named_corner() {
         let buf = build_ir_with_corners(&["typ", "slow", "fast"]);
         let ir = root_as_timing_ir(&buf).unwrap();
-        assert_eq!(resolve_corner_index(&ir, Some("typ")), Ok(0));
-        assert_eq!(resolve_corner_index(&ir, Some("slow")), Ok(1));
-        assert_eq!(resolve_corner_index(&ir, Some("fast")), Ok(2));
+        assert_eq!(resolve_corner(&ir, Some("typ")), Ok((0, "typ")));
+        assert_eq!(resolve_corner(&ir, Some("slow")), Ok((1, "slow")));
+        assert_eq!(resolve_corner(&ir, Some("fast")), Ok((2, "fast")));
     }
 
     #[test]
-    fn resolve_corner_index_unknown_name_lists_available() {
+    fn resolve_corner_unknown_name_lists_available() {
         let buf = build_ir_with_corners(&["typ", "slow"]);
         let ir = root_as_timing_ir(&buf).unwrap();
-        let err = resolve_corner_index(&ir, Some("missing")).unwrap_err();
+        let err = resolve_corner(&ir, Some("missing")).unwrap_err();
         assert!(err.contains("missing"), "got: {err}");
         assert!(err.contains("typ"), "should list available: {err}");
         assert!(err.contains("slow"), "should list available: {err}");

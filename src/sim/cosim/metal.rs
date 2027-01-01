@@ -2257,11 +2257,7 @@ impl MetalBackend {
 
 /// Run a GPU co-simulation with testbench config.
 ///
-/// Timing data must be loaded before this is called (via the
-/// `--timing-ir` CLI flag during `setup::load_design`). The previous
-/// `config.timing.sdf_file` fallback was removed in WS3 phase 3.4 — the
-/// hand-rolled SDF parser is gone and the cosim subcommand does not yet
-/// re-route SDF input through `opensta-to-ir` (deferred follow-up).
+/// `setup::load_design` must have loaded the design's timing, if it has any.
 pub fn run_cosim(
     design: &mut LoadedDesign,
     config: &TestbenchConfig,

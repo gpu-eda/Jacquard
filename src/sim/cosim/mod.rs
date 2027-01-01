@@ -34,10 +34,11 @@ pub struct CosimOpts {
     pub gpu_profile: bool,
     /// Path to write stimulus VCD (all primary inputs driven by cosim).
     pub stimulus_vcd: Option<std::path::PathBuf>,
-    /// Path to write the output VCD (chip outputs + traced nets). Timed
-    /// with per-signal arrival offsets when timing data is available;
-    /// otherwise functional (transitions at clock edges).
+    /// Path to write the output VCD (chip outputs + traced nets).
     pub output_vcd: Option<std::path::PathBuf>,
+    /// Put each signal's arrival time in the output VCD. Otherwise signals change
+    /// at clock edges. Needs path timing in the script.
+    pub timed: bool,
     /// Path to dump DFF Q-values per cycle (for debugging/comparison).
     /// Forces single-tick mode for the first N cycles.
     pub dump_dff: Option<std::path::PathBuf>,
@@ -3503,7 +3504,7 @@ fn run_cosim_generic<B: CosimBackend>(
     //
     // When --output-vcd is specified, we write the output VCD (chip outputs
     // plus traced nets). Transitions carry per-signal arrival-time offsets
-    // when timing data is available; otherwise they emit at clock edges.
+    // with --timed; otherwise they emit at clock edges.
 
     let rio = script.reg_io_state_size as usize;
     let mut output_vcd_state: Option<(
@@ -3527,8 +3528,13 @@ fn run_cosim_generic<B: CosimBackend>(
         });
         let bufwriter = std::io::BufWriter::new(file);
         let mut writer = vcd_ng::Writer::new(bufwriter);
-        let mapping =
-            crate::sim::vcd_io::setup_cosim_output_vcd(&mut writer, netlistdb, aig, script);
+        let mapping = crate::sim::vcd_io::setup_cosim_output_vcd(
+            &mut writer,
+            netlistdb,
+            aig,
+            script,
+            opts.timed,
+        );
         // Sentinel forces the first write; must differ from 0/1/2(=X).
         let prev_values = vec![u32::MAX; mapping.wires.len()];
         clilog::info!(

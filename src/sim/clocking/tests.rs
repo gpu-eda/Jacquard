@@ -450,3 +450,63 @@ fn the_top_level_period_is_compared_too() {
     assert!(require_periods(&config).is_err());
 }
 const SDC_ON_PORT: [InSdc; 1] = [("clk", "clk", 10_000.0, true)];
+
+/// `sim` and `dump-paths` check every path of a design against one period. `sdc` has the clocks.
+fn one_period(
+    given_ps: Option<u64>,
+    overrides_ps: Option<u64>,
+    sdc: &[InSdc],
+) -> Result<(u64, Vec<ClockOverride>), String> {
+    let (aig, netlistdb, _) = small_design(
+        "wire p; DFF a (.CLK(clk), .D(d), .Q(p)); DFF b1 (.CLK(en), .D(p), .Q(q));",
+        NO_PERIOD,
+    );
+    let ir = ir_with_clocks(sdc);
+    let found = SdcClocks::from_ir(&aig, &netlistdb, &ir.view());
+    let settled = settle_one_period(&aig, given_ps, overrides_ps, found.as_ref())?;
+    let Clocking::One(period_ps) = settled.clocking else {
+        panic!("it has one period");
+    };
+    Ok((period_ps, settled.overrides))
+}
+
+#[test]
+fn one_period_has_to_be_in_the_sdc() {
+    let clk = ("core", "clk", 10_000.0, true);
+    let both = [clk, ("test", "en", 50_000.4, true)];
+    assert_eq!(one_period(None, None, &[clk]), Ok((10_000, vec![])));
+    assert_eq!(one_period(Some(10_000), None, &both), Ok((10_000, vec![])));
+    assert_eq!(one_period(Some(50_000), None, &both), Ok((50_000, vec![])));
+    // Without an SDC there's nothing to compare it with.
+    assert_eq!(one_period(Some(7000), None, &[]), Ok((7000, vec![])));
+
+    let refusal = |given, overrides| one_period(given, overrides, &both).unwrap_err();
+    let why = refusal(None, None);
+    assert!(why.contains("several periods"), "{why}");
+    let why = refusal(Some(8000), None);
+    assert!(
+        why.contains("10000 ps (core) and 50000 ps (test)")
+            && why.contains("--override-sdc-period 10000"),
+        "{why}"
+    );
+}
+
+#[test]
+fn one_period_can_override_the_sdc() {
+    let sdc = [
+        ("core", "clk", 10_000.0, true),
+        ("test", "en", 50_000.0, true),
+    ];
+    let expected = ClockOverride {
+        clock: "test".to_string(),
+        sdc_period_ps: Some(50_000),
+        period_ps: 8000,
+    };
+    let overridden = one_period(Some(8000), Some(50_000), &sdc);
+    assert_eq!(overridden, Ok((8000, vec![expected])));
+
+    let why = one_period(Some(8000), Some(9000), &sdc).unwrap_err();
+    assert!(why.contains("SDC has 10000 ps (core)"), "{why}");
+    let why = one_period(Some(10_000), Some(50_000), &sdc).unwrap_err();
+    assert!(why.contains("isn't needed"), "{why}");
+}

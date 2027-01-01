@@ -17,7 +17,8 @@ pub struct SdcClocks {
     by_source: BTreeMap<usize, Vec<SdcClock>>,
     /// Whether the timing file has any clock at all. It hasn't if it was made without an SDC.
     any: bool,
-    periods: BTreeSet<u64>,
+    /// The name and period of each clock that flops use.
+    in_use: Vec<(String, f64)>,
     /// Sources that aren't pins or ports of the netlist, with their clocks.
     not_in_netlist: Vec<String>,
 }
@@ -75,19 +76,8 @@ impl<'a> Comparison<'a> {
         self.scales.insert(ours.source, own_scale);
         // An override that isn't needed is an error, so this one is.
         if let (Some(_), Some(period_ps)) = (ours.overrides_sdc, period_ps) {
-            let theirs = match theirs_ps {
-                Some(theirs) => format!("the SDC's {} ps", theirs.round()),
-                None => "an SDC that doesn't define it".to_string(),
-            };
-            clilog::warn!(
-                "Clock {} runs at {period_ps} ps, overriding {theirs}",
-                ours.name
-            );
-            self.overrides.push(ClockOverride {
-                clock: ours.name.to_string(),
-                sdc_period_ps: theirs_ps.map(|theirs| theirs.round() as u64),
-                period_ps,
-            });
+            self.overrides
+                .push(overridden(ours.name, theirs_ps, period_ps));
         }
         Ok(period_ps)
     }
@@ -137,7 +127,7 @@ impl SdcClocks {
                 }
             }
             if is_used {
-                found.periods.insert(clock.period().round() as u64);
+                found.in_use.push((name.to_string(), clock.period()));
             } else {
                 clilog::info!("No flop uses clock {name} of the SDC");
             }
@@ -150,7 +140,7 @@ impl SdcClocks {
     }
 
     /// Whether the timing file was made without an SDC.
-    pub(super) fn has_none(&self) -> bool {
+    pub fn has_none(&self) -> bool {
         !self.any
     }
 
@@ -160,9 +150,68 @@ impl SdcClocks {
         !clocks.is_empty() && clocks.iter().all(|clock| clock.propagated)
     }
 
-    /// The different periods, in whole picoseconds, of the clocks that flops use.
-    pub fn periods(&self) -> &BTreeSet<u64> {
-        &self.periods
+    /// The period, in ps, that all clocks share, for a run with one period and no
+    /// `--clock-period`.
+    pub(super) fn shared_period(&self) -> Result<u64, String> {
+        let periods: BTreeSet<u64> = (self.in_use.iter())
+            .map(|(_, period_ps)| period_ps.round() as u64)
+            .collect();
+        let why = match periods.first() {
+            Some(&period_ps) if periods.len() == 1 => {
+                clilog::info!("Clock period: {period_ps} ps, from the SDC");
+                return Ok(period_ps);
+            }
+            Some(_) => format!("the SDC's clocks have several periods: {periods:?} ps"),
+            None => "nothing else gives it".to_string(),
+        };
+        Err(format!(
+            "timing checks need --clock-period <ps>, because {why}"
+        ))
+    }
+
+    /// Compare `--clock-period` with the clocks, for a run with one period. Returns where they
+    /// differ on purpose. `overrides_ps` is the SDC's period that `given_ps` replaces.
+    pub(super) fn compare_one_period(
+        &self,
+        given_ps: u64,
+        overrides_ps: Option<u64>,
+    ) -> Result<Vec<ClockOverride>, String> {
+        let described = described(self.in_use.iter().map(|(name, ps)| (name.as_str(), *ps)));
+        let with_period = |period_ps: u64| {
+            let clocks = self.in_use.iter();
+            clocks.filter(move |(_, theirs)| same(*theirs, period_ps as f64))
+        };
+        let agrees = with_period(given_ps).next().is_some();
+        let Some(expected_ps) = overrides_ps else {
+            return match self.in_use.first() {
+                Some((_, first_ps)) if !agrees => Err(format!(
+                    "--clock-period is {given_ps} ps, but the timing file's SDC has {described}. \
+                     Change one of them. If it's meant to differ, add `--override-sdc-period {}`",
+                    first_ps.round()
+                )),
+                _ => Ok(Vec::new()),
+            };
+        };
+        if agrees {
+            return Err(format!(
+                "--override-sdc-period isn't needed, because --clock-period agrees with the SDC: \
+                 {described}. Remove it"
+            ));
+        }
+        let overrides: Vec<ClockOverride> = with_period(expected_ps)
+            .map(|(name, theirs_ps)| overridden(name, Some(*theirs_ps), given_ps))
+            .collect();
+        if overrides.is_empty() {
+            let theirs = match described.as_str() {
+                "" => "no clock that flops use",
+                described => described,
+            };
+            return Err(format!(
+                "--override-sdc-period is {expected_ps} ps, but the timing file's SDC has \
+                 {theirs}. Check which is right"
+            ));
+        }
+        Ok(overrides)
     }
 
     pub(super) fn has(&self, source: usize) -> bool {
@@ -190,11 +239,7 @@ impl SdcClocks {
                 )),
             };
         };
-        let described = theirs
-            .iter()
-            .map(|clock| format!("{} ps ({})", clock.period_ps.round(), clock.name))
-            .collect::<Vec<_>>()
-            .join(" and ");
+        let described = described(theirs.iter().map(|c| (c.name.as_str(), c.period_ps)));
         let find = |period_ps: f64| {
             let mut periods = theirs.iter().map(|clock| clock.period_ps);
             periods.find(|&theirs| same(theirs, period_ps))
@@ -261,6 +306,26 @@ impl SdcClocks {
             self.not_in_netlist.join(", ")
         )
     }
+}
+
+/// Log that a clock differs from the SDC, for the timing report to list.
+fn overridden(clock: &str, theirs_ps: Option<f64>, period_ps: u64) -> ClockOverride {
+    let theirs = match theirs_ps {
+        Some(theirs) => format!("the SDC's {} ps", theirs.round()),
+        None => "an SDC that doesn't define it".to_string(),
+    };
+    clilog::warn!("Clock {clock} runs at {period_ps} ps, overriding {theirs}");
+    ClockOverride {
+        clock: clock.to_string(),
+        sdc_period_ps: theirs_ps.map(|theirs| theirs.round() as u64),
+        period_ps,
+    }
+}
+
+/// Lists the SDC's clocks for an error, from names and periods in ps.
+fn described<'a>(clocks: impl Iterator<Item = (&'a str, f64)>) -> String {
+    let each = clocks.map(|(name, period_ps)| format!("{} ps ({name})", period_ps.round()));
+    each.collect::<Vec<_>>().join(" and ")
 }
 
 fn same(a: f64, b: f64) -> bool {

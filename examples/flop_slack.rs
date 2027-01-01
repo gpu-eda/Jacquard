@@ -49,17 +49,8 @@ fn main() {
         let next = positions.len() as u32;
         positions.entry(dff.q).or_insert(next);
     }
-    let timing = StaticTiming::from_ir(
-        &aig,
-        &netlistdb,
-        &positions,
-        &ir.view(),
-        clocking,
-        0,
-        None,
-        false,
-    )
-    .into_path_timing();
+    let timing = StaticTiming::from_ir(&aig, &netlistdb, &positions, &ir.view(), clocking, 0, None)
+        .into_path_timing();
     for flop in timing.flops() {
         // A path between opposite clock edges has no hold check.
         let slack = |s: Option<EndpointCheck>| s.map_or("inf".into(), |s| s.slack_ps.to_string());

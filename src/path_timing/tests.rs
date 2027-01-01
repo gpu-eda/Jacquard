@@ -251,8 +251,7 @@ fn ir_chain(
     let buffer = build_inv_chain_ir(clock_arrivals, per_edge);
     let ir = root_as_timing_ir(&buffer).unwrap();
     let map = place_flops(&aig);
-    StaticTiming::from_ir(&aig, netlistdb, &map, &ir, clock_period_ps, 0, None, false)
-        .into_path_timing()
+    StaticTiming::from_ir(&aig, netlistdb, &map, &ir, clock_period_ps, 0, None).into_path_timing()
 }
 
 /// Two registers on one data bus, written by different gated clocks.
