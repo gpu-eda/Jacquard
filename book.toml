@@ -18,3 +18,8 @@ git-repository-url = "https://github.com/gpu-eda/Jacquard"
 # copy under /vX.Y.Z/. See theme/version-picker.js.
 additional-js = ["theme/version-picker.js"]
 additional-css = ["theme/version-picker.css", "theme/d2-diagrams.css"]
+
+# Search is for users of Jacquard, so it leaves out decision records and plans.
+[output.html.search.chapter]
+"architecture/decisions" = { enable = false }
+"plans" = { enable = false }
