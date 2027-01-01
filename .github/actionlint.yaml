@@ -27,9 +27,9 @@ self-hosted-runner:
     - rocm
     - gfx1036
 
-# Suppress messages about test.yml that are intentional, not bugs.
-# Scoped to this one file so every other workflow keeps full shellcheck coverage
-# (SC2086 in particular catches real unquoted-variable bugs elsewhere).
+# Suppress messages that are intentional, not bugs. Scoped to the files that need it, so
+# every other workflow keeps full shellcheck coverage (SC2086 in particular catches real
+# unquoted-variable bugs elsewhere). The SC entries are for test.yml only.
 #   SC2046: `make -j$(nproc)` — nproc emits a single integer, so the flagged
 #           word-splitting can't happen; this is the idiomatic parallel-make form.
 #   SC2086: unquoted `$TIMING_ARGS` — deliberately word-split so an empty value
@@ -40,4 +40,7 @@ paths:
     ignore:
       - 'shellcheck reported issue in this script: SC2046'
       - 'shellcheck reported issue in this script: SC2086'
+      - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/weekly-benchmarks.yml:
+    ignore:
       - 'unexpected key "queue" for "concurrency" section'

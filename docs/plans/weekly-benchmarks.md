@@ -20,7 +20,8 @@ The idle Rocket run goes away: it mostly measures how well a backend skips work.
 
 ## Phase 1 — the existing designs on every architecture
 
-A weekly workflow on `main`, which can also be started by hand. It uses the binaries that CI already built, and runs Rocket running Dhrystone, and FFT.
+A weekly workflow on `main`, which can also be started by hand. It builds with the workflow that CI uses, because CI keeps its
+own builds for only a day, and runs Rocket running Dhrystone, and FFT.
 
 | Runner | Measures | Time (estimate) |
 |---|---|---|
@@ -39,6 +40,27 @@ The estimates take 75 seconds for each GPU run of Rocket, as on the Mac. About 2
 5. Move the published history from the job on each change to this one, and drop Verilator from that job.
 6. Remove idle Rocket from both jobs and from the page. That also takes its GPU runs out of the job on each change, which is near its time limit.
 
+**Built:** `.github/workflows/weekly-benchmarks.yml`, with these differences:
+
+- History is kept by workflow run and runner, not by commit and machine. Phase 2 counts weeks, `main` may not change in one, and GitHub's Linux machines
+  have different processors from week to week.
+- A backend with wrong outputs, or that fails, gets an entry without a time. Every timed run of Jacquard has its outputs
+  checked, and each Verilator model is checked once before it's timed.
+- Verilator comes from Homebrew on both machines, which has no pinned version. The run records the version, and warns if they differ.
+
+Measured in a trial of the workflow, with every output correct:
+
+| Runner | Time | Rocket running Dhrystone, µs per cycle | FFT, µs per cycle |
+|---|---:|---:|---:|
+| RTX 5060 Ti, CUDA | 2.5 min | 11.7 | 11.2 |
+| Ryzen 5 7600's integrated GPU, HIP | 2.5 min | 287 | 73 |
+| M2, Metal | 8 min, with the next row | 129 | 42 |
+| M2, CPU backend | | 66 | 43 |
+| GitHub's x86-64 machine, CPU backend | 22 min | 82 | 75 |
+
+Two trials got different x86-64 processors. Verilator with one thread took 346 µs per cycle for Rocket on a Xeon 6975P-C, and 89 on an EPYC 9V74. The CPU
+backend took 103 and 82.
+
 **Exit:** the page shows every architecture for both designs, from one weekly run, and each output matches.
 
 ## Phase 2 — an issue for each architecture that slows down
@@ -53,6 +75,7 @@ The estimates take 75 seconds for each GPU run of Rocket, as on the Mac. About 2
 5. To accept a slowdown, a maintainer comments `expected <design>: <reason>`. The next run takes that design's new speed as the reference. It ignores the
    comment if it has no reason, or if its author can't write to the repository, and says so.
 6. A run with no valid result changes nothing.
+7. Compare only runs on the same processor. GitHub's x86-64 machines have several, so each needs its own reference speed.
 
 **Exit:** tests with made-up histories cover a slowdown that recovers, one that lasts three weeks, one that's accepted while another design stays slow, and a slow
 creep over several weeks.

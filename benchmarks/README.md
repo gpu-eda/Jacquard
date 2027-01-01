@@ -51,9 +51,10 @@ cargo bench --bench event_buffer
 
 ## CI Benchmarks
 
-The GitHub Actions workflow runs:
+GitHub Actions runs:
 - Event buffer and X-propagation micro-benchmarks
-- Rocket, idle and running Dhrystone, and an FFT, against `main`'s build on every pull request, and against Verilator after a merge.
+- Rocket running Dhrystone, and an FFT, against `main`'s build on every pull request
+- The same two designs every week, on CUDA, HIP, Metal and the CPU backend, and against Verilator.
   [The results](https://gpu-eda.github.io/Jacquard/benchmarks.html) are in the docs.
 
-See `.github/workflows/test.yml` for details.
+See `.github/workflows/test.yml` and `weekly-benchmarks.yml` for details.

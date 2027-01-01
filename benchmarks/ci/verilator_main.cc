@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Replays a VCD's input ports into a Verilated netlist, then times it.
-// Usage: sim <vcd> <scope, e.g. TOP.a.b> <clock,clock...> <timestamps> <threads> [check]
+// Usage: sim <vcd> <scope, e.g. TOP.a.b> <clock,clock...> <timestamps> <threads> [check|rows]
+// "check" compares the outputs with those in the VCD. "rows" prints them after each rising clock
+// edge, as the bits of every output port in order.
 #include "Vgltop.h"
 #include "verilated.h"
 #include <chrono>
@@ -31,7 +33,7 @@ int main(int argc, char** argv) {
 #include "ports.inc"
 #undef P
   };
-  const bool check = argc > 6; const size_t limit = strtoull(argv[4], 0, 0);
+  const std::string mode = argc > 6 ? argv[6] : ""; const bool check = mode == "check", rows = mode == "rows"; const size_t limit = strtoull(argv[4], 0, 0);
   { std::stringstream c(argv[3]); std::string t; while (std::getline(c, t, ',')) { bool ok = false; for (auto& p : ports) if (p.name == t) p.clk = ok = true; if (!ok) { printf("no clock %s\n", t.c_str()); return 1; } } }
   std::ifstream f(argv[1]); std::string line; std::vector<std::string> scope; std::map<std::string, std::vector<int>> ids; std::vector<bool> found(ports.size());
   auto path = [&] { std::string s; for (auto& x : scope) s += (s.empty() ? "" : ".") + x; return s; };
@@ -71,6 +73,11 @@ int main(int argc, char** argv) {
     if (!s.clk.empty()) {
       for (auto& c : s.clk) put(ports[c.port], c.v);
       top.eval(); evals++;
+      if (rows && s.clk[0].v) {
+        std::string row = "row ";
+        for (auto& p : ports) if (p.out) for (int i = p.width; i-- > 0;) row += '0' + (get(p) >> i & 1);
+        puts(row.c_str());
+      }
     }
     for (auto& c : s.data) put(ports[c.port], c.v);
     if (check) {

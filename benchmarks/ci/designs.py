@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The designs that CI times, and what differs between them."""
+"""The designs that CI times, and what differs between them. Run it to list their names."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 # Checks of the outputs leave out this many cycles at the start, for reset, and at the
 # end, because a run stops a little before its last edge.
@@ -11,6 +11,7 @@ UNCHECKED_CYCLES = 100
 @dataclass(frozen=True)
 class Design:
     title: str
+    gates: int
     netlist: str
     stimulus: str
     # Where the ports are in the stimulus VCD.
@@ -27,30 +28,22 @@ class Design:
     outputs_sha256: str | None = None
 
 
-# The core waits for its program throughout.
-ROCKET = Design(
-    title="Rocket, idle",
-    netlist="rocketAIG.gv",
-    stimulus="rocket.vcd",
-    scope=("TOP", "TestDriver", "testHarness", "chiptop0"),
-    clocks=("clock_uncore", "serial_tl_0_clock_in", "jtag_TCK"),
-    # The idle core takes the GPU 50 to 70 times as long for each.
-    edges={"cpu": 50_000, "gpu": 20_000},
-    period_ps=2_000,
-    blocks=64,
-)
-
 DESIGNS = {
-    "rocket": ROCKET,
-    # The same netlist, running code. dhrystone/record.sh made the recording.
-    "rocket-dhrystone": replace(
-        ROCKET,
+    # dhrystone/record.sh made the recording.
+    "rocket-dhrystone": Design(
         title="Rocket, running Dhrystone",
+        gates=347_000,
+        netlist="rocketAIG.gv",
         stimulus="rocket-dhrystone.vcd",
         scope=("rocket",),
+        clocks=("clock_uncore", "serial_tl_0_clock_in", "jtag_TCK"),
+        edges={"cpu": 50_000, "gpu": 20_000},
+        period_ps=2_000,
+        blocks=64,
     ),
     "fft": Design(
         title="FFT",
+        gates=61_000,
         netlist="fft.gv",
         stimulus="fft.vcd",
         scope=("fft",),
@@ -62,3 +55,6 @@ DESIGNS = {
         outputs_sha256="40962075cedc23adfe49141fd699b206675dc70b7b7bbedcc4f062f98b23fec6",
     ),
 }
+
+if __name__ == "__main__":
+    print(*DESIGNS)
