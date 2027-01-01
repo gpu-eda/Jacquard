@@ -82,7 +82,7 @@ check_report multi_mem tests/multi_mem_cosim/multi_mem_dut_synth.gv tests/multi_
 # A report without delays would look as if every flop passed.
 if "$BIN" sim tests/assert_test/assert_synth.gv tests/assert_test/assert_fail.vcd "$OUT/none.vcd" 1 \
   --backend cpu --timing-report "$OUT/none.json" > "$OUT/log" 2>&1 ||
-  ! grep -q "requires a timing source" "$OUT/log"; then
+  ! grep -q "need a source of delays" "$OUT/log"; then
   cat "$OUT/log"
   echo "ERROR: --timing-report without timing should stop with an error"
   exit 1

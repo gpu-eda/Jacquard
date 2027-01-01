@@ -75,6 +75,18 @@ pub struct TimingLibrary {
     pub cells: IndexMap<String, CellTiming>,
 }
 
+/// Which process corner to take from a cell library.
+#[derive(Debug, Clone, Copy)]
+pub enum LibraryCorner<'a> {
+    /// The library's own default.
+    Default,
+    /// This one. It's an error if the library doesn't have it.
+    Named(&'a str),
+    /// This one, or else the default with a warning. For cells that a timing file lacks at its
+    /// corner of that name.
+    LikeTimingFile(&'a str),
+}
+
 /// Resolve the runtime [`TimingLibrary`] a run should consume, applying the
 /// ADR 0019 D5 precedence. `src/sim/setup.rs` uses it for timing before
 /// layout, and for cells that a timing IR lacks.
@@ -82,48 +94,77 @@ pub struct TimingLibrary {
 /// Precedence:
 /// 1. **descriptor L4** — cell-model-IR (ADR 0019): explicit
 ///    `--cell-descriptor <path>` > `--bundled-descriptor <name>` >
-///    netlist-cell-prefix auto-select. Corner is `corner` (`--corner`) or the
-///    descriptor's `default_corner`.
+///    netlist-cell-prefix auto-select.
 /// 2. **`--liberty <path>`** — an explicit runtime `.lib` parse, kept as an
 ///    override for libraries without a bundled/auto-selectable descriptor.
 /// 3. **AIGPDK default** — `aigpdk/aigpdk.lib`, matching `pdk::resolve_library`.
 ///
 /// `cell_types` is the netlist's cell-type set, used only for the auto-select
-/// tier. Panics with an actionable message on a bad `--corner`, a bad
-/// `--cell-descriptor` path/unknown bundled name (via
-/// [`crate::bundled_descriptors::resolve`]), or an ambiguous auto-select.
+/// tier. Fails on a corner that the library doesn't have, or a Liberty file that
+/// doesn't load. Panics with an actionable message on a bad `--cell-descriptor`
+/// path/unknown bundled name (via [`crate::bundled_descriptors::resolve`]), or an
+/// ambiguous auto-select.
 pub fn resolve_timing_library<'a>(
     cell_types: impl Iterator<Item = &'a str>,
     cell_descriptor: Option<&Path>,
     bundled_descriptor: Option<&str>,
-    corner: Option<&str>,
+    corner: LibraryCorner,
     liberty: Option<&Path>,
-) -> TimingLibrary {
+) -> Result<TimingLibrary, String> {
     let descriptor = crate::bundled_descriptors::resolve(cell_descriptor, bundled_descriptor)
         .or_else(|| {
             crate::bundled_descriptors::auto_select(cell_types).unwrap_or_else(|e| panic!("{e}"))
         });
     if let Some(ir) = descriptor {
-        let corner_name = corner.unwrap_or(&ir.default_corner);
-        let corner_index = ir.corner_index(corner_name).unwrap_or_else(|| {
-            panic!(
-                "--corner '{}' not found in descriptor corner set {:?}",
-                corner_name,
-                ir.corners.iter().map(|c| &c.name).collect::<Vec<_>>()
+        let corner_name = match corner {
+            LibraryCorner::LikeTimingFile(name) if ir.corner_index(name).is_none() => {
+                warn_no_corner(&ir.library.name, name);
+                &ir.default_corner
+            }
+            LibraryCorner::Named(name) | LibraryCorner::LikeTimingFile(name) => name,
+            LibraryCorner::Default => &ir.default_corner,
+        };
+        let corner_index = ir.corner_index(corner_name).ok_or_else(|| {
+            let known: Vec<&str> = ir.corners.iter().map(|c| c.name.as_str()).collect();
+            format!(
+                "the cell library {} has no corner {corner_name}. It has: {}",
+                ir.library.name,
+                known.join(", ")
             )
-        });
+        })?;
         clilog::info!(
             "L4 timing from cell-model-IR descriptor '{}' at corner '{}' (index {})",
             ir.library.name,
             corner_name,
             corner_index
         );
-        TimingLibrary::from_cell_model_ir(&ir, corner_index)
-    } else if let Some(lib_path) = liberty {
-        TimingLibrary::from_file(lib_path).expect("Failed to load Liberty library")
-    } else {
-        TimingLibrary::load_aigpdk().expect("Failed to load default AIGPDK library")
+        return Ok(TimingLibrary::from_cell_model_ir(&ir, corner_index));
     }
+    let library = match liberty {
+        Some(path) => TimingLibrary::from_file(path)
+            .map_err(|e| format!("loading --liberty {}: {e}", path.display()))?,
+        None => TimingLibrary::load_aigpdk().expect("Failed to load default AIGPDK library"),
+    };
+    match corner {
+        LibraryCorner::Named(name) => Err(format!(
+            "the cell library {} has one corner, without a name, so --corner {name} can't choose \
+             it. Leave the option out",
+            library.name
+        )),
+        // The user chose the Liberty file, so it's for the right corner.
+        LibraryCorner::LikeTimingFile(name) if liberty.is_none() => {
+            warn_no_corner(&library.name, name);
+            Ok(library)
+        }
+        _ => Ok(library),
+    }
+}
+
+fn warn_no_corner(library: &str, corner: &str) {
+    clilog::warn!(
+        "The cell library {library} has no corner {corner}. Cells that the timing file lacks take \
+         their delays from its default corner"
+    );
 }
 
 impl TimingLibrary {
@@ -728,6 +769,33 @@ library ("sky130_fd_sc_hd__tt_025C_1v80") {
         let cell_ss = lib_ss.get_cell("demo_dff").unwrap();
         assert_eq!(cell_ss.clock_to_q("Q"), Some((300, 280)));
         assert_eq!(cell_ss.setup_time("D"), Some((160, 150)));
+
+        // `--corner` picks one by name.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("demo.json");
+        ir.write_to(&path).unwrap();
+        let clock_to_q = |corner| {
+            let library =
+                resolve_timing_library(std::iter::empty(), Some(&path), None, corner, None)?;
+            let (rise, _) = library
+                .get_cell("demo_dff")
+                .unwrap()
+                .clock_to_q("Q")
+                .unwrap();
+            Ok::<u64, String>(rise)
+        };
+        assert_eq!(clock_to_q(LibraryCorner::Default), Ok(150));
+        assert_eq!(clock_to_q(LibraryCorner::Named("ss")), Ok(300));
+        assert_eq!(clock_to_q(LibraryCorner::LikeTimingFile("ss")), Ok(300));
+        assert_eq!(clock_to_q(LibraryCorner::LikeTimingFile("ff")), Ok(150));
+        let why = clock_to_q(LibraryCorner::Named("ff")).unwrap_err();
+        assert!(why.contains("no corner ff. It has: ss, tt"), "{why}");
+        // A Liberty file has one corner, without a name.
+        let in_liberty = |corner| {
+            resolve_timing_library(std::iter::empty(), None, None, corner, None).map(|_| ())
+        };
+        assert_eq!(in_liberty(LibraryCorner::LikeTimingFile("ff")), Ok(()));
+        assert!(in_liberty(LibraryCorner::Named("ff")).is_err());
     }
 
     /// Liberty input that looks real but contains no cells. `parse` should
@@ -782,7 +850,14 @@ library ("sky130_fd_sc_hd__tt_025C_1v80") {
         ];
         // No cell_descriptor, no bundled_descriptor, no --corner, no --liberty:
         // the netlist prefix alone selects the embedded SKY130 descriptor.
-        let lib = resolve_timing_library(cells.iter().copied(), None, None, None, None);
+        let lib = resolve_timing_library(
+            cells.iter().copied(),
+            None,
+            None,
+            LibraryCorner::Default,
+            None,
+        )
+        .unwrap();
 
         assert!(
             lib.name.starts_with("sky130_fd_sc_hd__"),

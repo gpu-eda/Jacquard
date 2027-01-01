@@ -44,6 +44,9 @@ the public contracts in `docs/release-process.md` follow stricter rules).
   conversion, and `opensta-to-ir --refresh <file>` runs it again. It leaves the file alone if an input
   is missing or has changed. Older files have no record, so convert those once more by hand.
 
+- **The same timing options in `sim`, `cosim` and `dump-paths`.** `cosim` now takes `--sdf`, `--liberty`, `--corner` and `--timed`. All three take `--sdc`,
+  which gives `--sdf` its clocks and clock arrivals, and `--override-sdc-period`. See Decision 0038.
+
 ### Performance
 
 - **The CPU backend adapts to busy designs.** It counts which parts of the design run together, then compiles
@@ -132,6 +135,13 @@ the public contracts in `docs/release-process.md` follow stricter rules).
   `timing_analysis` program.** They used a second timing calculation, which ignored the timing file. Use `jacquard dump-paths` for the worst
   paths, with `--json` in place of `timing_analysis --format json`, and `--timing-summary` for the violations of a run. For one release, the removed
   options stop with an error that says what to use. See Decision 0038.
+- **Removed: `--timing-corner`, `--sdf-corner` and `--sdf-debug`.** `--corner` now picks the corner of the timing file as well as the library's. A timing
+  file with several corners needs it, where `sim` used to take the first. `--sdf-corner` never had an effect: setup uses the latest of an SDF's three
+  values, and hold the earliest. Cells without delays are always in the debug log.
+- **`cosim` needs `--timed` for arrival times in the output VCD.** It used to add them whenever it had a timing file.
+- **`sim` and `dump-paths` stop if `--clock-period` matches none of the SDC's clocks.** `sim` only warned. To differ on purpose, add
+  `--override-sdc-period`, which the timing report lists.
+- **A timing file that can't be read stops the run.** `sim` and `cosim` used to go on without it.
 - **`dump-paths` reads the timing file.** It ignored `--timing-ir` and `--sdf`, and used library delays instead. It now has the same slacks as
   `sim`'s timing reports, lists every cell and wire on the worst setup and hold paths, and has a `--json` option. The text it prints is different.
 - **Clock periods have no defaults.** `sim` used 25,000 ps for timing checks, `cosim` 40,000 ps, and `dump-paths`, `timing_analysis`

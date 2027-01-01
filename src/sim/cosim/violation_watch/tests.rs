@@ -1,7 +1,7 @@
 use super::*;
 use crate::aig::DriverType;
 use crate::compiled::Model;
-use crate::sim::setup::{load_design_io_only, DesignArgs, LoadedDesign};
+use crate::sim::setup::{load_design_io_only, DesignArgs, LoadedDesign, TimingOptions};
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use std::path::Path;
 
@@ -13,8 +13,11 @@ fn load(xprop: bool) -> LoadedDesign {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     load_design_io_only(&DesignArgs {
         netlist_verilog: root.join("multi_mem_cosim/multi_mem_dut_synth.gv"),
-        timing_ir: Some(root.join("kernel_variants/multi_mem.jtir")),
-        clock_period_ps: Some(PERIOD),
+        timing: TimingOptions {
+            timing_ir: Some(root.join("kernel_variants/multi_mem.jtir")),
+            clock_period_ps: Some(PERIOD),
+            ..Default::default()
+        },
         xprop,
         ..Default::default()
     })

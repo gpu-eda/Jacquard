@@ -619,7 +619,6 @@ impl<'a> StaticTiming<'a> {
 
     /// Timing from a timing-IR document, at one corner. Cells that the document
     /// doesn't cover take their delays from `fallback`.
-    #[allow(clippy::too_many_arguments)]
     pub fn from_ir(
         aig: &'a AIG,
         netlistdb: &'a NetlistDB,
@@ -628,7 +627,6 @@ impl<'a> StaticTiming<'a> {
         clocking: impl Into<Clocking>,
         corner_index: u32,
         fallback: Option<&TimingLibrary>,
-        debug: bool,
     ) -> Self {
         let mut tables = DelayTables::new(netlistdb);
         let cells = ir_cell_ids(netlistdb, ir);
@@ -735,10 +733,12 @@ impl<'a> StaticTiming<'a> {
 
         let mut from_library = 0usize;
         for cell in (1..netlistdb.num_cells).filter(|&c| !covered[c]) {
-            if debug {
-                let name = netlistdb.cellnames[cell].dbg_fmt_hier();
-                clilog::debug!("No timing-IR delays for {name}");
-            }
+            // The tag limits how many are printed, because a layout has many fill cells.
+            clilog::debug!(
+                NO_DELAYS,
+                "The timing file has no delays for cell {}",
+                netlistdb.cellnames[cell].dbg_fmt_hier()
+            );
             let sequential = is_sequential(aig, cell);
             if fallback.is_some_and(|l| tables.add_library_cell(netlistdb, cell, l, sequential)) {
                 from_library += 1;

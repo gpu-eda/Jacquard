@@ -618,7 +618,7 @@ pub struct OutputWire {
     pub pos: u32,
     pub id: vcd_ng::IdCode,
     /// How long after its clock edge the wire settles, in picoseconds. 0 if the
-    /// run has no timing.
+    /// run has no timing, or `cosim` runs without `--timed`.
     pub arrival_ps: u64,
 }
 
@@ -785,19 +785,26 @@ fn emit_extra_observables<W: std::io::Write>(
 /// Set up output VCD writer for cosim: uses explicit timescale (1ps) instead of VCD header.
 ///
 /// Same output port enumeration as `setup_output_vcd`, but takes timescale directly
-/// (cosim has no input VCD header to copy from).
+/// (cosim has no input VCD header to copy from). Without `timed`, every wire changes at its clock
+/// edge, even if the run has timing for its reports.
 pub fn setup_cosim_output_vcd<W: std::io::Write>(
     writer: &mut vcd_ng::Writer<W>,
     netlistdb: &NetlistDB,
     aig: &AIG,
     script: &FlattenedScriptV1,
+    timed: bool,
 ) -> OutputVCDMapping {
     use vcd_ng::SimulationCommand;
 
     writer.timescale(1, vcd_ng::TimescaleUnit::PS).unwrap();
     writer.add_module("top").unwrap();
 
-    let mapping = add_output_wires(writer, netlistdb, aig, script);
+    let mut mapping = add_output_wires(writer, netlistdb, aig, script);
+    if !timed {
+        for wire in &mut mapping.wires {
+            wire.arrival_ps = 0;
+        }
+    }
 
     writer.upscope().unwrap();
     writer.enddefinitions().unwrap();

@@ -32,7 +32,7 @@ pub fn require_periods(config: &TestbenchConfig) -> Result<(), String> {
         None => Ok(()),
         Some(clock) => Err(format!(
             "nothing gives the period of clock {}. Give it in the config or with `--clock-period`, \
-             or use a `--timing-ir` file that has the SDC's clocks",
+             or use a timing file that has the SDC's clocks",
             clock.name.as_deref().unwrap_or("without a name")
         )),
     }
@@ -133,6 +133,41 @@ pub fn settle(
     Ok(Settled {
         clocking,
         overrides: comparison.overrides,
+    })
+}
+
+/// Fails if a run without a config or an SDC has no `--clock-period`.
+pub fn require_one_period(given_ps: Option<u64>) -> Result<(), String> {
+    given_ps.map_or_else(
+        || SdcClocks::default().shared_period().map(|_| ()),
+        |_| Ok(()),
+    )
+}
+
+/// Settle on one period for every path, for a run without a config: `sim` and `dump-paths`.
+/// `given_ps` and `overrides_ps` are `--clock-period` and `--override-sdc-period`. Fails if they
+/// disagree with the SDC's clocks.
+pub fn settle_one_period(
+    aig: &AIG,
+    given_ps: Option<u64>,
+    overrides_ps: Option<u64>,
+    sdc: Option<&SdcClocks>,
+) -> Result<Settled, String> {
+    if !aig.derived_clocks.is_empty() {
+        clilog::warn!(
+            "The design divides its own clocks, but only `cosim` gives each clock its own period. \
+             Every path is checked against one here, so violations can be false or missing"
+        );
+    }
+    let no_clocks = SdcClocks::default();
+    let sdc = sdc.unwrap_or(&no_clocks);
+    let (period_ps, overrides) = match given_ps {
+        Some(given_ps) => (given_ps, sdc.compare_one_period(given_ps, overrides_ps)?),
+        None => (sdc.shared_period()?, Vec::new()),
+    };
+    Ok(Settled {
+        clocking: Clocking::One(period_ps),
+        overrides,
     })
 }
 
