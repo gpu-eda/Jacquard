@@ -313,6 +313,11 @@ setattr -set keep 1 t:$print
 flatten
 proc
 opt_expr; opt_dff; opt_merge; opt_clean
+# The latches left would become flops with a set and reset, whose new value is seen a step
+# late. yosys_error explains this one.
+select -set latches t:$dlatch t:$adlatch t:$dlatchsr
+dump -o latches.il @latches
+select -assert-none @latches
 memory -nomap
 memory_libmap -D ASYNC_READ_AS_FLOPS -lib memlib_yosys.txt -logic-cost-rom 100 -logic-cost-ram 100
 # The memories left become flops. yosys_error explains this one.
@@ -608,7 +613,36 @@ fn yosys_error(code: i32, work_dir: &Path) -> String {
             names.split_whitespace().collect::<Vec<_>>().join(", ")
         );
     }
+    if error.contains("@latches") {
+        let cells = std::fs::read_to_string(work_dir.join("latches.il")).unwrap_or_default();
+        return format!(
+            "latches aren't supported, and this design has some:\n{}  \
+             If you didn't mean to make one, give the signal a value on every path through its \
+             block. To gate a clock, use an enable in the flop's block instead, or a CKLNQD cell.",
+            latch_list(&cells)
+        );
+    }
     error.trim_end().to_string()
+}
+
+/// A line for each signal and source line in Yosys's dump of the latches.
+fn latch_list(cells: &str) -> String {
+    let mut latches = std::collections::BTreeSet::new();
+    let mut src = "";
+    for line in cells.lines().map(str::trim) {
+        if let Some(value) = line.strip_prefix("attribute \\src ") {
+            src = value.trim_matches('"');
+        } else if let Some(signal) = line.strip_prefix("connect \\Q ") {
+            // Without the bit, as there can be a cell for each.
+            let name = signal.split(" [").next().unwrap_or(signal);
+            latches.insert((src, name.trim_start_matches('\\')));
+        } else if line == "end" {
+            src = "";
+        }
+    }
+    (latches.iter())
+        .map(|(src, name)| format!("    {name}  {src}\n"))
+        .collect()
 }
 
 /// Turn a wasm trap into something a person can act on.
@@ -657,6 +691,17 @@ mod tests {
     use super::*;
 
     const SUP: &[&str] = &["a library", "memory rules"];
+
+    #[test]
+    fn latches_are_listed_once_each() {
+        let cell = |src, q| {
+            format!("  attribute \\src \"{src}\"\n  cell $dlatch $4\n    connect \\Q {q}\n  end\n")
+        };
+        let cells = cell("a.sv:2.2", "\\u0.q [0]")
+            + &cell("a.sv:2.2", "\\u0.q [1]")
+            + &cell("a.sv:8.2", "\\b");
+        assert_eq!(latch_list(&cells), "    u0.q  a.sv:2.2\n    b  a.sv:8.2\n");
+    }
 
     /// Every input that changes the netlist must change the key. A miss here is
     /// a stale cache hit in the field: the user silently gets a netlist built

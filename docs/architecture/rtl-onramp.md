@@ -121,7 +121,7 @@ rather than implementing a Verilog front end itself. Verilog-2005 (assign,
 case/if chains, parameterized modules and `generate`, inferred memories) is
 supported through Yosys's built-in reader. Through `read_slang`, the
 SystemVerilog-2017 surface is substantially broader: packages, interfaces
-(including modports), `always_ff`/`always_comb`/`always_latch`,
+(including modports), `always_ff`/`always_comb`,
 `logic`/`enum`/`struct`/`union`, and advanced `generate`. Full subset table
 and known gaps: [the accepted RTL surface](../accepted-rtl.md).
 
@@ -139,8 +139,9 @@ Three project-specific techmaps run on top of standard synthesis, defined in
 
 Testbench-only constructs (`#delay`, most `initial` blocks) have no synthesizable
 meaning and are dropped during elaboration. `$finish` and `$stop` are errors.
-Latches aren't supported: the emulator core is synchronous only, and a latch
-inferred from RTL is a synthesis or AIG-load error.
+Latches aren't supported: the emulator core is synchronous only. Yosys would build one from a flop
+with an asynchronous set and reset, whose new value can be a step late, so the script stops on
+any latch and `yosys_error` lists them by name and source line.
 
 ## RTL-source provenance
 

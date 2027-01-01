@@ -79,6 +79,8 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Fixed
 
+- **A latch in the RTL stops the run with an error that names it.** Before, `sim` and `cosim` could run the design
+  with the latch's new value one step late.
 - **With `--xprop`, an assertion of an unknown value fails, as in Verilog.** Before, `sim` used whatever bit stood for it.
 - **`cosim` checks the design's assertions, and prints its `$display` messages.** It ignored both, so a run with a
   failing assertion passed. Now it ends with `SIMULATION: FAILED` and a non-zero exit code.

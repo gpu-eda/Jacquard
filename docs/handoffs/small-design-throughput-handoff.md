@@ -22,10 +22,11 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 1. **Correct results first.** Jacquard has two core uses, which the docs and code mix up: simulating RTL, for which AIGPDK is only the mechanism, and simulating a
    netlist in a real library's cells. Rob's order:
-   1. Merge #356, the text of `$display` in `sim`, when CI is green. It adds no decision. `docs/accepted-rtl.md` lists what still differs from Verilog.
-   2. **#357 and #360:** `cosim` ignored failing assertions and `$display`. Fixed on `fix/cosim-assertions`, where a failed assertion fails the run with exit code 1. Rob was asked
-      whether that's right, so wait for the answer before merging it. `sim` still exits with 0.
-   3. A clear error for latches (`setup.rs` panics with `cannot build netlist`), and several RTL files with include folders (`synth_script` already takes a list).
+   1. #361 makes `cosim` check assertions and print `$display` (#357, #360). Rob approved merging it once CI is green, with exit code 1 for a failed assertion. #362 has
+      Rob's idea for assertions without a clock.
+   2. `fix/latch-error`: built-in synthesis refuses latches, naming each. Yosys made them flops with a set and reset, and the new value could be a step late without a
+      warning. A netlist that has such flops already, from another tool, isn't checked.
+   3. Several RTL files with include folders (`synth_script` already takes a list).
    4. #349, #350, #353, #354, and #346, a late value in the Wishbone trace. #358 (gaps in yosys-slang, of which the hang and the lost `%s` text come first) and #359.
 2. **The user guide, from the use cases** (#338, #336). Rob agreed: start from the core uses, one page and one CI-tested example each, and every new page deletes those it
    replaces. Fixed list of guide pages checked by `check.sh`, generated reference pages. Finished plans are deleted, decisions are rare, spikes end as a few lines:

@@ -59,4 +59,10 @@ if "$BIN" cosim "$RTL/unknown_assert.sv" --config "$RTL/cosim_events.json" --max
   fail "cosim passed with an assertion of an unknown value"
 fi
 grep -q "^SIMULATION: FAILED (1 assertion failures)$" "$OUT/messages" || fail "expected 1 unknown assertion to fail"
+
+# A latch is refused, by name.
+if "$BIN" sim "$RTL/latch.sv" "$RTL/display_stimulus.vcd" "$OUT/latch.vcd" 1 "$@" > "$OUT/log" 2>&1; then
+  fail "a design with a latch ran"
+fi
+grep -q "    held  latch.sv:9" "$OUT/log" || fail "the error doesn't name the latch"
 echo "RTL with memories, assertions and a \$display is simulated correctly"
