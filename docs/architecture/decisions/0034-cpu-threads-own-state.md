@@ -99,6 +99,9 @@ These apply from the start, while there's still one thread:
 - **Run the value check from the owner's state.** It reads the flops behind the failing path before and after the edge.
   The model holds them all, because it evaluates that logic.
 
+**Note, 2027-01-01:** the caller checks setup and hold for all flops, not their owners. The check also needs the enables of the flops behind a path, and
+the ticks of divided clocks, which the owner may not hold. So that work doesn't speed up with threads. If it becomes a problem, divide it then.
+
 ## Consequences
 
 - Busy designs can beat four-thread Verilator. Quiet ones, such as the C64 at 0.7 µs per edge, are expected to gain
