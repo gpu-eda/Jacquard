@@ -26,21 +26,27 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
    - **Phase 2**, #319, is merged. It also removes every default clock period (Rob, 2026-12-31).
    - **Known gap:** a clock on an inout port that only divides other clocks, with no flop of its own, doesn't get its period from the SDC. The run
      stops and asks for it.
-   - **Tidying the timing flags:** [#318](https://github.com/gpu-eda/Jacquard/pull/318), a plan and Decision 0038, approved by Rob and
-     merged. The code goes on `feat/timing-options`, starting with `dump-paths`. Found while preparing it, by running them:
-     - `--sdf-corner` does nothing. It's stored in `DesignArgs` and never read.
-     - `dump-paths` ignores `--timing-ir` and `--sdf`. On `inv_chain_pnr` it prints 0 ps, and a timing report has 1,562 ps. So it can't replace
-       `sim --enable-timing` until it uses `PathTiming`.
-     - A timing file with several corners silently uses the first if `--timing-corner` is left out (`resolve_corner_index`).
-     - The PR text for Phase 2 is in the session scratchpad as `pr5.md`; the changelog entry says the same.
+   - **Timing options** ([plan](../plans/timing-options.md), Decision 0038, approved and merged). The code is on `feat/timing-options`, in the worktree `rocket-bench`:
+     - Done and pushed: `dump-paths` uses `PathTiming` (`src/path_timing/trace.rs`), with `--json`. On the MCU SoC its slacks equal `flop_slack`'s on
+       all 3,740 flops, which `scripts/ci/opensta_slack_check.sh` now checks.
+     - Next, to finish Phase 1: remove `sim --enable-timing`, `--timing-clock-period` and `--timing-report-violations`, the `timing_analysis` binary (also in
+       `release.yml` and `docs/installation.md`), and `compute_timing` with what only it uses in `src/aig.rs`. Also remove `dump-paths --level-split`, which has no
+       effect now, and say so in the plan. For one release, a removed option stops with an error naming its replacement.
+     - Then `/simplify`, `/code-review` and the PR. `--sdf-corner` does nothing today and goes in Phase 2.
    - **HRX instead of HIP for AMD:** stay on HIP. The evaluation and the launch costs measured on `nvidia1` are in #320, in the AMD laptop spike. Rob's interest is
      distribution, since HRX doesn't need ROCm. Trying it needs an RDNA3 machine, and Rob was asked whether there is one.
    - **Weekly benchmarks on every architecture:** [#321](https://github.com/gpu-eda/Jacquard/pull/321), a plan and Decision 0039, approved by Rob. It's
      stacked on #318, so rebase it onto `main` once that merges, then merge it. Build it after the timing flags.
      - Once its slowdown issues exist, **keep a weekly check for open `regression` issues running in the session** (`/loop` or a scheduled job), and tell Rob
        about any. The job ends with the session and expires after 30 days, so set it up again after a restart.
-   - **Threads for the CPU backend** (Phase 5, Decision 0034): an agent is building them on `feat/cpu-threads`, in the worktree `cpu-threads-code`, since Rob asked for
-     them now. Review its code and measure on the quiet M2 before opening the PR. Measure again after Phase 4's profile, which may move the point where threads pay.
+   - **Threads for the CPU backend** (Phase 5, Decision 0034), on `feat/cpu-threads` in the worktree `cpu-threads-code`. It's pushed, with no PR yet.
+     `sim --backend cpu --threads N` works, and its outputs, X and reports were the same on 1 to 4 threads in every check that the agent ran. Before the PR:
+     - Act on the code review that's running, then `/simplify`.
+     - Measure on the quiet M2 (`macos-runner-1`), against four-thread Verilator. The agent's speeds came from a busy Mac and varied tenfold.
+     - Decide on one departure from Decision 0034: the value check needs state that a flop's owner may not have, so the calling thread runs it on the joined
+       state. The decision says that the owner has it all. Check that claim in `value_check.rs`, then tell Rob.
+     - With plain `--threads 4`, the FFT and Dhrystone recordings are too short to divide. `--divide-at-edge` forces it.
+     - It's based on `feat/sdc-clocks` before that merged: `git rebase --onto origin/main b5f2833f`.
 3. #314, Rocket running Dhrystone in CI's speed job, is merged. Check the benchmarks page, and that the speed job stays under its 30 minutes.
 4. Phase 4 of the CPU backend plan profiles Rocket running Dhrystone before `sha256` (Rob, 2026-12-31).
 5. Watch whether HIP jobs still fail now that #310 is in. If they do, #287 isn't solved.
