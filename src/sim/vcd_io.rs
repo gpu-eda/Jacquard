@@ -719,10 +719,6 @@ fn add_output_wires<W: std::io::Write>(
         }
         let aigpin = aig.pin2aigpin_iv[pin];
         let name = netlistdb.pinnames[pin].dbg_fmt_pin().to_string();
-        if matches!(aig.drivers[aigpin >> 1], DriverType::InputPort(_)) {
-            clilog::info!("skipped output for port {name} as it is a pass-through of input port.");
-            continue;
-        }
         let output_pos = if aigpin <= 1 {
             u32::MAX
         } else {
