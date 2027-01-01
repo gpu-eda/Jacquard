@@ -1771,8 +1771,7 @@ dependencies = [
 [[package]]
 name = "mt-kahypar"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7aa3ba4419305ee1428421285727d0d0cafaebbce1d588a3630a3dab26343010"
+source = "git+https://github.com/robtaylor/mt-kahypar-rs?rev=a3092c927be5b764d4554074aeb28941d25f4bb1#a3092c927be5b764d4554074aeb28941d25f4bb1"
 dependencies = [
  "cc",
  "glob",

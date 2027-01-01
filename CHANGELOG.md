@@ -145,6 +145,8 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 - **`sim` and `dump-paths` stop if `--clock-period` matches none of the SDC's clocks.** `sim` only warned. To differ on purpose, add
   `--override-sdc-period`, which the timing report lists.
 - **A timing file that can't be read stops the run.** `sim` and `cosim` used to go on without it.
+- **Dividing a small or uneven design no longer aborts now and then.** mt-kahypar could stop with a failed `is_heap` assertion, with CPU threads or with
+  several partitions on a GPU.
 - **An SDF of another design stops the run.** `--sdf` and `opensta-to-ir` used the library's delays and said nothing. If the SDF fits only in part, the log
   now has OpenSTA's warnings and how many delays it gave. If OpenSTA fails, the error shows why.
 - **`--sdf` finds the top module in the netlist.** It used the file's name, so without `--top-module` most conversions failed, and all from RTL.

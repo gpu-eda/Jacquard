@@ -323,3 +323,55 @@ impl fmt::Display for RCHyperGraph {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The hypergraph of `tests/assert_test/assert_synth.gv` by activity, which three threads
+    /// can't share evenly.
+    fn unbalanced() -> RCHyperGraph {
+        let edges: [(usize, &[usize]); 12] = [
+            (2, &[5, 6, 7, 8, 9, 10, 11, 12, 13, 14]),
+            (1, &[5, 9, 14]),
+            (1, &[6, 9, 14]),
+            (1, &[7, 9, 14]),
+            (4_000_001, &[8, 9, 14]),
+            (1, &[4, 9]),
+            (1, &[9, 10, 14]),
+            (1, &[9, 10, 11, 12, 13, 14]),
+            (4_000_001, &[9, 10, 12, 13, 14]),
+            (1, &[9, 10, 13, 14]),
+            (4_000_000, &[9, 13, 14]),
+            (20_000_000, &[9, 14]),
+        ];
+        let clusters = edges.iter().map(|(weight, endpoints)| {
+            let mut segment = EndpointSetSegment::default();
+            segment.bs_set[0] = endpoints.iter().map(|e| 1 << e).sum();
+            let s = vec![Some(Arc::new(CachedHash::new(segment)))];
+            (CachedHash::new(EndpointSet { s }), *weight)
+        });
+        let endpoint_weights = vec![
+            1, 1, 1, 1, 1, 4_000_001, 4_000_001, 4_000_001, 4_000_001, 21_333_336, 19_555_556,
+            4_000_000, 13_333_334, 12_444_446, 17_333_336,
+        ];
+        RCHyperGraph {
+            num_vertices: endpoint_weights.len(),
+            clusters: clusters.collect(),
+            endpoint_weights,
+        }
+    }
+
+    /// mt-kahypar 0.2.0 aborts the process about once in 1,500 of these, which is why `Cargo.toml`
+    /// takes it from a fork.
+    #[test]
+    fn a_design_that_cannot_be_balanced_is_divided() {
+        let graph = unbalanced();
+        let first = graph.partition_with(3, 0.03, false);
+        assert_eq!(first.len(), graph.num_vertices);
+        assert!(first.iter().all(|&part| part < 3));
+        for _ in 0..3000 {
+            assert_eq!(graph.partition_with(3, 0.03, false), first);
+        }
+    }
+}
