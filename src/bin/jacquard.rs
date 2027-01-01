@@ -402,7 +402,8 @@ struct SimArgs {
     netlist: bool,
 
     /// When the input is (or is forced to be) behavioral RTL, also write the
-    /// intermediate synthesized gate-level netlist here for inspection.
+    /// intermediate synthesized gate-level netlist here for inspection. The text of
+    /// its `$display`s goes beside it, in a `.display.json` file.
     #[clap(long = "emit-synth", value_name = "PATH")]
     emit_synth: Option<PathBuf>,
 
@@ -632,7 +633,8 @@ struct CosimArgs {
     netlist: bool,
 
     /// When the input is (or is forced to be) behavioral RTL, also write the
-    /// intermediate synthesized gate-level netlist here for inspection.
+    /// intermediate synthesized gate-level netlist here for inspection. The text of
+    /// its `$display`s goes beside it, in a `.display.json` file.
     #[clap(long = "emit-synth", value_name = "PATH")]
     emit_synth: Option<PathBuf>,
 
@@ -820,6 +822,7 @@ fn cmd_sim(args: SimArgs) {
     } else {
         setup::load_design(&design_args)
     };
+    report_display_limits(&design);
 
     // Parse input VCD. These are user-supplied paths and user-authored files, so
     // failures here are ordinary bad input, not bugs: report them the way the
@@ -967,7 +970,7 @@ fn cmd_sim(args: SimArgs) {
         let states = sim_cpu(
             &design,
             input_states,
-            num_cycles,
+            &parsed.edge_times,
             args.threads(),
             &report_cfg,
         );
@@ -977,13 +980,13 @@ fn cmd_sim(args: SimArgs) {
 
     // GPU dispatch
     #[cfg(feature = "metal")]
-    let gpu_states = { sim_metal(&design, &input_states, &offsets_timestamps, &report_cfg) };
+    let gpu_states = { sim_metal(&design, &input_states, &parsed.edge_times, &report_cfg) };
 
     #[cfg(all(feature = "cuda", not(feature = "metal")))]
-    let gpu_states = { sim_cuda(&design, &input_states, &offsets_timestamps, &report_cfg) };
+    let gpu_states = { sim_cuda(&design, &input_states, &parsed.edge_times, &report_cfg) };
 
     #[cfg(all(feature = "hip", not(feature = "metal"), not(feature = "cuda")))]
-    let gpu_states = { sim_hip(&design, &input_states, &offsets_timestamps, &report_cfg) };
+    let gpu_states = { sim_hip(&design, &input_states, &parsed.edge_times, &report_cfg) };
 
     // CPU sanity check
     #[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
@@ -1044,17 +1047,22 @@ fn report_x_outputs(
 }
 
 /// Raise an event for each assertion, `$stop`, `$finish` and `$display` whose
-/// condition is high in `snapshot`, the state after `cycle_i`. Prints the displays.
+/// condition is high in `snapshot`, the state after `cycle_i`. Prints the displays, with
+/// `time` as `$time`.
 fn raise_state_events(
     script: &jacquard::flatten::FlattenedScriptV1,
     snapshot: &[u32],
     cycle_i: usize,
+    time: u64,
     events: &mut jacquard::event_buffer::EventBuffer,
 ) {
     use jacquard::aig::SimControlType;
+    use jacquard::display::Bit;
     use jacquard::event_buffer::{Event, EventBuffer, EventType};
+    use jacquard::flatten::DisplayArgBit;
+    use std::io::Write;
 
-    let bit = |pos: u32| snapshot[(pos >> 5) as usize] >> (pos & 31) & 1;
+    let state = States::new(script, snapshot);
     let raise = |events: &mut EventBuffer, event_type: EventType, message_id: u32| {
         events.push(Event {
             event_type: event_type as u32,
@@ -1065,7 +1073,7 @@ fn raise_state_events(
     };
 
     for &(cell_id, pos, message_id, control_type) in &script.assertion_positions {
-        if bit(pos) == 1 {
+        if state.bit(0, pos) {
             let event_type = match control_type {
                 None => EventType::AssertFail,
                 Some(SimControlType::Stop) => EventType::Stop,
@@ -1081,21 +1089,61 @@ fn raise_state_events(
             );
         }
     }
-    for (cell_id, enable_pos, format, arg_positions, arg_widths) in &script.display_positions {
-        if bit(*enable_pos) == 1 {
-            let args: Vec<u64> = arg_positions.iter().map(|&pos| bit(pos) as u64).collect();
-            print!(
-                "{}",
-                jacquard::display::format_display_message(format, &args, arg_widths)
+    let mut text = Vec::new();
+    for display in &script.display_positions {
+        // As in Verilog, an unknown condition is false.
+        if !state.bit(0, display.enable_pos) || state.is_x(0, display.enable_pos) {
+            continue;
+        }
+        let arg = |&arg: &DisplayArgBit| match arg {
+            DisplayArgBit::Constant(bit) => bit,
+            DisplayArgBit::Signal(pos) if state.is_x(0, pos) => Bit::X,
+            DisplayArgBit::Signal(pos) if state.bit(0, pos) => Bit::One,
+            DisplayArgBit::Signal(_) => Bit::Zero,
+        };
+        let args: Vec<_> = display.args.iter().map(arg).collect();
+        display.message.render(&args, time, &mut text);
+        raise(events, EventType::Display, display.cell_id as u32);
+    }
+    if !text.is_empty() {
+        std::io::stdout()
+            .write_all(&text)
+            .expect("can't write to stdout");
+    }
+}
+
+/// Warn about each `$display` whose text is missing or differs from Verilog's.
+fn report_display_limits(design: &jacquard::sim::setup::LoadedDesign) {
+    let mut without_text = 0;
+    for display in design.aig.displays.values() {
+        let Some(message) = &display.message else {
+            without_text += 1;
+            continue;
+        };
+        let src = display.src.as_deref().unwrap_or("an unknown line");
+        let src = src.split('|').next().unwrap_or(src);
+        if display.unclocked {
+            clilog::warn!(
+                "The $display at {} isn't printed, because it doesn't run on a clock edge. It's in \
+                 always_comb, an initial block, or the branch of an asynchronous reset.",
+                src
             );
-            raise(events, EventType::Display, *cell_id as u32);
-            clilog::debug!(
-                "[cycle {}] Display fired: cell={}, format='{}'",
-                cycle_i,
-                cell_id,
-                format
+        } else if message.has_time_as_number() {
+            clilog::warn!(
+                "The $display at {} prints $time in the input VCD's time unit, not in the \
+                 module's.",
+                src
             );
         }
+    }
+    if without_text > 0 {
+        clilog::warn!(
+            "{} $display cells have no text, so only their cell numbers are printed. Yosys's \
+             write_json gives it, in {} or the file that --json-path names. The cells need the \
+             same names there as in the netlist.",
+            without_text,
+            design.json_path.display()
+        );
     }
 }
 
@@ -1168,6 +1216,7 @@ fn report_end(
 /// whose kernels don't raise events of their own in the same buffer.
 struct StateEvents<'a> {
     script: &'a jacquard::flatten::FlattenedScriptV1,
+    edge_times: &'a [u64],
     buffer: Box<jacquard::event_buffer::EventBuffer>,
     stats: jacquard::event_buffer::SimStats,
     control: jacquard::event_buffer::SimControl,
@@ -1175,9 +1224,10 @@ struct StateEvents<'a> {
 }
 
 impl<'a> StateEvents<'a> {
-    fn new(script: &'a jacquard::flatten::FlattenedScriptV1) -> Self {
+    fn new(script: &'a jacquard::flatten::FlattenedScriptV1, edge_times: &'a [u64]) -> Self {
         Self {
             script,
+            edge_times,
             buffer: Box::new(jacquard::event_buffer::EventBuffer::new()),
             stats: Default::default(),
             control: jacquard::event_buffer::SimControl::Continue,
@@ -1193,7 +1243,8 @@ impl<'a> StateEvents<'a> {
             return true;
         }
         self.buffer.reset();
-        raise_state_events(self.script, snapshot, cycle_i, &mut self.buffer);
+        let time = self.edge_times[cycle_i];
+        raise_state_events(self.script, snapshot, cycle_i, time, &mut self.buffer);
         match process_events(
             &self.buffer,
             &AssertConfig::default(),
@@ -1226,11 +1277,12 @@ impl<'a> StateEvents<'a> {
 fn sim_cpu(
     design: &jacquard::sim::setup::LoadedDesign,
     mut states: Vec<u32>,
-    num_cycles: usize,
+    edge_times: &[u64],
     threads: jacquard::compiled::threads::Threads,
     report_cfg: &TimingReportConfig,
 ) -> Vec<u32> {
     let script = &design.script;
+    let num_cycles = edge_times.len();
     let start = std::time::Instant::now();
     // `sim` takes every input from the VCD, so no input is X.
     let model = jacquard::compiled::Model::new(&design.aig, script, false);
@@ -1252,7 +1304,7 @@ fn sim_cpu(
     assert_eq!(states.len(), (num_cycles + 1) * slot);
     model.write_watched(&mut states[..slot]);
     let mut runner = jacquard::compiled::threads::Runner::new(&design.aig, script, model, threads);
-    let mut events = StateEvents::new(script);
+    let mut events = StateEvents::new(script, edge_times);
     let mut violations = Violations::new(script, report_cfg);
     let mut cycles_completed = 0;
 
@@ -1281,7 +1333,7 @@ fn sim_cpu(
 fn sim_metal(
     design: &jacquard::sim::setup::LoadedDesign,
     input_states: &[u32],
-    offsets_timestamps: &[(usize, u64)],
+    edge_times: &[u64],
     report_cfg: &TimingReportConfig,
 ) -> Vec<u32> {
     use jacquard::event_buffer::{
@@ -1319,7 +1371,7 @@ fn sim_metal(
     let command_queue = mtl_device.new_command_queue();
 
     let device = Device::Metal(0);
-    let num_cycles = offsets_timestamps.len();
+    let num_cycles = edge_times.len();
 
     // When xprop is enabled, expand the value-only state buffer to include X-mask
     let slot = script.effective_state_size() as usize;
@@ -1476,7 +1528,9 @@ fn sim_metal(
 
         // SAFETY: the cycles still in flight only write the states after this one.
         let states = unsafe { std::slice::from_raw_parts(states_ptr, (cycle_i + 2) * slot) };
-        raise_state_events(script, &states[(cycle_i + 1) * slot..], cycle_i, events);
+        let time = edge_times[cycle_i];
+        let snapshot = &states[(cycle_i + 1) * slot..];
+        raise_state_events(script, snapshot, cycle_i, time, events);
 
         // Process events
         let mut violation_observer_closure = report_builder
@@ -1546,7 +1600,7 @@ fn sim_metal(
 fn sim_cuda(
     design: &jacquard::sim::setup::LoadedDesign,
     input_states: &[u32],
-    offsets_timestamps: &[(usize, u64)],
+    edge_times: &[u64],
     report_cfg: &TimingReportConfig,
 ) -> Vec<u32> {
     use jacquard::event_buffer::{AssertConfig, SimStats};
@@ -1558,7 +1612,7 @@ fn sim_cuda(
 
     let script = &design.script;
     let device = Device::CUDA(0);
-    let num_cycles = offsets_timestamps.len();
+    let num_cycles = edge_times.len();
 
     // When xprop is enabled, expand the value-only state buffer to include X-mask
     let mut expanded_states = if script.xprop_enabled {
@@ -1662,7 +1716,7 @@ fn sim_cuda(
     }
 
     let slot = script.effective_state_size() as usize;
-    let mut events = StateEvents::new(script);
+    let mut events = StateEvents::new(script, edge_times);
     for (cycle_i, snapshot) in input_states_uvec[slot..].chunks(slot).enumerate() {
         if !events.check(snapshot, cycle_i) {
             break;
@@ -1677,7 +1731,7 @@ fn sim_cuda(
 fn sim_hip(
     design: &jacquard::sim::setup::LoadedDesign,
     input_states: &[u32],
-    offsets_timestamps: &[(usize, u64)],
+    edge_times: &[u64],
     report_cfg: &TimingReportConfig,
 ) -> Vec<u32> {
     use jacquard::event_buffer::{AssertConfig, SimStats};
@@ -1689,7 +1743,7 @@ fn sim_hip(
 
     let script = &design.script;
     let device = Device::HIP(0);
-    let num_cycles = offsets_timestamps.len();
+    let num_cycles = edge_times.len();
 
     // When xprop is enabled, expand the value-only state buffer to include X-mask
     let mut expanded_states = if script.xprop_enabled {
@@ -1787,7 +1841,7 @@ fn sim_hip(
     }
 
     let slot = script.effective_state_size() as usize;
-    let mut events = StateEvents::new(script);
+    let mut events = StateEvents::new(script, edge_times);
     for (cycle_i, snapshot) in input_states_uvec[slot..].chunks(slot).enumerate() {
         if !events.check(snapshot, cycle_i) {
             break;
@@ -2090,6 +2144,14 @@ fn cmd_cosim(args: CosimArgs) {
         } else {
             setup::load_design(&design_args)
         };
+
+        let displays = design.aig.displays.len();
+        if displays > 0 {
+            clilog::warn!(
+                "cosim doesn't print the text of $display, which this design has {} of.",
+                displays
+            );
+        }
 
         // Its clocks now all have a period.
         let config = design.testbench.take().expect("cosim has a config");

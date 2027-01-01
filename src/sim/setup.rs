@@ -500,25 +500,18 @@ fn load_aig(args: &DesignArgs) -> (NetlistDB, AIG, PathBuf) {
     }
 
     // Load display format info from JSON if available
-    let json_path = args
-        .json_path
-        .clone()
-        .unwrap_or_else(|| args.netlist_verilog.with_extension("json"));
-    if json_path.exists() {
+    let json_path = args.json_path.clone().unwrap_or_else(|| {
+        let written_by_synthesis = crate::display::text_path(&args.netlist_verilog);
+        if written_by_synthesis.exists() {
+            written_by_synthesis
+        } else {
+            args.netlist_verilog.with_extension("json")
+        }
+    });
+    if json_path.exists() && !aig.displays.is_empty() {
         match extract_display_info_from_json(&json_path) {
-            Ok(display_info) => {
-                if !display_info.is_empty() {
-                    clilog::info!(
-                        "Loaded {} display format strings from {:?}",
-                        display_info.len(),
-                        json_path
-                    );
-                    aig.populate_display_info(&display_info);
-                }
-            }
-            Err(e) => {
-                clilog::warn!("Could not load display info from JSON: {}", e);
-            }
+            Ok(display_info) => aig.populate_display_info(&display_info),
+            Err(e) => clilog::warn!("Could not load display info from JSON: {}", e),
         }
     }
     (netlistdb, aig, json_path)

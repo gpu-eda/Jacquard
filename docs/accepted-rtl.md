@@ -130,13 +130,36 @@ standard Yosys synthesis:
 | RTL construct | Result | Notes |
 |---|---|---|
 | `$assert`, `$assume`, immediate `assert property` | `GEM_ASSERT` cell | Visible in simulation as assertion failures. One without a clock, as in `always_comb`, is checked at every clock edge. `$cover` is silently dropped. |
-| `$display` (→ Yosys `$print`) | `GEM_DISPLAY` cell | The cell is emitted, but the on-ramp does not yet write the display-info JSON companion the CPU side needs to decode format strings — so `$display` text is **not surfaced through the on-ramp path** yet (tracked as a Phase-4 follow-up). |
+| `$display`, `$write` (→ Yosys `$print`) | `GEM_DISPLAY` cells | The text goes to standard output. See [Messages](#messages). |
 | Inferred synchronous memories | `$__RAMGEM_SYNC_` (RAMGEM) | Mapped via `aigpdk/memlib_yosys.txt`. |
 | Other memories, such as those with an asynchronous read | Flops | A few seconds to synthesize for a register file, minutes for 4,096 words. Larger ones stop with an error. |
 
 The techmap rules are in `aigpdk/gem_formal.v`. Pass
 `--strip-assertions` (if available on your build) to use `chformal -remove` and
 drop GEM_ASSERT cells instead, for a pure logic netlist.
+
+### Messages
+
+`sim` prints each `$display` and `$write` in a block with a clock edge, as Verilog does.
+With `--xprop`, unknown digits are `x`. Without it, they have a value, as flops do. Some forms
+differ from Verilog:
+
+| Form | Result |
+|---|---|
+| In `always_comb`, `initial`, or the branch of an asynchronous reset | Not printed, with a warning. |
+| In the action of an assertion, as in `assert (ok) else $display("bad")` | Not printed. The assertion still counts as a failure. |
+| `$time` with `%t` | In the time unit of the input VCD. |
+| `$time` with `%d` | The same, where Verilog uses the module's time unit. Gives a warning. |
+| `$time` with `%h` or `%b` | Synthesis doesn't finish. |
+| `%m` | The top module's name, not the instance's. |
+| A literal for `%s`, as in `$display("%s", "text")` | The literal is missing. |
+| A width smaller than the type's, as in `%2d` for an `int` | Padded to the type's width, which is 11 characters. `%0d` isn't padded. |
+| `%s` or `%c` of a value with zero bytes | The zero bytes are left out. Verilog prints spaces for `%s`. |
+| An `if` with an unknown condition, with `--xprop` | Neither branch prints. Verilog runs the `else`. |
+| `$displayb`, `$displayh`, `$displayo`, `$strobe`, `$monitor`, `$stime`, `$error`, `$finish`, `$stop` | Synthesis stops with an error. |
+
+`cosim` doesn't print messages, and says so. `--emit-synth out.gv` also writes
+`out.display.json`, which holds the text. Keep the two together to simulate `out.gv`.
 
 ---
 
@@ -149,12 +172,9 @@ capability — independent of slang's ability to *parse* SVA. This is tracked in
 issues #106 and #107. Immediate assertions (`assert (cond)` inside procedural
 blocks) synthesize correctly via the `GEM_ASSERT` mapping above.
 
-**Testbench-only constructs are dropped.** Synthesis discards constructs that
-have no synthesizable meaning: `#delay` timing controls, most `initial` blocks
-(other than register initialization), `$finish`, `$stop`, and similar testbench
-procedural code. These are silently dropped by Yosys during elaboration, not
-simulated. If a `$display` is inside an `initial` or inside a `#delay`-driven
-block, it may be dropped too.
+**Testbench-only constructs are dropped.** Synthesis discards `#delay` timing
+controls and most `initial` blocks (other than register initialization) without a
+warning.
 
 **Latches are not supported.** Jacquard's GPU emulator core is synchronous
 only — see `docs/synthesis-flow.md` for the latch constraint. A latch inferred

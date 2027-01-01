@@ -76,21 +76,18 @@ module _techmap_assume (A, EN);
 endmodule
 
 // Convert $print cells to GEM_DISPLAY
-// $print has: TRG (trigger), EN (enable), ARGS (format arguments)
-// FORMAT parameter contains the format string
-// GEM_DISPLAY stores the format in an attribute and passes ARGS as MSG_ID (truncated to 32 bits)
-// The full ARGS and FORMAT are reconstructed from the original $print cell
 //
-// Note: For full $display support, we need to track:
-// 1. Format string (from FORMAT parameter)
-// 2. Argument signals (from ARGS connection)
-// 3. Argument widths (from ARGS_WIDTH or inferred from FORMAT)
+// A GEM_DISPLAY cell carries 32 bits of arguments on MSG_ID. A message with more gets
+// several cells with the same gem_print. `src/display.rs` reads the attributes from the JSON
+// that Yosys writes, and formats the message. The extra bit makes the text a number, which
+// Yosys writes as it is. It changes some strings, and our netlist parser stops at a "*)".
 //
-// The GEM_DISPLAY cell uses MSG_ID to index into a message table built at compile time.
-// For now, we use a simplified approach: MSG_ID[31:0] = first 32 bits of ARGS
+// One without a clock isn't simulated: in always_comb, an initial block, or the branch of
+// an asynchronous reset. Its cell never fires, and is there so that Jacquard can say so.
 
 (* techmap_celltype = "$print" *)
 module _techmap_print (TRG, EN, ARGS);
+    parameter _TECHMAP_CELLNAME_ = "";
     parameter TRG_WIDTH = 1;
     parameter TRG_ENABLE = 1;
     parameter [(TRG_WIDTH > 0 ? TRG_WIDTH : 1)-1:0] TRG_POLARITY = 1'b1;
@@ -102,30 +99,40 @@ module _techmap_print (TRG, EN, ARGS);
     input EN;
     input [ARGS_WIDTH-1:0] ARGS;
 
-    // For GEM_DISPLAY, we pass the first 32 bits of ARGS as MSG_ID
-    // The actual formatting is done on the CPU side using the message table
-    wire [31:0] msg_id;
+    localparam CLOCKED = TRG_ENABLE && TRG_WIDTH >= 1;
+    localparam CELLS = ARGS_WIDTH > 32 ? (ARGS_WIDTH + 31) / 32 : 1;
+    wire [CELLS*32-1:0] args;
+    wire clk, en;
 
     generate
-        if (TRG_ENABLE && TRG_WIDTH >= 1) begin
-            if (ARGS_WIDTH >= 32) begin
-                assign msg_id = ARGS[31:0];
-            end else if (ARGS_WIDTH > 0) begin
-                assign msg_id = {{(32-ARGS_WIDTH){1'b0}}, ARGS};
-            end else begin
-                assign msg_id = 32'h0;
-            end
+        if (CLOCKED && ARGS_WIDTH > 0)
+            assign args = ARGS;
+        else
+            assign args = 0;
 
-            // Create GEM_DISPLAY with FORMAT preserved as attribute
-            // For multi-bit triggers (e.g., {rst, clk}), use TRG[0] as the clock
-            (* gem_format = FORMAT *)
+        // For multi-bit triggers (e.g., {rst, clk}), use TRG[0] as the clock
+        if (CLOCKED) begin
+            assign clk = TRG_POLARITY[0] ? TRG[0] : ~TRG[0];
+            assign en = EN;
+        end else begin
+            assign clk = 1'b0;
+            assign en = 1'b0;
+        end
+    endgenerate
+
+    genvar i;
+    generate
+        for (i = 0; i < CELLS; i = i + 1) begin : display
+            (* gem_format_bits = {FORMAT, 1'b1} *)
             (* gem_args_width = ARGS_WIDTH *)
-            GEM_DISPLAY _TECHMAP_REPLACE_ (
-                .CLK(TRG_POLARITY[0] ? TRG[0] : ~TRG[0]),
-                .EN(EN),
-                .MSG_ID(msg_id)
+            (* gem_args_offset = i * 32 *)
+            (* gem_print = _TECHMAP_CELLNAME_ *)
+            (* gem_clocked = CLOCKED *)
+            GEM_DISPLAY cell_ (
+                .CLK(clk),
+                .EN(en),
+                .MSG_ID(args[i*32 +: 32])
             );
         end
-        // Non-triggered $print cells are not supported yet
     endgenerate
 endmodule

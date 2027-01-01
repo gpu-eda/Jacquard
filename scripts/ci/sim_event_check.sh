@@ -30,6 +30,10 @@ for cell in 42 43; do
   n=$({ grep -o "display at cell $cell" "$OUT/messages" || true; } | wc -l | tr -d ' ')
   [ "$n" -eq 6 ] || fail "expected 6 messages from \$display cell $cell, got $n"
 done
+# The text comes from a JSON file. These cells are from before gem_formal.v gave long messages several.
+run tests/display_test/display_gates tests/display_test/display_gates.vcd \
+  --json-path tests/display_test/display_gates_text.json "$@"
+diff tests/display_test/expected/display_gates.txt "$OUT/messages" || fail "the messages changed"
 # data_out is both a primary output and an argument of the second $display.
 diff -q tests/display_test/expected/display_gates.vcd "$OUT/out.vcd" || fail "the output VCD changed"
 echo "assertions and displays are reported correctly"

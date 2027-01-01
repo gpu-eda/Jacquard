@@ -11,6 +11,7 @@
 )]
 
 use crate::aigpdk::AIGPDK_SRAM_ADDR_WIDTH;
+use crate::display::{print_order, DisplayCellInfo, Message};
 use crate::gf180mcu_pdk::Gf180PdkModels;
 // SKY130-flavoured helpers used by the sky130-specific methods on AIG
 // (`get_sky130_dependencies`, `sky130_preprocess`, `sky130_postprocess`,
@@ -112,14 +113,16 @@ pub struct DisplayNode {
     pub enable_iv: usize,
     /// The clock enable signal (posedge trigger)
     pub clken_iv: usize,
-    /// The format string for this display
-    pub format: String,
-    /// The argument signals (each entry is aigpin_iv)
+    /// The text, or `None` if the netlist came without it.
+    pub message: Option<Message>,
+    /// The argument bits (each entry is aigpin_iv), from the first argument's lowest bit.
     pub args_iv: Vec<usize>,
-    /// The bit widths of each argument
-    pub arg_widths: Vec<u32>,
     /// The cell name (for matching with JSON attributes)
     pub cell_name: String,
+    /// It never fires, because its `$display` has no clock.
+    pub unclocked: bool,
+    /// Where it is in the source, if that's known.
+    pub src: Option<String>,
 }
 
 /// A ram block resembling the interface of `$__RAMGEM_SYNC_`.
@@ -3483,10 +3486,10 @@ impl AIG {
             } else if netlistdb.celltypes[cellid].as_str() == "GEM_DISPLAY" {
                 // Parse GEM_DISPLAY cells for $display/$write support
                 // GEM_DISPLAY has: CLK (trigger), EN (enable), MSG_ID[31:0] (argument values)
-                // Plus attributes: gem_format (format string), gem_args_width (arg width)
+                // `populate_display_info` adds the text.
                 let mut dp_en_iv = 1; // Default: always enabled
                 let mut dp_clken_iv = 1; // Default: always triggered
-                let mut dp_args_iv = Vec::new();
+                let mut dp_args_iv = vec![0; 32];
 
                 for pinid in netlistdb.cell2pin.iter_set(cellid) {
                     let pin_iv = aig.pin2aigpin_iv[pinid];
@@ -3501,8 +3504,8 @@ impl AIG {
                             }
                         }
                         "MSG_ID" => {
-                            // MSG_ID is a 32-bit bus, collect all bit pins
-                            dp_args_iv.push(pin_iv);
+                            let bit = netlistdb.pinnames[pinid].2.expect("MSG_ID is a bus");
+                            dp_args_iv[bit as usize] = pin_iv;
                         }
                         _ => {}
                     }
@@ -3520,10 +3523,7 @@ impl AIG {
                 let display = aig.displays.entry(cellid).or_default();
                 display.enable_iv = fire_condition;
                 display.clken_iv = dp_clken_iv;
-                // Format string will be populated from JSON attributes later
-                display.format = format!("$display at cell {}", cellid);
                 display.args_iv = dp_args_iv;
-                display.arg_widths = vec![32]; // Default: 32-bit argument
                 display.cell_name = cell_name.to_string();
 
                 clilog::debug!(
@@ -3700,24 +3700,44 @@ impl AIG {
         }
     }
 
-    /// Populate display format information from JSON attributes.
+    /// Give each `$display` its text, and join the cells that share one message.
     /// This should be called after from_netlistdb() with display info extracted from the JSON.
-    pub fn populate_display_info(
-        &mut self,
-        display_info: &IndexMap<String, crate::display::DisplayCellInfo>,
-    ) {
-        for (_cell_id, display) in self.displays.iter_mut() {
-            if let Some(info) = display_info.get(&display.cell_name) {
-                display.format = info.format.clone();
-                display.arg_widths = vec![info.args_width];
-                clilog::debug!(
-                    "Populated display info for '{}': format='{}', args_width={}",
-                    display.cell_name,
-                    info.format,
-                    info.args_width
-                );
+    pub fn populate_display_info(&mut self, display_info: &IndexMap<String, DisplayCellInfo>) {
+        // The arguments of the cells after a message's first, by message and offset.
+        let mut later_cells = std::collections::HashMap::new();
+        self.displays.retain(|_, display| {
+            let info = display_info.get(&display.cell_name);
+            let Some(info) = info.filter(|info| info.args_offset > 0) else {
+                return true;
+            };
+            let args = std::mem::take(&mut display.args_iv);
+            later_cells.insert((info.print.as_deref(), info.args_offset), args);
+            false
+        });
+
+        for display in self.displays.values_mut() {
+            let Some(info) = display_info.get(&display.cell_name) else {
+                continue;
+            };
+            let width = info.message.args_width();
+            while display.args_iv.len() < width {
+                let later = (info.print.as_deref(), display.args_iv.len());
+                let Some(args) = later_cells.get(&later) else {
+                    break;
+                };
+                display.args_iv.extend(args);
             }
+            display.args_iv.truncate(width);
+            display.message = Some(info.message.clone());
+            display.unclocked = !info.clocked;
+            display.src = info.src.clone();
         }
+
+        let order = |display: &DisplayNode| {
+            let print = (display_info.get(&display.cell_name)).and_then(|i| i.print.as_deref());
+            print.map(print_order)
+        };
+        (self.displays).sort_by(|a, x, b, y| order(x).cmp(&order(y)).then(a.cmp(b)));
     }
 }
 

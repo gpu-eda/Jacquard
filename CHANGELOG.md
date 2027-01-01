@@ -79,6 +79,9 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Fixed
 
+- **`$display` and `$write` print their text when `sim` simulates RTL directly.** Before, they printed only a
+  cell number. Values of any width are printed, `--xprop` shows unknown digits as `x`, and the order within
+  a block is kept. `docs/accepted-rtl.md` lists the forms that differ from Verilog.
 - **Clock arrivals at flops on falling edges.** `opensta-to-ir` counted the time at which the clock falls as
   part of its tree's delay, so a path between a rising and a falling edge could be wrong by half a period.
   Timing files from version 0.3.1 are right. `opensta-to-ir --refresh` replaces an older one.

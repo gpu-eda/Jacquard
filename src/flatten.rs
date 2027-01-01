@@ -12,6 +12,7 @@
 
 use crate::aig::{state_pins, DriverType, EndpointGroup, AIG};
 use crate::aigpdk::{AIGPDK_SRAM_ADDR_WIDTH, AIGPDK_SRAM_SIZE};
+use crate::display::{Bit, Message};
 use crate::path_timing::PathTiming;
 use crate::pe::{Partition, BOOMERANG_NUM_STAGES};
 use crate::staging::StagedAIG;
@@ -912,8 +913,21 @@ impl FlatteningPart {
 /// (cell_id, state_bit_position, message_id, control_type).
 /// control_type: None = assertion, Some(Stop) = $stop, Some(Finish) = $finish
 pub type AssertionPosition = (usize, u32, u32, Option<crate::aig::SimControlType>);
-/// (cell_id, enable_pos, format_string, arg_positions, arg_widths).
-pub type DisplayPosition = (usize, u32, String, Vec<u32>, Vec<u32>);
+/// Where a `$display` and its arguments are in the state.
+#[derive(Debug, Clone)]
+pub struct DisplayPosition {
+    pub cell_id: usize,
+    pub enable_pos: u32,
+    pub message: Message,
+    pub args: Vec<DisplayArgBit>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayArgBit {
+    Constant(Bit),
+    /// Its position in the state.
+    Signal(u32),
+}
 
 /// Where each assertion and simulation-control condition is in the state.
 fn assertion_positions(aig: &AIG, output_map: &IndexMap<usize, u32>) -> Vec<AssertionPosition> {
@@ -951,36 +965,29 @@ fn display_positions(aig: &AIG, output_map: &IndexMap<usize, u32>) -> Vec<Displa
         .displays
         .iter()
         .filter_map(|(&cell_id, disp)| {
-            output_map.get(&disp.enable_iv).map(|&enable_pos| {
-                // Get positions for all argument signals
-                let arg_positions: Vec<u32> = disp
-                    .args_iv
-                    .iter()
-                    .filter_map(|&arg_iv| output_map.get(&arg_iv).copied())
-                    .collect();
-                (
-                    cell_id,
-                    enable_pos,
-                    disp.format.clone(),
-                    arg_positions,
-                    disp.arg_widths.clone(),
-                )
+            let &enable_pos = output_map.get(&disp.enable_iv)?;
+            let message = (disp.message.clone())
+                .unwrap_or_else(|| Message::literal(format!("$display at cell {cell_id}\n")));
+            let arg = |bit: usize| match disp.args_iv.get(bit) {
+                Some(0) => DisplayArgBit::Constant(Bit::Zero),
+                Some(1) => DisplayArgBit::Constant(Bit::One),
+                Some(iv) => DisplayArgBit::Signal(output_map[iv]),
+                // Older versions of gem_formal.v kept only 32 bits of a message.
+                None => DisplayArgBit::Constant(Bit::X),
+            };
+            Some(DisplayPosition {
+                cell_id,
+                enable_pos,
+                args: (0..message.args_width()).map(arg).collect(),
+                message,
             })
         })
         .collect();
 
     if !positions.is_empty() {
         clilog::info!("Found {} display nodes", positions.len());
-        for (cell_id, pos, format, arg_pos, _) in &positions {
-            clilog::debug!(
-                "  Display: cell={}, enable_pos={} (word={}, bit={}), format='{}', args={:?}",
-                cell_id,
-                pos,
-                pos >> 5,
-                pos & 31,
-                format,
-                arg_pos
-            );
+        for position in &positions {
+            clilog::debug!("  {:?}", position);
         }
     }
     positions

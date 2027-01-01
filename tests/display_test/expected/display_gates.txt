@@ -1,0 +1,12 @@
+Counter reached 5, data_in = 7e
+Counter reached 10, data_in = 61, data_out = a6
+Counter reached 5, data_in = c3
+Counter reached 10, data_in = 44, data_out = 72
+Counter reached 5, data_in = 06
+Counter reached 10, data_in = e1, data_out = f0
+Counter reached 5, data_in = 70
+Counter reached 10, data_in = 58, data_out = 3b
+Counter reached 5, data_in = d6
+Counter reached 10, data_in = 19, data_out = a4
+Counter reached 5, data_in = b8
+Counter reached 10, data_in = f7, data_out = ef

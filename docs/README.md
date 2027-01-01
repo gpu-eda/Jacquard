@@ -136,9 +136,6 @@ label. The long-standing ones:
 - **Complex FSM simulation** — some FSM designs (e.g. `safe.v`) don't simulate
   correctly; under investigation. Tracking:
   [#143](https://github.com/gpu-eda/Jacquard/issues/143).
-- **Format-string preservation** — Yosys may drop `gem_format` attributes, so
-  `$display` messages show placeholders. This is an upstream Yosys limitation;
-  the workaround is to extract format strings from the pre-synthesis JSON.
 
 ## Contributing
 

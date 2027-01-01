@@ -256,6 +256,8 @@ pub struct ParsedInputVCD {
     pub input_states: Vec<u32>,
     /// (offset_into_input_states, vcd_timestamp) per cycle.
     pub offsets_timestamps: Vec<(usize, u64)>,
+    /// The time of each step's clock edge.
+    pub edge_times: Vec<u64>,
     /// Clock edges at which another input changed too, after the starting values.
     pub edges_with_input_changes: usize,
     /// The changes of the inputs that the direct outputs depend on.
@@ -525,8 +527,12 @@ pub fn parse_input_vcd(
     } else {
         u64::MAX
     };
+    let edge_times = (0..offsets_timestamps.len())
+        .map(|step| input_changes.edge_time(&offsets_timestamps, step))
+        .collect();
     ParsedInputVCD {
         input_states,
+        edge_times,
         offsets_timestamps,
         edges_with_input_changes,
         input_changes,

@@ -27,7 +27,7 @@ fail() {
 grep -q "RAMGEM_SYNC_" "$OUT/fifo.gv" || fail "the memory wasn't mapped to a RAM"
 grep -q 'src = "fifo.sv:35\.' "$OUT/fifo.gv" || fail "the \$display lost its line number"
 grep -q "Total assertion failures: 15$" "$OUT/log" || fail "expected 15 assertion failures"
-n=$({ grep -o "display at cell" "$OUT/messages" || true; } | wc -l | tr -d ' ')
+n=$(grep -c "^pop [0-9a-f][0-9a-f]$" "$OUT/messages" || true)
 [ "$n" -eq 10 ] || fail "expected 10 messages from \$display, got $n"
 diff "$RTL/expected/fifo.vcd" "$OUT/out.vcd" || fail "the output VCD changed"
 
@@ -36,4 +36,12 @@ diff "$RTL/expected/fifo.vcd" "$OUT/out.vcd" || fail "the output VCD changed"
 "$BIN" sim "$RTL/direct.sv" "$RTL/direct_stimulus.vcd" "$OUT/out.vcd" 1 "$@" \
   > "$OUT/messages" 2> "$OUT/log" || fail "sim direct.sv exited with an error"
 diff "$RTL/expected/direct.vcd" "$OUT/out.vcd" || fail "direct.sv's output VCD changed"
+
+# The text of each $display, which is Icarus Verilog's (display_tb.v). The first run also
+# prints Yosys's log, so check a second one, which uses the netlist that the first one cached.
+for _ in 1 2; do
+  "$BIN" sim "$RTL/display.sv" "$RTL/display_stimulus.vcd" "$OUT/out.vcd" 1 --xprop "$@" \
+    > "$OUT/messages" 2> "$OUT/log" || fail "sim display.sv exited with an error"
+done
+diff "$RTL/expected/display.txt" "$OUT/messages" || fail "display.sv's messages changed"
 echo "RTL with memories, assertions and a \$display is simulated correctly"
