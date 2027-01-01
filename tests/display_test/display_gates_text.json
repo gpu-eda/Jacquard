@@ -1,0 +1,22 @@
+{
+  "modules": {
+    "display_simple": {
+      "cells": {
+        "_70_": {
+          "type": "GEM_DISPLAY",
+          "attributes": {
+            "gem_args_width": "00000000000000000000000000001000",
+            "gem_format": "Counter reached 5, data_in = {8:>02h-u}\n"
+          }
+        },
+        "_71_": {
+          "type": "GEM_DISPLAY",
+          "attributes": {
+            "gem_args_width": "00000000000000000000000000010000",
+            "gem_format": "Counter reached 10, data_in = {8:>02h-u}, data_out = {8:>02h-u}\n"
+          }
+        }
+      }
+    }
+  }
+}

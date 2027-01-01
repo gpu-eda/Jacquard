@@ -63,13 +63,13 @@ impl<'a> States<'a> {
         }
     }
 
-    pub(crate) fn bit(&self, edge: usize, pos: u32) -> bool {
+    pub fn bit(&self, edge: usize, pos: u32) -> bool {
         let word = pos as usize / 32;
         let place = self.places.map_or(word, |places| places[word] as usize);
         self.words[(edge - self.first_edge) * self.slot + place] >> (pos % 32) & 1 != 0
     }
 
-    fn is_x(&self, edge: usize, pos: u32) -> bool {
+    pub fn is_x(&self, edge: usize, pos: u32) -> bool {
         self.xmask
             .is_some_and(|mask| self.bit(edge, pos + mask as u32 * 32))
     }

@@ -22,19 +22,7 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 1. **Correct results first.** Jacquard has two core uses, which the docs and code mix up: simulating RTL, for which AIGPDK is only the mechanism, and simulating a
    netlist in a real library's cells. Rob's order:
-   1. **Merge [#351](https://github.com/gpu-eda/Jacquard/pull/351):** RTL with memories, assertions and `$display` through the built-in Yosys, with initial values, falling-edge and
-      unclocked assertions, and register files. It adds no decision, so it can merge on green CI.
-   2. **[#348](https://github.com/gpu-eda/Jacquard/issues/348):** an output that logic alone connects to an input shows the input's next value. Common in small RTL blocks. The other half
-      of #235 fixed it with about three times the steps. Don't add steps: timing reports number them, `--max-clock-edges` counts them, and the value check compares a step
-      with the one before. Instead, work out those outputs on the CPU after the run, from the stored states and the recorded inputs:
-      - For the label `L` at offset `off` in `offsets_timestamps`, the flops' values after that edge are in `states[off - rio..off]`, at their `input_map` places.
-      - `parse_input_vcd` has to record each change of an input or clock that such an output depends on.
-      - Evaluate each cone for 64 times at once, with X. Both VCD writers in `src/sim/vcd_io.rs` need the result.
-      - `FlattenedScriptV1::io_only` has no places for flops, so the CPU backend has to keep the ones that feed these outputs (`place_flops`, `keep_report_bits`).
-      - Rob was told the numbers come before the merge: time NVDLA and Rocket.
-   3. **The text of `$display`.** Jacquard reads it from a JSON file beside the netlist (`src/display.rs`), which `src/synth.rs` doesn't write. Cell names have to match the
-      netlist's. `format_display_message` also takes each bit as a value, and `aigpdk/gem_formal.v` cuts the arguments to 32 bits.
-   4. A clear error for latches, several RTL files with include folders (`synth_script` already takes a list), #349 and #350. #346 is the same late-value fault in
+   1. A clear error for latches, several RTL files with include folders (`synth_script` already takes a list), #349 and #350. #346 is the same late-value fault in
       the Wishbone trace.
 2. **The user guide, from the use cases** (#338, #336). Rob agreed: start from the core uses, one page and one CI-tested example each, and every new page deletes those it
    replaces. Fixed list of guide pages checked by `check.sh`, generated reference pages. Finished plans are deleted, decisions are rare, spikes end as a few lines:

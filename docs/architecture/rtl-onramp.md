@@ -130,15 +130,15 @@ Three project-specific techmaps run on top of standard synthesis, defined in
 
 - **`GEM_ASSERT`** — `$assert`/`$assume`/immediate `assert property`, visible
   in simulation as assertion failures.
-- **`GEM_DISPLAY`** — `$display` (via Yosys `$print`); the cell is emitted by
-  the on-ramp, though the display-info JSON companion the CPU side needs to
-  decode format strings isn't written yet on this path.
+- **`GEM_DISPLAY`** — `$display` and `$write` (via Yosys `$print`). Each cell carries 32
+  bits of the message's values, so a longer message has several. The synthesis writes
+  their text to a JSON file beside the netlist, and both are cached.
 - **`RAMGEM`** (`$__RAMGEM_SYNC_`) — inferred synchronous memories, mapped via
   `aigpdk/memlib_yosys.txt`, the same memory-synthesis step the performance
   path runs by hand.
 
-Testbench-only constructs (`#delay`, most `initial` blocks, `$finish`,
-`$stop`) have no synthesizable meaning and are dropped during elaboration.
+Testbench-only constructs (`#delay`, most `initial` blocks) have no synthesizable
+meaning and are dropped during elaboration. `$finish` and `$stop` are errors.
 Latches aren't supported: the emulator core is synchronous only, and a latch
 inferred from RTL is a synthesis or AIG-load error.
 

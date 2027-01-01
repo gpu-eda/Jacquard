@@ -1,0 +1,145 @@
+5: sum=0000 0 total=    x held=xxxx
+  history xxxxxxxxxxxxxxxxxxxxxxxx 512 {0000000000000000} 000000
+15: sum=348a 13450 total=    0 held=0000
+  history xxxxxxxxxxxxxxxxxxxx0000 641 {0101111010000001} 153011
+  bit 0
+  same 130
+  same 130
+25: sum=149a 5274 total=    0 held=0000
+  history xxxxxxxxxxxxxxxx00005e81 525 {0111101100001101} 114615
+  [31501|31501|31501|    7b0d] (* N *) 100% "µs"
+  bit 0
+  bit 2
+  bit 3
+  same 14
+  same 14
+35: sum=3513 13587 total=    0 held=0000
+  history xxxxxxxxxxxx00005e817b0d 530 {0101001000010010} 161401
+  [21010|21010|21010|    5212] (* C *) 100% "µs"
+  bit 1
+  same 19
+  same 19
+45: sum=beb3 -16717 total=13587 held=3513
+  history xxxxxxxx00005e817b0d5212 630 {1111000101110110} 146475
+  [61814|61814|61814|    f176] (* G *) 100% "µs"
+  bit 1
+  bit 2
+  same 119
+  same 119
+55: sum=e185 -7803 total=48819 held=beb3
+  history xxxx00005e817b0d5212f176 652 {1111011110001100} 164771
+  [63372|63372|63372|    f78c] (* M *) 100% "µs"
+  bit 2
+  bit 3
+65: sum=576f 22383 total=57733 held=e185
+  history 00005e817b0d5212f176f78c 709 {1000010011000101} 151252
+  bit 0
+  bit 2
+  same 198
+  same 198
+75: sum=4889 18569 total=57733 held=e185
+  history 5e817b0d5212f176f78c84c5 631 {0111001001110111} 153022
+  [29303|29303|29303|    7277] (* H *) 100% "µs"
+  bit 0
+  bit 1
+  bit 2
+85: sum=00c0 192 total=18569 held=4889
+  history 7b0d5212f176f78c84c57277 754 {0110100111110010} 113316
+  [27122|27122|27122|    69f2] (* C *) 100% "µs"
+  bit 1
+  same 243
+  same 243
+95: sum=9821 -26591 total=  192 held=00c0
+  history 5212f176f78c84c5727769f2 709 {0100111011000101} 044534
+  bit 0
+  bit 2
+  same 198
+  same 198
+105: sum=7e92 32402 total=  192 held=00c0
+  history f176f78c84c5727769f24ec5 557 {0101100000101101} 023145
+  [22573|22573|22573|    582d] (* N *) 100% "µs"
+  bit 0
+  bit 2
+  bit 3
+  same 46
+  same 46
+115: sum=a98a -22134 total=32402 held=7e92
+  history f78c84c5727769f24ec5582d 522 {1000011100001010} 021200
+  [34570|34570|34570|    870a] (* K *) 100% "µs"
+  bit 1
+  bit 3
+  same 11
+  same 11
+125: sum=1247 4679 total=43402 held=a98a
+  history 84c5727769f24ec5582d870a 682 {0100010110101010} 146235
+  bit 1
+  bit 3
+  same 171
+  same 171
+135: sum=f020 -4064 total=43402 held=a98a
+  history 727769f24ec5582d870a45aa 531 {1011100000010011} 034015
+  bit 0
+  bit 1
+145: sum=0840 2112 total=43402 held=a98a
+  history 69f24ec5582d870a45aab813 619 {1101110101101011} 025325
+  [56683|56683|56683|    dd6b] (* L *) 100% "µs"
+  bit 0
+  bit 1
+  bit 3
+155: sum=27cb 10187 total= 2112 held=0840
+  history 4ec5582d870a45aab813dd6b 686 {0011111010101110} 164435
+  bit 1
+  bit 2
+  bit 3
+  same 175
+  same 175
+165: sum=ae2d -20947 total= 2112 held=0840
+  history 582d870a45aab813dd6b3eae 547 {0100100100100011} 062412
+  [18723|18723|18723|    4923] (* D *) 100% "µs"
+  bit 0
+  bit 1
+175: sum=0a2e 2606 total=44589 held=ae2d
+  history 870a45aab813dd6b3eae4923 572 {0100110000111100} 136762
+  bit 2
+  bit 3
+185: sum=e819 -6119 total=44589 held=ae2d
+  history 45aab813dd6b3eae49234c3c 577 {1011001101000001} 032330
+  bit 0
+  same 66
+  same 66
+195: sum=2074 8308 total=44589 held=ae2d
+  history b813dd6b3eae49234c3cb341 649 {0001001010001001} 006753
+  bit 0
+  bit 3
+  same 138
+  same 138
+205: sum=0d74 3444 total=44589 held=ae2d
+  history dd6b3eae49234c3cb3411289 710 {1111100111000110} 011656
+  bit 1
+  bit 2
+  same 199
+  same 199
+215: sum=7735 30517 total=44589 held=ae2d
+  history 3eae49234c3cb3411289f9c6 554 {1101110100101010} 115013
+  bit 1
+  bit 3
+  same 43
+  same 43
+225: sum=96d4 -26924 total=44589 held=ae2d
+  history 49234c3cb3411289f9c6dd2a 645 {0100000110000101} 052517
+  [16773|16773|16773|    4185] (* F *) 100% "µs"
+  bit 0
+  bit 2
+  same 134
+  same 134
+235: sum=65b8 26040 total=38612 held=96d4
+  history 4c3cb3411289f9c6dd2a4185 570 {0011001100111010} 031176
+  [13114|13114|13114|    333a] (* K *) 100% "µs"
+  bit 1
+  bit 3
+  same 59
+  same 59
+245: sum=e7ca -6198 total=26040 held=65b8
+  history b3411289f9c6dd2a4185333a 753 {1001101111110001} 045731
+  [39921|39921|39921|    9bf1] (* B *) 100% "µs"
+  bit 0

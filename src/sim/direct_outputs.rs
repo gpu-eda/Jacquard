@@ -34,6 +34,11 @@ impl InputChanges {
         }
     }
 
+    /// The time of a step's clock edge. It labels the step after it.
+    pub fn edge_time(&self, offsets_timestamps: &[(usize, u64)], step: usize) -> u64 {
+        (offsets_timestamps.get(step + 1)).map_or(self.end, |&(_, time)| time)
+    }
+
     /// Each time, with its changes.
     fn iter(&self) -> impl Iterator<Item = (u64, &[u32])> {
         let mut start = 0;
@@ -199,7 +204,7 @@ impl DirectOutputs {
             while let Some((_, now)) = changes_left.next_if(|&(time, _)| time <= edge) {
                 batch.apply(now);
             }
-            let next_edge = (offsets_timestamps.get(i + 1)).map_or(changes.end, |&(_, time)| time);
+            let next_edge = changes.edge_time(offsets_timestamps, i);
             if changes_left
                 .peek()
                 .is_none_or(|&(time, _)| time > next_edge)

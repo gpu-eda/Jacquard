@@ -109,7 +109,8 @@ pub fn synthesize(design: &Path, opts: &SynthOptions) -> Result<PathBuf> {
     // what you don't want. Still refreshes the entry afterwards.
     let bypass = std::env::var_os("JACQUARD_NO_SYNTH_CACHE").is_some_and(|v| !v.is_empty());
 
-    if cached.is_file() && !bypass {
+    let cached_json = crate::display::text_path(&cached);
+    if cached.is_file() && cached_json.is_file() && !bypass {
         clilog::info!("synth: cache hit {}", cached.display());
     } else {
         clilog::info!("synth: using yosys.wasm at {}", wasm_path.display());
@@ -143,11 +144,16 @@ pub fn synthesize(design: &Path, opts: &SynthOptions) -> Result<PathBuf> {
             );
         }
         std::fs::create_dir_all(&cache_dir).ok();
-        // Another run may be reading or writing the same entry, so put it there in one step.
-        let partial = cached.with_extension(format!("{}.tmp", std::process::id()));
-        std::fs::copy(&produced, &partial)
-            .and_then(|_| std::fs::rename(&partial, &cached))
-            .with_context(|| format!("caching synthesized netlist to {}", cached.display()))?;
+        // Another run may be reading or writing the same entry, so put each file there in one step.
+        for (produced, cached) in [
+            (&wp.join("gatelevel.json"), &cached_json),
+            (&produced, &cached),
+        ] {
+            let partial = cached.with_extension(format!("{}.tmp", std::process::id()));
+            std::fs::copy(produced, &partial)
+                .and_then(|_| std::fs::rename(&partial, cached))
+                .with_context(|| format!("caching synthesized netlist to {}", cached.display()))?;
+        }
     }
 
     if let Some(emit) = &opts.emit_synth {
@@ -159,6 +165,15 @@ pub fn synthesize(design: &Path, opts: &SynthOptions) -> Result<PathBuf> {
         std::fs::copy(&cached, emit)
             .with_context(|| format!("writing --emit-synth {}", emit.display()))?;
         clilog::info!("synth: wrote intermediate netlist to {}", emit.display());
+        if std::fs::read_to_string(&cached_json)?.contains("GEM_DISPLAY") {
+            let emit = crate::display::text_path(emit);
+            std::fs::copy(&cached_json, &emit)
+                .with_context(|| format!("writing {}", emit.display()))?;
+            clilog::info!(
+                "synth: wrote the text of its $display to {}",
+                emit.display()
+            );
+        }
     }
 
     Ok(cached)
@@ -291,6 +306,8 @@ read_liberty -lib aigpdk_nomem.lib
 read_verilog -lib gem_cells.v
 {reads}
 {hierarchy}
+# Or opt_merge makes one cell of two that print the same.
+setattr -set keep 1 t:$print
 
 # Flatten + memory synthesis: recognize + map RAM blocks (memlib_yosys.txt).
 flatten
@@ -323,6 +340,13 @@ hierarchy{top_arg} -purge_lib
 scratchpad -set abc9.origins_max 100
 abc_new -script +&dch,-f;&nf -liberty aigpdk_nomem.lib
 opt_clean -purge
+
+# The text of each $display, for src/display.rs. write_verilog renames cells with private
+# names, so give these names that both files have.
+rename -enumerate -pattern gem_display_% t:GEM_DISPLAY
+select t:GEM_DISPLAY
+write_json -selected gatelevel.json
+select -clear
 
 # Keep attributes: write_verilog -noattr would strip \\src (the WS-A goal).
 write_verilog gatelevel.gv
