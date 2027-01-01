@@ -42,10 +42,11 @@ The estimates take 75 seconds for each GPU run of Rocket, as on the Mac. About 2
 
 **Built:** `.github/workflows/weekly-benchmarks.yml`, with these differences:
 
-- History is kept by workflow run and runner, not by commit and machine. Phase 2 counts weeks, `main` may not change in one, and GitHub's Linux machines
-  have different processors from week to week.
+- History is kept by workflow run and runner, not by commit and machine. Phase 2 counts weeks, and `main` may not change in one.
 - A backend with wrong outputs, or that fails, gets an entry without a time. Every timed run of Jacquard has its outputs
   checked, and each Verilator model is checked once before it's timed.
+- The x86-64 CPU and Verilator runs are on `nvidia1`, in the Blackwell runner's container, and take turns with the GPU jobs. GitHub's Linux machines have a
+  different processor from run to run. GitHub still builds the Verilator models, because that keeps every core busy for minutes.
 - Verilator comes from Homebrew on both machines, which has no pinned version. The run records the version, and warns if they differ.
 
 Measured in a trial of the workflow, with every output correct:
@@ -85,7 +86,7 @@ so that losing old results from a history can't hide a slowdown. Its choices:
 - The reference is the slower of two runs in a row, so that a lucky run doesn't set the bar. It never gets slower by itself. A design's first run on a machine
   therefore can't show a slowdown.
 - A slowdown leaves the issue if that machine hasn't run the design for eight weeks, because GitHub may not give us that processor again.
-- The noise limits are guesses until there are enough runs: 5% for CUDA and HIP, 10% on the M2, and 20% on GitHub's x86-64 machines.
+- The noise limits are guesses until there are enough runs: 5% for CUDA and HIP, and 10% for the CPU backend and the M2.
 
 **Exit:** tests with made-up histories cover a slowdown that recovers, one that lasts three weeks, one that's accepted while another design stays slow, and a slow
 creep over several weeks.
