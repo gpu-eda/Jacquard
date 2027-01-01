@@ -18,6 +18,7 @@ use crate::pdk::{detect_library_from_file, CellLibrary};
 use crate::pe::{process_partitions, Partition};
 use crate::repcut::RCHyperGraph;
 use crate::sim::clocking::{self, SdcClocks};
+use crate::sim::direct_outputs::DirectOutputs;
 use crate::sim::timing_ir_loader::TimingIrFile;
 use crate::sky130::SKY130LeafPins;
 use crate::staging::{build_staged_aigs, StagedAIG};
@@ -78,6 +79,8 @@ pub struct DesignArgs {
     /// to surface a configured bus's pins). Registered through the same
     /// path as `trace_signals`.
     pub extra_observable_signals: Vec<String>,
+    /// Prepare [`LoadedDesign::direct_outputs`], for the output VCD of `sim`.
+    pub direct_outputs: bool,
     /// Internal net names of config-declared *derived* (on-die divided) clocks
     /// (gpu-eda/Jacquard#185). Populated by `cmd_cosim` from the testbench
     /// `clocks[]` entries with a `net`. The clock tracer stops at each of these
@@ -163,6 +166,8 @@ pub struct LoadedDesign {
     pub netlistdb: NetlistDB,
     pub aig: AIG,
     pub script: FlattenedScriptV1,
+    /// Empty unless [`DesignArgs::direct_outputs`] asks for them.
+    pub direct_outputs: DirectOutputs,
     /// Path to JSON file with display format strings.
     pub json_path: PathBuf,
     /// The `cosim` config to run, with every clock's period.
@@ -530,8 +535,17 @@ fn input_layout(aig: &AIG) -> Vec<usize> {
     input_layout
 }
 
+fn direct_outputs(args: &DesignArgs, aig: &AIG) -> DirectOutputs {
+    if args.direct_outputs {
+        DirectOutputs::new(aig)
+    } else {
+        DirectOutputs::default()
+    }
+}
+
 /// Load a design for the compiled CPU backend, which needs no partitions. The
 /// script holds only the layout of the inputs and outputs, and of what timing reports read.
+/// It also has the flops that [`LoadedDesign::direct_outputs`] depend on.
 pub fn load_design_io_only(args: &DesignArgs) -> LoadedDesign {
     let (netlistdb, aig, json_path) = load_aig(args);
     let timing = or_exit(settle_timing(
@@ -541,13 +555,24 @@ pub fn load_design_io_only(args: &DesignArgs) -> LoadedDesign {
         args.timing.has_source(),
     ));
     let mut script = FlattenedScriptV1::io_only(&aig, input_layout(&aig), args.xprop);
-    if let Some(delays) = &timing.delays {
+    let direct_outputs = direct_outputs(args, &aig);
+    let direct_sources: Vec<usize> = direct_outputs.stored_sources(&aig).collect();
+    if timing.delays.is_some() || !direct_sources.is_empty() {
         let first_flop = script.place_flops(&aig);
-        script.path_timing = Some(delays.path_timing(&script.input_map, &aig, &netlistdb));
-        script.keep_report_bits(first_flop);
+        script.path_timing = (timing.delays.as_ref())
+            .map(|delays| delays.path_timing(&script.input_map, &aig, &netlistdb));
+        let mut bits =
+            (script.path_timing.as_ref()).map_or(BTreeSet::new(), PathTiming::report_bits);
+        // A RAM output that nothing drives has no place.
+        let places = direct_sources
+            .iter()
+            .filter_map(|pin| script.input_map.get(pin));
+        bits.extend(places);
+        script.keep_state_bits(first_flop, bits);
     }
     LoadedDesign {
         netlistdb,
+        direct_outputs,
         aig,
         script,
         json_path,
@@ -650,8 +675,10 @@ pub fn load_design(args: &DesignArgs) -> LoadedDesign {
     script.blocks_data.hash(&mut s);
     clilog::info!("Script hash: {}", s.finish());
 
+    let direct_outputs = direct_outputs(args, &aig);
     LoadedDesign {
         netlistdb,
+        direct_outputs,
         aig,
         script,
         json_path,

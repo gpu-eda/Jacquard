@@ -240,6 +240,16 @@ part in cosim. A flop whose data
 input is constant 1 reads 1 after its first enabled edge, and X before it with `--xprop`. The GPU script holds it
 at a known 0.
 
+## Outputs that depend directly on an input
+
+`sim` takes one step for each clock edge. Each step works out the outputs from the flops
+before its edge, and the output VCD shows them at the edge before, which set those flops.
+An input may have changed in between, so an output that logic alone connects to an input
+can't come from the step. `src/sim/direct_outputs.rs` works those out after the run, on the
+CPU, from the flops in the stored states and the recorded inputs, at each time that one of
+those inputs changes. The steps stay one for each edge, because timing reports number them
+and compare each with the one before. `cosim` doesn't do this.
+
 ## Selective X-propagation
 
 By default the engine is two-state: uninitialised DFF and SRAM outputs resolve to 0,

@@ -14,6 +14,7 @@ pub mod amd_idle;
 pub mod clocking;
 pub mod cosim;
 pub mod cpu_reference;
+pub mod direct_outputs;
 pub mod input_stim;
 #[cfg(feature = "metal")]
 pub mod metal_kernel;

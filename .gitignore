@@ -35,7 +35,7 @@ __pycache__/
 !tests/display_test/display_gates.vcd
 !tests/display_test/expected/*.vcd
 # Stimulus and golden for scripts/ci/sim_rtl_check.sh.
-!tests/rtl_onramp/sim_stimulus.vcd
+!tests/rtl_onramp/*_stimulus.vcd
 !tests/rtl_onramp/expected/*.vcd
 # Committed cosim regression goldens (CpuBackend CI diffs against these).
 !tests/xprop_cosim/expected/*.vcd
