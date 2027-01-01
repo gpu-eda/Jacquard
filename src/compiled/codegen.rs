@@ -214,6 +214,9 @@ fn emit(program: &Program, index: usize, ctx: &mut Context, scratch: &mut Functi
     e.b.finalize();
 }
 
+static COUNTS: [std::sync::atomic::AtomicUsize; 4] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 4];
+
 /// Spike: whether an experiment is on.
 pub fn spike(name: &str) -> bool {
     std::env::var_os(name).is_some()
@@ -250,6 +253,7 @@ pub fn compile(program: &Program) -> Code {
             || (Context::new(), FunctionBuilderContext::new()),
             |(ctx, scratch), index| {
                 ctx.clear();
+                ctx.set_disasm(spike("JQ_COUNT"));
                 ctx.func.signature = signature.clone();
                 emit(program, index, ctx, scratch);
                 let code = ctx
@@ -259,11 +263,31 @@ pub fn compile(program: &Program) -> Code {
                     code.buffer.relocs().is_empty(),
                     "chunks refer to nothing outside themselves"
                 );
+                if let Some(asm) = &code.vcode {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    for line in asm.lines().filter(|l| l.starts_with("  ")) {
+                        COUNTS[0].fetch_add(1, Relaxed);
+                        let stack =
+                            line.contains("rsp") || line.contains("[sp") || line.contains("rbp");
+                        let memory = stack || line.contains("(%") || line.contains('[');
+                        COUNTS[1].fetch_add(stack as usize, Relaxed);
+                        COUNTS[2].fetch_add(memory as usize, Relaxed);
+                    }
+                    COUNTS[3].fetch_add(code.code_buffer().len(), Relaxed);
+                }
                 (code.buffer.alignment as u64, code.code_buffer().to_vec())
             },
         )
         .collect();
 
+    if spike("JQ_COUNT") {
+        let [all, stack, memory, bytes] =
+            [0, 1, 2, 3].map(|i| COUNTS[i].swap(0, std::sync::atomic::Ordering::Relaxed));
+        eprintln!(
+            "COUNT chunks={} instructions={all} stack={stack} memory={memory} bytes={bytes}",
+            program.chunks.len()
+        );
+    }
     let ids: Vec<_> = compiled
         .iter()
         .enumerate()
