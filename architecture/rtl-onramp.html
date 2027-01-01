@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-473221ad.js";
+            window.path_to_searchindex_js = "../searchindex-55d7b29d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-01e41daa.js"></script>
@@ -333,8 +333,7 @@ cached under <code>$XDG_CACHE_HOME/jacquard</code>, keyed by content hash, so on
 first run of a given <code>yosys.wasm</code> pays the cranelift compile — later runs
 deserialize the cached module. The <em>synthesized netlist</em> is cached separately,
 keyed by a hash of the design source, the generated script, the wasm bytes,
-and the embedded aigpdk support files (<code>aigpdk_nomem.lib</code>, <code>memlib_yosys.txt</code>,
-<code>gem_formal.v</code>), so editing any of those correctly invalidates a hit — a repeat
+and the embedded aigpdk support files (<code>SUPPORT_FILES</code> in <code>src/synth.rs</code>), so editing any of those correctly invalidates a hit — a repeat
 <code>sim</code>/<code>cosim</code> run of unchanged RTL skips synthesis entirely.</p>
 <p>The <code>yosys.wasm</code> module itself is fetched on first use rather than bundled
 into the binary. <code>locate_yosys_wasm</code> resolves it in order: an explicit

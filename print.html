@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-473221ad.js";
+            window.path_to_searchindex_js = "searchindex-55d7b29d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-01e41daa.js"></script>
@@ -914,7 +914,7 @@ fallback has a narrower surface.</p>
 tracks the SystemVerilog-2017 standard closely.</p>
 <hr>
 <h2 id="project-specific-mappings"><a class="header" href="#project-specific-mappings">Project-specific mappings</a></h2>
-<p>The synthesis script applies three project-specific transformations on top of
+<p>The synthesis script applies these project-specific transformations on top of
 standard Yosys synthesis:</p>
 <div class="table-wrapper">
 <table>
@@ -922,9 +922,10 @@ standard Yosys synthesis:</p>
 <tr><th>RTL construct</th><th>Result</th><th>Notes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>$assert</code>, <code>$assume</code>, immediate <code>assert property</code></td><td><code>GEM_ASSERT</code> cell</td><td>Visible in simulation as assertion failures. <code>$cover</code> is silently dropped.</td></tr>
+<tr><td><code>$assert</code>, <code>$assume</code>, immediate <code>assert property</code></td><td><code>GEM_ASSERT</code> cell</td><td>Visible in simulation as assertion failures. One without a clock, as in <code>always_comb</code>, is checked at every clock edge. <code>$cover</code> is silently dropped.</td></tr>
 <tr><td><code>$display</code> (→ Yosys <code>$print</code>)</td><td><code>GEM_DISPLAY</code> cell</td><td>The cell is emitted, but the on-ramp does not yet write the display-info JSON companion the CPU side needs to decode format strings — so <code>$display</code> text is <strong>not surfaced through the on-ramp path</strong> yet (tracked as a Phase-4 follow-up).</td></tr>
-<tr><td>Inferred synchronous memories</td><td><code>$__RAMGEM_SYNC_</code> (RAMGEM)</td><td>Mapped via <code>aigpdk/memlib_yosys.txt</code>. Asynchronous-read ports generate a warning.</td></tr>
+<tr><td>Inferred synchronous memories</td><td><code>$__RAMGEM_SYNC_</code> (RAMGEM)</td><td>Mapped via <code>aigpdk/memlib_yosys.txt</code>.</td></tr>
+<tr><td>Other memories, such as those with an asynchronous read</td><td>Flops</td><td>A few seconds to synthesize for a register file, minutes for 4,096 words. Larger ones stop with an error.</td></tr>
 </tbody>
 </table>
 </div>
@@ -7228,8 +7229,7 @@ cached under <code>$XDG_CACHE_HOME/jacquard</code>, keyed by content hash, so on
 first run of a given <code>yosys.wasm</code> pays the cranelift compile — later runs
 deserialize the cached module. The <em>synthesized netlist</em> is cached separately,
 keyed by a hash of the design source, the generated script, the wasm bytes,
-and the embedded aigpdk support files (<code>aigpdk_nomem.lib</code>, <code>memlib_yosys.txt</code>,
-<code>gem_formal.v</code>), so editing any of those correctly invalidates a hit — a repeat
+and the embedded aigpdk support files (<code>SUPPORT_FILES</code> in <code>src/synth.rs</code>), so editing any of those correctly invalidates a hit — a repeat
 <code>sim</code>/<code>cosim</code> run of unchanged RTL skips synthesis entirely.</p>
 <p>The <code>yosys.wasm</code> module itself is fetched on first use rather than bundled
 into the binary. <code>locate_yosys_wasm</code> resolves it in order: an explicit
