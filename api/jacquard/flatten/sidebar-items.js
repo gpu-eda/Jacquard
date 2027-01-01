@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["NUM_THREADS_V1"],"enum":["DisplayArgBit"],"fn":["resolve_corner"],"struct":["DisplayPosition","FlattenedScriptV1"],"type":["AssertionPosition"]};
+window.SIDEBAR_ITEMS = {"constant":["NUM_THREADS_V1"],"enum":["DisplayArgBit"],"fn":["resolve_corner"],"struct":["AssertionPosition","DisplayPosition","FlattenedScriptV1"]};

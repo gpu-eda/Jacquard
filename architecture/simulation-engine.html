@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-8c9c4e9a.js";
+            window.path_to_searchindex_js = "../searchindex-7968c620.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-673e4a50.js"></script>
@@ -517,8 +517,9 @@ pads as a third X-source and maintains the X-mask per edge.</p>
 <h2 id="assertions-and-display"><a class="header" href="#assertions-and-display">Assertions and display</a></h2>
 <p><code>assert()</code> and <code>$display</code>/<code>$write</code> survive synthesis as <code>GEM_ASSERT</code> / <code>GEM_DISPLAY</code>
 cells (via the <code>gem_formal.v</code> techmap over Yosys <code>$check</code>/<code>$print</code> cells). The AIG
-records their bit positions in the script; after each GPU step the CPU reads those
-positions and acts on them. An assertion fires a configurable action (log, pause, or
+records their bit positions in the script; after each step of <code>sim</code> or <code>cosim</code> the CPU
+reads those positions and acts on them (<code>src/sim/state_events.rs</code>). In <code>cosim</code> a failed
+assertion also fails the run. An assertion fires a configurable action (log, pause, or
 terminate, bounded by <code>max_failures</code>). A display reconstructs its message from format
 strings held in JSON metadata and argument bits read from the state buffer.</p>
 <h2 id="constraints"><a class="header" href="#constraints">Constraints</a></h2>

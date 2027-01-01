@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-8c9c4e9a.js";
+            window.path_to_searchindex_js = "searchindex-7968c620.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-673e4a50.js"></script>
@@ -919,7 +919,7 @@ standard Yosys synthesis:</p>
 <tr><th>RTL construct</th><th>Result</th><th>Notes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>$assert</code>, <code>$assume</code>, immediate <code>assert property</code></td><td><code>GEM_ASSERT</code> cell</td><td>Visible in simulation as assertion failures. One without a clock, as in <code>always_comb</code>, is checked at every clock edge. <code>$cover</code> is silently dropped.</td></tr>
+<tr><td><code>$assert</code>, <code>$assume</code>, immediate <code>assert property</code></td><td><code>GEM_ASSERT</code> cell</td><td>Visible in simulation as assertion failures. One without a clock, as in <code>always_comb</code>, is checked at every clock edge, with the values from just before it, so the values after the run’s last edge aren’t checked. With <code>--xprop</code>, an assertion of an unknown value fails. <code>$cover</code> is silently dropped.</td></tr>
 <tr><td><code>$display</code>, <code>$write</code> (→ Yosys <code>$print</code>)</td><td><code>GEM_DISPLAY</code> cells</td><td>The text goes to standard output. See <a href="#messages">Messages</a>.</td></tr>
 <tr><td>Inferred synchronous memories</td><td><code>$__RAMGEM_SYNC_</code> (RAMGEM)</td><td>Mapped via <code>aigpdk/memlib_yosys.txt</code>.</td></tr>
 <tr><td>Other memories, such as those with an asynchronous read</td><td>Flops</td><td>A few seconds to synthesize for a register file, minutes for 4,096 words. Larger ones stop with an error.</td></tr>
@@ -930,7 +930,7 @@ standard Yosys synthesis:</p>
 <code>--strip-assertions</code> (if available on your build) to use <code>chformal -remove</code> and
 drop GEM_ASSERT cells instead, for a pure logic netlist.</p>
 <h3 id="messages"><a class="header" href="#messages">Messages</a></h3>
-<p><code>sim</code> prints each <code>$display</code> and <code>$write</code> in a block with a clock edge, as Verilog does.
+<p><code>sim</code> and <code>cosim</code> print each <code>$display</code> and <code>$write</code> in a block with a clock edge, as Verilog does.
 With <code>--xprop</code>, unknown digits are <code>x</code>. Without it, they have a value, as flops do. Some forms
 differ from Verilog:</p>
 <div class="table-wrapper">
@@ -941,7 +941,7 @@ differ from Verilog:</p>
 <tbody>
 <tr><td>In <code>always_comb</code>, <code>initial</code>, or the branch of an asynchronous reset</td><td>Not printed, with a warning.</td></tr>
 <tr><td>In the action of an assertion, as in <code>assert (ok) else $display("bad")</code></td><td>Not printed. The assertion still counts as a failure.</td></tr>
-<tr><td><code>$time</code> with <code>%t</code></td><td>In the time unit of the input VCD.</td></tr>
+<tr><td><code>$time</code> with <code>%t</code></td><td>In the time unit of the input VCD, or in picoseconds in <code>cosim</code>.</td></tr>
 <tr><td><code>$time</code> with <code>%d</code></td><td>The same, where Verilog uses the module’s time unit. Gives a warning.</td></tr>
 <tr><td><code>$time</code> with <code>%h</code> or <code>%b</code></td><td>Synthesis doesn’t finish.</td></tr>
 <tr><td><code>%m</code></td><td>The top module’s name, not the instance’s.</td></tr>
@@ -953,7 +953,7 @@ differ from Verilog:</p>
 </tbody>
 </table>
 </div>
-<p><code>cosim</code> doesn’t print messages, and says so. <code>--emit-synth out.gv</code> also writes
+<p><code>--emit-synth out.gv</code> also writes
 <code>out.display.json</code>, which holds the text. Keep the two together to simulate <code>out.gv</code>.</p>
 <hr>
 <h2 id="known-limits"><a class="header" href="#known-limits">Known limits</a></h2>
@@ -6631,8 +6631,9 @@ pads as a third X-source and maintains the X-mask per edge.</p>
 <h2 id="assertions-and-display"><a class="header" href="#assertions-and-display">Assertions and display</a></h2>
 <p><code>assert()</code> and <code>$display</code>/<code>$write</code> survive synthesis as <code>GEM_ASSERT</code> / <code>GEM_DISPLAY</code>
 cells (via the <code>gem_formal.v</code> techmap over Yosys <code>$check</code>/<code>$print</code> cells). The AIG
-records their bit positions in the script; after each GPU step the CPU reads those
-positions and acts on them. An assertion fires a configurable action (log, pause, or
+records their bit positions in the script; after each step of <code>sim</code> or <code>cosim</code> the CPU
+reads those positions and acts on them (<code>src/sim/state_events.rs</code>). In <code>cosim</code> a failed
+assertion also fails the run. An assertion fires a configurable action (log, pause, or
 terminate, bounded by <code>max_failures</code>). A display reconstructs its message from format
 strings held in JSON metadata and argument bits read from the state buffer.</p>
 <h2 id="constraints-2"><a class="header" href="#constraints-2">Constraints</a></h2>

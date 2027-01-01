@@ -214,7 +214,7 @@
 <a href=#214 id=214 data-nosnippet>214</a>                share.rams.push(endpoint - first_ram);
 <a href=#215 id=215 data-nosnippet>215</a>                group.for_each_input(|pin| share.used[pin] = <span class="bool-val">true</span>);
 <a href=#216 id=216 data-nosnippet>216</a>            }
-<a href=#217 id=217 data-nosnippet>217</a>            EndpointGroup::SimControl(control) =&gt; output(control.condition_iv),
+<a href=#217 id=217 data-nosnippet>217</a>            EndpointGroup::SimControl(control) =&gt; control.outputs().for_each(output),
 <a href=#218 id=218 data-nosnippet>218</a>            EndpointGroup::Display(display) =&gt; {
 <a href=#219 id=219 data-nosnippet>219</a>                output(display.enable_iv);
 <a href=#220 id=220 data-nosnippet>220</a>                display.args_iv.iter().copied().for_each(output);
