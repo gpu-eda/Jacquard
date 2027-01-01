@@ -105,7 +105,6 @@
   - [Timing reports in cosim](plans/cosim-timing-reports.md)
   - [Clocks from the design and its SDC](plans/clocks-from-sdc.md)
   - [One set of timing options](plans/timing-options.md)
-  - [RTL in several files](plans/several-rtl-files.md)
   - [Weekly benchmarks on every architecture](plans/weekly-benchmarks.md)
   - [Rise and fall timing](plans/rise-fall-timing.md)
   - [Bus transaction tracing](plans/bus-transaction-tracing.md)

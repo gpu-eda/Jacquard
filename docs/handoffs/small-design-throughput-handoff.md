@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2027-01-01
-**Branches:** `fix/display-text` ([#356](https://github.com/gpu-eda/Jacquard/pull/356)) in `.claude/worktrees/rocket-bench`, and the pushed `spike/x86-fft`.
+**Branches:** `feat/rtl-file-list` in `.claude/worktrees/rocket-bench`, and the pushed `spike/x86-fft`.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -22,11 +22,10 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 1. **Correct results first.** Jacquard has two core uses, which the docs and code mix up: simulating RTL, for which AIGPDK is only the mechanism, and simulating a
    netlist in a real library's cells. Rob's order:
-   1. #361 makes `cosim` check assertions and print `$display` (#357, #360). Rob approved merging it once CI is green, with exit code 1 for a failed assertion. #362 has
-      Rob's idea for assertions without a clock.
-   2. `fix/latch-error`: built-in synthesis refuses latches, naming each. Yosys made them flops with a set and reset, and the new value could be a step late without a
-      warning. A netlist that has such flops already, from another tool, isn't checked.
-   3. `feat/rtl-file-list`: `sim` and `cosim` take a file list (plan in #363). The PR for it deletes the plan.
+   1. Merge the PR from `feat/rtl-file-list` when CI is green. Synthesis refuses latches and flops with an asynchronous reset to a changing value, and `sim` and `cosim` take
+      a file list. A netlist from another tool that has latches built from set and reset flops isn't checked. `sim` still exits with 0 when an assertion fails.
+   2. #362, Rob's idea for skipping edges when an assertion has no clock.
+   3. For #343: LogikBench designs can write their own file list (`write_fileset`). `sha256` from its four files matched Icarus. Rob was asked about adding this to the issue.
    4. #349, #350, #353, #354, and #346, a late value in the Wishbone trace. #358 (gaps in yosys-slang, of which the hang and the lost `%s` text come first) and #359.
 2. **The user guide, from the use cases** (#338, #336). Rob agreed: start from the core uses, one page and one CI-tested example each, and every new page deletes those it
    replaces. Fixed list of guide pages checked by `check.sh`, generated reference pages. Finished plans are deleted, decisions are rare, spikes end as a few lines:
@@ -141,7 +140,7 @@ $J cosim --backend cpu --config $K/c64_raster.json \
 |---|---|---|
 | [#291](https://github.com/gpu-eda/Jacquard/pull/291) | Open questions on SDF simulation | Don't merge. Rob has asked outside reviewers |
 
-Merged: #285, #288 to #290, #292 to #328, #331, #351, #352, #355, and c64-tapeout #1 to #4.
+Merged: #285, #288 to #290, #292 to #328, #331, #351, #352, #355, #356, #361, #363, and c64-tapeout #1 to #4.
 
 ## Spikes
 
