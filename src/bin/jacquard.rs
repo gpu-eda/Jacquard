@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 use jacquard::path_timing::States;
 use jacquard::sim::setup::{DesignArgs, TimingOptions, SOURCES_OF_DELAYS};
-use jacquard::sim::state_events::{raise_state_events, report_end, StateEvents};
+use jacquard::sim::state_events::StateEvents;
 use jacquard::sim::vcd_io::InputsAtEdge;
 use jacquard::sim::violations::{log_ruled_out, TimingReportConfig, Violations};
 
@@ -1198,6 +1198,7 @@ fn sim_metal(
         process_events, AssertConfig, EventBuffer, ReportingCtx, SimControl, SimStats, TimingChecks,
     };
     use jacquard::path_timing::States;
+    use jacquard::sim::state_events::{raise_state_events, report_end};
     use metal::{Device as MTLDevice, MTLResourceOptions, MTLSize};
     use ulib::{AsUPtr, AsUPtrMut, Device, UVec};
 

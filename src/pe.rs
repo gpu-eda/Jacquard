@@ -686,10 +686,12 @@ impl Partition {
                     num_srams += 1;
                 }
                 EndpointGroup::SimControl(ctrl) => {
-                    comb_outputs_activations
-                        .entry(ctrl.condition_iv >> 1)
-                        .or_default()
-                        .insert(2 | (ctrl.condition_iv & 1));
+                    for iv in ctrl.outputs() {
+                        comb_outputs_activations
+                            .entry(iv >> 1)
+                            .or_default()
+                            .insert(2 | (iv & 1));
+                    }
                 }
                 EndpointGroup::Display(disp) => {
                     comb_outputs_activations
@@ -763,10 +765,12 @@ impl Partition {
                     num_srams += 1;
                 }
                 EndpointGroup::SimControl(ctrl) => {
-                    comb_outputs_activations
-                        .entry(ctrl.condition_iv >> 1)
-                        .or_default()
-                        .insert(2 | (ctrl.condition_iv & 1));
+                    for iv in ctrl.outputs() {
+                        comb_outputs_activations
+                            .entry(iv >> 1)
+                            .or_default()
+                            .insert(2 | (iv & 1));
+                    }
                 }
                 EndpointGroup::Display(disp) => {
                     comb_outputs_activations

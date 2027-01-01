@@ -352,6 +352,7 @@ fn random_design(rng: &mut ChaCha8Rng, gates: usize) -> (AIG, Vec<usize>) {
     let control = SimControlNode {
         control_type: None,
         condition_iv: rng.gen_range(2..ivs),
+        enable_iv: rng.gen_range(2..ivs),
         message_id: 0,
     };
     aig.simcontrols.insert(0, control);

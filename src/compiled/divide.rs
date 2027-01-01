@@ -214,7 +214,7 @@ fn shares(aig: &AIG, script: &FlattenedScriptV1, owners: &[usize]) -> Vec<Share>
                 share.rams.push(endpoint - first_ram);
                 group.for_each_input(|pin| share.used[pin] = true);
             }
-            EndpointGroup::SimControl(control) => output(control.condition_iv),
+            EndpointGroup::SimControl(control) => control.outputs().for_each(output),
             EndpointGroup::Display(display) => {
                 output(display.enable_iv);
                 display.args_iv.iter().copied().for_each(output);

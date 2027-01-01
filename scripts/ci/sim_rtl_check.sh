@@ -52,4 +52,11 @@ if "$BIN" cosim "$RTL/cosim_events.sv" --config "$RTL/cosim_events.json" "$@" \
 fi
 grep -q "^SIMULATION: FAILED (3 assertion failures)$" "$OUT/messages" || fail "expected 3 assertion failures in cosim"
 grep " count [0-9]*$" "$OUT/messages" | diff "$RTL/expected/cosim_events.txt" - || fail "cosim's messages changed"
+
+# Of two assertions that read an unknown value, only the one that checks it fails.
+if "$BIN" cosim "$RTL/unknown_assert.sv" --config "$RTL/cosim_events.json" --max-clock-edges 30 \
+  --xprop "$@" > "$OUT/messages" 2> "$OUT/log"; then
+  fail "cosim passed with an assertion of an unknown value"
+fi
+grep -q "^SIMULATION: FAILED (1 assertion failures)$" "$OUT/messages" || fail "expected 1 unknown assertion to fail"
 echo "RTL with memories, assertions and a \$display is simulated correctly"
