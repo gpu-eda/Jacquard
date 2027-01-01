@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2027-01-01
-**Branches:** `fix/vcd-last-edge` (checked out) and `fix/rtl-memories-and-asserts` in `.claude/worktrees/rocket-bench`, both **local only**, and the pushed `spike/x86-fft`.
+**Branches:** `fix/rtl-memories-and-asserts` ([#351](https://github.com/gpu-eda/Jacquard/pull/351)) and `fix/outputs-from-inputs` (#348, local) in `.claude/worktrees/rocket-bench`, and the pushed `spike/x86-fft`.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -22,16 +22,20 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 1. **Correct results first.** Jacquard has two core uses, which the docs and code mix up: simulating RTL, for which AIGPDK is only the mechanism, and simulating a
    netlist in a real library's cells. Rob's order:
-   1. **#239 and [#235](https://github.com/gpu-eda/Jacquard/pull/235)**, from an outside contributor (`xaef`). `main` already reads short vectors right (36d03f95), and #239's
-      example passes. What's left is that `sim` never shows the last clock edge. `fix/vcd-last-edge` adds a step for it and works on Metal and the CPU backend. Still to do: a few
-      expected lists in `src/sim/vcd_io.rs`'s tests get one more entry, add the PR's last-edge test, check timing reports and assertions in the extra step, run the CI
-      scripts, and decide what `--max-clock-edges` does (unchanged now). Keep `xaef` as the author, push to their branch (edits are allowed), and answer Rob's review points.
-   2. **[#342](https://github.com/gpu-eda/Jacquard/issues/342):** on Metal, an output port wired to a memory's read data is a cycle early. `--backend cpu` is right. Likely cause, not
-      checked: outputs come from the step after the edge, which has already done the next read. Logic outputs have a related fault, they show the value from just
-      before the next edge. #235's other half adds a settling step per edge, which Rob's review costed at about three times the GPU steps. Try `cosim`, CUDA and HIP.
-   3. **RTL through the built-in Yosys.** Memories, `assert` and `$display` failed to synthesize, also in v0.3.0, because `abc_new` needs each cell's ports.
-      `fix/rtl-memories-and-asserts` fixes that (`aigpdk/gem_cells.v`, `chtype` in `src/synth.rs`). Left: `$display` prints `$display at cell 1`, a latch or an asynchronous
-      memory panics, Yosys's error is cut off, only one file is accepted and `include` fails, and no CI job runs RTL through it.
+   1. **Merge [#351](https://github.com/gpu-eda/Jacquard/pull/351):** RTL with memories, assertions and `$display` through the built-in Yosys, with initial values, falling-edge and
+      unclocked assertions, and register files. It adds no decision, so it can merge on green CI.
+   2. **[#348](https://github.com/gpu-eda/Jacquard/issues/348):** an output that logic alone connects to an input shows the input's next value. Common in small RTL blocks. The other half
+      of #235 fixed it with about three times the steps. Don't add steps: timing reports number them, `--max-clock-edges` counts them, and the value check compares a step
+      with the one before. Instead, work out those outputs on the CPU after the run, from the stored states and the recorded inputs:
+      - For the label `L` at offset `off` in `offsets_timestamps`, the flops' values after that edge are in `states[off - rio..off]`, at their `input_map` places.
+      - `parse_input_vcd` has to record each change of an input or clock that such an output depends on.
+      - Evaluate each cone for 64 times at once, with X. Both VCD writers in `src/sim/vcd_io.rs` need the result.
+      - `FlattenedScriptV1::io_only` has no places for flops, so the CPU backend has to keep the ones that feed these outputs (`place_flops`, `keep_report_bits`).
+      - Rob was told the numbers come before the merge: time NVDLA and Rocket.
+   3. **The text of `$display`.** Jacquard reads it from a JSON file beside the netlist (`src/display.rs`), which `src/synth.rs` doesn't write. Cell names have to match the
+      netlist's. `format_display_message` also takes each bit as a value, and `aigpdk/gem_formal.v` cuts the arguments to 32 bits.
+   4. A clear error for latches, several RTL files with include folders (`synth_script` already takes a list), #349 and #350. #346 is the same late-value fault in
+      the Wishbone trace.
 2. **The user guide, from the use cases** (#338, #336). Rob agreed: start from the core uses, one page and one CI-tested example each, and every new page deletes those it
    replaces. Fixed list of guide pages checked by `check.sh`, generated reference pages. Finished plans are deleted, decisions are rare, spikes end as a few lines:
    `CLAUDE.md` and `docs/development.md` need those rules. No schedules or status in docs. #340 was closed. `docs/run-your-own-design` is an empty branch for it.
