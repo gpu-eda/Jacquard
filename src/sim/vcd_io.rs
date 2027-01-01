@@ -393,7 +393,13 @@ pub fn parse_input_vcd(
     let mut input_states = Vec::new();
     let mut offsets_timestamps = Vec::new();
 
-    while let Some(tok) = vcdflow.next_token().unwrap() {
+    loop {
+        let tok = match vcdflow.next_token().unwrap() {
+            Some(tok) => tok,
+            // The file ended at an edge.
+            None if last_vcd_time_active => FastFlowToken::Timestamp(u64::MAX),
+            None => break,
+        };
         match tok {
             FastFlowToken::Timestamp(t) => {
                 if t == vcd_time {
@@ -488,6 +494,12 @@ pub fn parse_input_vcd(
                 }
             }
         }
+    }
+    // A step's outputs show the edge before it, so the last edge needs a step after it.
+    // If --max-clock-edges stopped the reading, this is still set.
+    if !last_vcd_time_active {
+        input_states.extend(state.iter().copied());
+        offsets_timestamps.push((input_states.len(), vcd_time_last_active));
     }
     input_states.extend(state.iter().copied());
     clilog::info!("total number of cycles: {}", offsets_timestamps.len());
@@ -1491,8 +1503,8 @@ mod timing_arrival_tests {
     }
 
     /// The value of each named input bit in each slot: the start, each rising edge after
-    /// it, and the state after the last one. Also how many edges had an input change
-    /// with them.
+    /// it, the step that shows the last one's outputs, and the state after that. Also how
+    /// many edges had an input change with them.
     fn inputs_in_slots(
         ports: &str,
         vars: &str,
@@ -1531,6 +1543,15 @@ mod timing_arrival_tests {
             max_clock_edges,
             inputs_at_edge,
         );
+        if max_clock_edges.is_none() {
+            let last_edge = changes
+                .split('#')
+                .filter(|change| change.contains("1!"))
+                .filter_map(|change| change.lines().next()?.parse().ok())
+                .next_back();
+            let last_output = parsed.offsets_timestamps.last().map(|&(_, time)| time);
+            assert_eq!(last_output, last_edge, "the last edge has no output");
+        }
         let slots = parsed
             .input_states
             .chunks(script.reg_io_state_size as usize);
@@ -1583,10 +1604,10 @@ mod timing_arrival_tests {
             );
             // 1111, then 0010, then 0000.
             let expected = [
-                [1, 1, 0, 0, 0],
-                [1, 1, 0, 0, 0],
-                [1, 1, 1, 0, 0],
-                [1, 1, 0, 0, 0],
+                [1, 1, 0, 0, 0, 0],
+                [1, 1, 0, 0, 0, 0],
+                [1, 1, 1, 0, 0, 0],
+                [1, 1, 0, 0, 0, 0],
             ];
             assert_eq!(bits, expected, "{range}");
         }
@@ -1613,8 +1634,8 @@ mod timing_arrival_tests {
     #[test]
     fn an_input_that_changes_with_the_clock() {
         let slots = |choice| d_in_slots(CHANGES_WITH_CLOCK, choice, None);
-        assert_eq!(slots(InputsAtEdge::New), (vec![0, 1, 1, 0, 0], 2));
-        assert_eq!(slots(InputsAtEdge::Old), (vec![0, 0, 1, 1, 0], 2));
+        assert_eq!(slots(InputsAtEdge::New), (vec![0, 1, 1, 0, 0, 0], 2));
+        assert_eq!(slots(InputsAtEdge::Old), (vec![0, 0, 1, 1, 0, 0], 2));
     }
 
     #[test]
@@ -1634,7 +1655,7 @@ mod timing_arrival_tests {
             for choice in [InputsAtEdge::New, InputsAtEdge::Old] {
                 let (slots, changed) = d_in_slots(&recorded, choice, None);
                 assert!(
-                    slots.ends_with(&[1, 0, 1, 1]),
+                    slots.ends_with(&[1, 0, 1, 1, 1]),
                     "{start} {choice:?}: {slots:?}"
                 );
                 assert_eq!(changed, 0);
@@ -1649,15 +1670,30 @@ mod timing_arrival_tests {
             "#0\n0!\n0\"\n#10\n1!\n1\"\n0\"\n#15\n1\"\n#20\n0!\n#30\n0\"\n1!\n1\"\n0\"\n\
                         #40\n0!\n#50\n1!\n#60\n";
         let slots = |choice| d_in_slots(recorded, choice, None).0;
-        assert_eq!(slots(InputsAtEdge::Old), [0, 0, 1, 0, 0]);
-        assert_eq!(slots(InputsAtEdge::New), [0, 0, 0, 0, 0]);
+        assert_eq!(slots(InputsAtEdge::Old), [0, 0, 1, 0, 0, 0]);
+        assert_eq!(slots(InputsAtEdge::New), [0, 0, 0, 0, 0, 0]);
+    }
+
+    /// `inputs_in_slots` checks that the edge at 30 has an output.
+    #[test]
+    fn a_recording_that_stops_at_an_edge() {
+        let recorded = "#0\n0!\n0\"\n#10\n1!\n#20\n0!\n#30\n1!\n1\"\n";
+        let slots = |choice| d_in_slots(recorded, choice, None);
+        assert_eq!(slots(InputsAtEdge::New), (vec![0, 0, 1, 1, 1], 1));
+        assert_eq!(slots(InputsAtEdge::Old), (vec![0, 0, 0, 1, 1], 1));
+        // The limit is the same with a time after the last edge.
+        for end in ["", "#40\n"] {
+            let recorded = format!("{recorded}{end}");
+            let (limited, _) = d_in_slots(&recorded, InputsAtEdge::New, Some(3));
+            assert_eq!(limited, [0, 0, 1, 1], "{end:?}");
+        }
     }
 
     #[test]
     fn a_value_written_again_is_not_a_change() {
         let recorded = "#0\n0!\n1\"\n#10\n1!\n1\"\n#20\n0!\n#30\n1!\n1\"\n#40\n";
         for choice in [InputsAtEdge::New, InputsAtEdge::Old] {
-            assert_eq!(d_in_slots(recorded, choice, None), (vec![1; 4], 0));
+            assert_eq!(d_in_slots(recorded, choice, None), (vec![1; 5], 0));
         }
     }
 }
