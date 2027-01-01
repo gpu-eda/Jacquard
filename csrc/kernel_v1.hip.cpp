@@ -8,6 +8,8 @@
 // launch_noninteractive_scan(). CUDA has no such branch because cooperative
 // launch is universal there.
 
+#include <cstdio>
+
 #include <hip/hip_runtime.h>
 #include "kernel_v1_impl.cuh"
 
@@ -15,7 +17,7 @@
   do {                                                          \
     hipError_t err = call;                                      \
     if (err != hipSuccess) {                                    \
-      printf("HIP error at %s %d: %s\n", __FILE__, __LINE__,   \
+      fprintf(stderr, "HIP error at %s %d: %s\n", __FILE__, __LINE__,   \
              hipGetErrorString(err));                            \
       exit(EXIT_FAILURE);                                       \
     }                                                           \
@@ -30,7 +32,7 @@ static void validate_warp_size() {
   int warp_size = 0;
   hipDeviceGetAttribute(&warp_size, hipDeviceAttributeWarpSize, 0);
   if (warp_size != 32) {
-    printf("ERROR: Jacquard requires warpSize==32 (RDNA), but this GPU reports %d.\n"
+    fprintf(stderr, "ERROR: Jacquard requires warpSize==32 (RDNA), but this GPU reports %d.\n"
            "CDNA / GCN GPUs (wave64) are not supported.\n", warp_size);
     exit(EXIT_FAILURE);
   }
@@ -105,7 +107,7 @@ static void launch_noninteractive_scan(
   static bool warned = false;
   if (!warned) {
     warned = true;
-    printf("NOTE: this GPU does not support cooperative launch, so `sim` runs "
+    fprintf(stderr, "NOTE: this GPU does not support cooperative launch, so `sim` runs "
            "one kernel launch per (cycle, stage) rather than one per run.\n"
            "Results are unaffected; long runs will be slower.\n");
   }

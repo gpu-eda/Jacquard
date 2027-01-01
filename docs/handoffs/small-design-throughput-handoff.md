@@ -1,7 +1,7 @@
 # Handoff — small-design throughput, CPU cosim and SDF questions
 
 **Updated:** 2027-01-01
-**Branches:** `fix/rtl-memories-and-asserts` ([#351](https://github.com/gpu-eda/Jacquard/pull/351)) and `fix/outputs-from-inputs` (#348, local) in `.claude/worktrees/rocket-bench`, and the pushed `spike/x86-fft`.
+**Branches:** `fix/display-text` ([#356](https://github.com/gpu-eda/Jacquard/pull/356)) in `.claude/worktrees/rocket-bench`, and the pushed `spike/x86-fft`.
 **Plans:** [compiled CPU backend](../plans/compiled-cpu-backend.md),
 [small-design cosim throughput](../plans/small-design-cosim-throughput.md),
 [multi-clock and stimulus](../plans/multi-clock-and-stimulus-architecture.md),
@@ -22,15 +22,17 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 
 1. **Correct results first.** Jacquard has two core uses, which the docs and code mix up: simulating RTL, for which AIGPDK is only the mechanism, and simulating a
    netlist in a real library's cells. Rob's order:
-   1. A clear error for latches, several RTL files with include folders (`synth_script` already takes a list), #349 and #350. #346 is the same late-value fault in
-      the Wishbone trace.
+   1. Merge #356, the text of `$display` in `sim`, when CI is green. It adds no decision. `docs/accepted-rtl.md` lists what still differs from Verilog.
+   2. **#357:** `cosim` ignores failing assertions and says the run passed. At least warn, before a release. #360 is the same for `$display`.
+   3. A clear error for latches (`setup.rs` panics with `cannot build netlist`), and several RTL files with include folders (`synth_script` already takes a list).
+   4. #349, #350, #353, #354, and #346, a late value in the Wishbone trace. #358 (gaps in yosys-slang, of which the hang and the lost `%s` text come first) and #359.
 2. **The user guide, from the use cases** (#338, #336). Rob agreed: start from the core uses, one page and one CI-tested example each, and every new page deletes those it
    replaces. Fixed list of guide pages checked by `check.sh`, generated reference pages. Finished plans are deleted, decisions are rare, spikes end as a few lines:
    `CLAUDE.md` and `docs/development.md` need those rules. No schedules or status in docs. #340 was closed. `docs/run-your-own-design` is an empty branch for it.
    The use cases: RTL as gates, debugged in its source (the patched Yosys keeps line numbers); the whole chip with peripherals; a netlist against the RTL;
    timing on a laid-out chip; reset and X bugs.
 3. **A release.** Homebrew has v0.3.0 from July, without `--backend cpu`, which Getting Started uses. More readers come from 2027-01-05. Rob hasn't answered on v0.4.0, starting with a
-   release candidate. It should have the fixes above.
+   release candidate. It should have the fixes above. GitHub reports 48 dependency vulnerabilities on `main`, 9 of them critical. Nobody has looked at them yet.
 4. **Benchmarks:** #343 has the plan to measure the two uses apart. Rocket and FFT are both AIGPDK, so they're RTL benchmarks. [#341](https://github.com/gpu-eda/Jacquard/pull/341) moves the x86-64 CPU
    runs to `nvidia1`. **Keep a weekly check for open `regression` issues running in the session** (`/loop`), not started yet.
 5. **Make busy designs faster on the CPU backend.** FFT took twice as long as one-thread Verilator on x86-64, and the cause is found.
@@ -137,7 +139,7 @@ $J cosim --backend cpu --config $K/c64_raster.json \
 |---|---|---|
 | [#291](https://github.com/gpu-eda/Jacquard/pull/291) | Open questions on SDF simulation | Don't merge. Rob has asked outside reviewers |
 
-Merged: #285, #288 to #290, #292 to #328, #331, and c64-tapeout #1 to #4.
+Merged: #285, #288 to #290, #292 to #328, #331, #351, #352, #355, and c64-tapeout #1 to #4.
 
 ## Spikes
 
@@ -185,6 +187,10 @@ All three merged in #292.
 
 ## Critical context
 
+- **A unit test that failed once:** `compiled::tests::matches_an_interpreter_on_random_designs`, in a full run on 2027-01-01 while other builds ran. It passed in over 100
+  later runs, so the cause isn't known. There was no message, probably because rayon's threads print into whichever test started them. To see it, run that test alone with
+  `--nocapture`.
+- **Standard output belongs to the design's messages.** Backends print their notes to standard error. Yosys's log, on a first run, and mt-kahypar's table still go to standard output.
 - **Time threads only on a quiet machine.** Another session's synthesis used eight cores of Rob's Mac on 2026-12-31, and
   four threads were then no faster than one. The local branch `spike/cpu-threads` holds the prototype, run with
   `JQ_THREADS=4 jacquard sim ... --backend cpu`. #307 has the same code.
