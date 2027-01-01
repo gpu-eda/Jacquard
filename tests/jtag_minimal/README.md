@@ -57,6 +57,7 @@ data/bitbang.rec  ────────────────────�
 | File                                  | Purpose                                       |
 |---------------------------------------|-----------------------------------------------|
 | `rtl/top.sv`                          | Test design wrapper                           |
+| `rtl/jtag_minimal.f`                  | List of the RTL files. `scripts/ci/sim_rtl_check.sh` runs the same session from it |
 | `rtl/hazard3_compat.vh`               | Empty-define shim for `HAZARD3_REG_KEEP_ATTRIBUTE` |
 | `rtl/hazard3_jtag_dtm.v`              | Vendored DTM (Wren6991/Hazard3, Apache-2.0)   |
 | `rtl/hazard3_jtag_dtm_core.v`         | Vendored DTM core (Apache-2.0)                       |

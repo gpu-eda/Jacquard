@@ -89,4 +89,13 @@ if several "$@"; then
 fi
 grep -q "^    rtl/beside.svh:2:.*error: " "$OUT/log" || fail "the error doesn't name the included file"
 
+# A real design in several files: the RISC-V debug module whose laid-out netlist CI also runs,
+# with the same recorded JTAG session and the same check. Only on the CPU backend, where it takes
+# under a second.
+JTAG=tests/jtag_minimal
+"$BIN" cosim "$JTAG/rtl/jtag_minimal.f" --config "$JTAG/sim_config.json" --top-module top \
+  --jtag-replay "$JTAG/data/bitbang.rec" --max-clock-edges 150000 --output-vcd "$OUT/jtag.vcd" \
+  --backend cpu > "$OUT/messages" 2> "$OUT/log" || fail "cosim jtag_minimal.f exited with an error"
+python3 "$JTAG/scripts/check_pass.py" "$OUT/jtag.vcd" || fail "the JTAG session gave another result"
+
 echo "RTL with memories, assertions and a \$display is simulated correctly"
