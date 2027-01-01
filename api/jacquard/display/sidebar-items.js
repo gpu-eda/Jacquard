@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["extract_display_info_from_json","format_display_message","parse_format_string"],"struct":["DisplayCellInfo","FormatSpec"]};
+window.SIDEBAR_ITEMS = {"enum":["Bit"],"fn":["extract_display_info_from_json","print_order","text_path"],"struct":["DisplayCellInfo","Message"]};

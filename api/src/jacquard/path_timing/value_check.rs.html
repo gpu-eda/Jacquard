@@ -63,13 +63,13 @@
 <a href=#63 id=63 data-nosnippet>63</a>        }
 <a href=#64 id=64 data-nosnippet>64</a>    }
 <a href=#65 id=65 data-nosnippet>65</a>
-<a href=#66 id=66 data-nosnippet>66</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>bit(<span class="kw-2">&amp;</span><span class="self">self</span>, edge: usize, pos: u32) -&gt; bool {
+<a href=#66 id=66 data-nosnippet>66</a>    <span class="kw">pub fn </span>bit(<span class="kw-2">&amp;</span><span class="self">self</span>, edge: usize, pos: u32) -&gt; bool {
 <a href=#67 id=67 data-nosnippet>67</a>        <span class="kw">let </span>word = pos <span class="kw">as </span>usize / <span class="number">32</span>;
 <a href=#68 id=68 data-nosnippet>68</a>        <span class="kw">let </span>place = <span class="self">self</span>.places.map_or(word, |places| places[word] <span class="kw">as </span>usize);
 <a href=#69 id=69 data-nosnippet>69</a>        <span class="self">self</span>.words[(edge - <span class="self">self</span>.first_edge) * <span class="self">self</span>.slot + place] &gt;&gt; (pos % <span class="number">32</span>) &amp; <span class="number">1 </span>!= <span class="number">0
 <a href=#70 id=70 data-nosnippet>70</a>    </span>}
 <a href=#71 id=71 data-nosnippet>71</a>
-<a href=#72 id=72 data-nosnippet>72</a>    <span class="kw">fn </span>is_x(<span class="kw-2">&amp;</span><span class="self">self</span>, edge: usize, pos: u32) -&gt; bool {
+<a href=#72 id=72 data-nosnippet>72</a>    <span class="kw">pub fn </span>is_x(<span class="kw-2">&amp;</span><span class="self">self</span>, edge: usize, pos: u32) -&gt; bool {
 <a href=#73 id=73 data-nosnippet>73</a>        <span class="self">self</span>.xmask
 <a href=#74 id=74 data-nosnippet>74</a>            .is_some_and(|mask| <span class="self">self</span>.bit(edge, pos + mask <span class="kw">as </span>u32 * <span class="number">32</span>))
 <a href=#75 id=75 data-nosnippet>75</a>    }

@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-53333851.js";
+            window.path_to_searchindex_js = "../searchindex-8c9c4e9a.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-01e41daa.js"></script>
@@ -374,15 +374,15 @@ and known gaps: <a href="../accepted-rtl.html">the accepted RTL surface</a>.</p>
 <ul>
 <li><strong><code>GEM_ASSERT</code></strong> — <code>$assert</code>/<code>$assume</code>/immediate <code>assert property</code>, visible
 in simulation as assertion failures.</li>
-<li><strong><code>GEM_DISPLAY</code></strong> — <code>$display</code> (via Yosys <code>$print</code>); the cell is emitted by
-the on-ramp, though the display-info JSON companion the CPU side needs to
-decode format strings isn’t written yet on this path.</li>
+<li><strong><code>GEM_DISPLAY</code></strong> — <code>$display</code> and <code>$write</code> (via Yosys <code>$print</code>). Each cell carries 32
+bits of the message’s values, so a longer message has several. The synthesis writes
+their text to a JSON file beside the netlist, and both are cached.</li>
 <li><strong><code>RAMGEM</code></strong> (<code>$__RAMGEM_SYNC_</code>) — inferred synchronous memories, mapped via
 <code>aigpdk/memlib_yosys.txt</code>, the same memory-synthesis step the performance
 path runs by hand.</li>
 </ul>
-<p>Testbench-only constructs (<code>#delay</code>, most <code>initial</code> blocks, <code>$finish</code>,
-<code>$stop</code>) have no synthesizable meaning and are dropped during elaboration.
+<p>Testbench-only constructs (<code>#delay</code>, most <code>initial</code> blocks) have no synthesizable
+meaning and are dropped during elaboration. <code>$finish</code> and <code>$stop</code> are errors.
 Latches aren’t supported: the emulator core is synchronous only, and a latch
 inferred from RTL is a synthesis or AIG-load error.</p>
 <h2 id="rtl-source-provenance"><a class="header" href="#rtl-source-provenance">RTL-source provenance</a></h2>

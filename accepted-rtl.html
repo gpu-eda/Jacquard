@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-53333851.js";
+            window.path_to_searchindex_js = "searchindex-8c9c4e9a.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-01e41daa.js"></script>
@@ -299,7 +299,7 @@ standard Yosys synthesis:</p>
 </thead>
 <tbody>
 <tr><td><code>$assert</code>, <code>$assume</code>, immediate <code>assert property</code></td><td><code>GEM_ASSERT</code> cell</td><td>Visible in simulation as assertion failures. One without a clock, as in <code>always_comb</code>, is checked at every clock edge. <code>$cover</code> is silently dropped.</td></tr>
-<tr><td><code>$display</code> (→ Yosys <code>$print</code>)</td><td><code>GEM_DISPLAY</code> cell</td><td>The cell is emitted, but the on-ramp does not yet write the display-info JSON companion the CPU side needs to decode format strings — so <code>$display</code> text is <strong>not surfaced through the on-ramp path</strong> yet (tracked as a Phase-4 follow-up).</td></tr>
+<tr><td><code>$display</code>, <code>$write</code> (→ Yosys <code>$print</code>)</td><td><code>GEM_DISPLAY</code> cells</td><td>The text goes to standard output. See <a href="#messages">Messages</a>.</td></tr>
 <tr><td>Inferred synchronous memories</td><td><code>$__RAMGEM_SYNC_</code> (RAMGEM)</td><td>Mapped via <code>aigpdk/memlib_yosys.txt</code>.</td></tr>
 <tr><td>Other memories, such as those with an asynchronous read</td><td>Flops</td><td>A few seconds to synthesize for a register file, minutes for 4,096 words. Larger ones stop with an error.</td></tr>
 </tbody>
@@ -308,6 +308,32 @@ standard Yosys synthesis:</p>
 <p>The techmap rules are in <code>aigpdk/gem_formal.v</code>. Pass
 <code>--strip-assertions</code> (if available on your build) to use <code>chformal -remove</code> and
 drop GEM_ASSERT cells instead, for a pure logic netlist.</p>
+<h3 id="messages"><a class="header" href="#messages">Messages</a></h3>
+<p><code>sim</code> prints each <code>$display</code> and <code>$write</code> in a block with a clock edge, as Verilog does.
+With <code>--xprop</code>, unknown digits are <code>x</code>. Without it, they have a value, as flops do. Some forms
+differ from Verilog:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Form</th><th>Result</th></tr>
+</thead>
+<tbody>
+<tr><td>In <code>always_comb</code>, <code>initial</code>, or the branch of an asynchronous reset</td><td>Not printed, with a warning.</td></tr>
+<tr><td>In the action of an assertion, as in <code>assert (ok) else $display("bad")</code></td><td>Not printed. The assertion still counts as a failure.</td></tr>
+<tr><td><code>$time</code> with <code>%t</code></td><td>In the time unit of the input VCD.</td></tr>
+<tr><td><code>$time</code> with <code>%d</code></td><td>The same, where Verilog uses the module’s time unit. Gives a warning.</td></tr>
+<tr><td><code>$time</code> with <code>%h</code> or <code>%b</code></td><td>Synthesis doesn’t finish.</td></tr>
+<tr><td><code>%m</code></td><td>The top module’s name, not the instance’s.</td></tr>
+<tr><td>A literal for <code>%s</code>, as in <code>$display("%s", "text")</code></td><td>The literal is missing.</td></tr>
+<tr><td>A width smaller than the type’s, as in <code>%2d</code> for an <code>int</code></td><td>Padded to the type’s width, which is 11 characters. <code>%0d</code> isn’t padded.</td></tr>
+<tr><td><code>%s</code> or <code>%c</code> of a value with zero bytes</td><td>The zero bytes are left out. Verilog prints spaces for <code>%s</code>.</td></tr>
+<tr><td>An <code>if</code> with an unknown condition, with <code>--xprop</code></td><td>Neither branch prints. Verilog runs the <code>else</code>.</td></tr>
+<tr><td><code>$displayb</code>, <code>$displayh</code>, <code>$displayo</code>, <code>$strobe</code>, <code>$monitor</code>, <code>$stime</code>, <code>$error</code>, <code>$finish</code>, <code>$stop</code></td><td>Synthesis stops with an error.</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>cosim</code> doesn’t print messages, and says so. <code>--emit-synth out.gv</code> also writes
+<code>out.display.json</code>, which holds the text. Keep the two together to simulate <code>out.gv</code>.</p>
 <hr>
 <h2 id="known-limits"><a class="header" href="#known-limits">Known limits</a></h2>
 <p><strong>Concurrent SVA → synthesizable checker synthesis is partial.</strong> Turning
@@ -316,12 +342,9 @@ concurrent SystemVerilog Assertions (<code>property</code> / <code>sequence</cod
 capability — independent of slang’s ability to <em>parse</em> SVA. This is tracked in
 issues #106 and #107. Immediate assertions (<code>assert (cond)</code> inside procedural
 blocks) synthesize correctly via the <code>GEM_ASSERT</code> mapping above.</p>
-<p><strong>Testbench-only constructs are dropped.</strong> Synthesis discards constructs that
-have no synthesizable meaning: <code>#delay</code> timing controls, most <code>initial</code> blocks
-(other than register initialization), <code>$finish</code>, <code>$stop</code>, and similar testbench
-procedural code. These are silently dropped by Yosys during elaboration, not
-simulated. If a <code>$display</code> is inside an <code>initial</code> or inside a <code>#delay</code>-driven
-block, it may be dropped too.</p>
+<p><strong>Testbench-only constructs are dropped.</strong> Synthesis discards <code>#delay</code> timing
+controls and most <code>initial</code> blocks (other than register initialization) without a
+warning.</p>
 <p><strong>Latches are not supported.</strong> Jacquard’s GPU emulator core is synchronous
 only — see <code>docs/synthesis-flow.md</code> for the latch constraint. A latch inferred
 from RTL causes a synthesis or AIG-load error.</p>

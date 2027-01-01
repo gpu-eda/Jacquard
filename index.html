@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-53333851.js";
+            window.path_to_searchindex_js = "searchindex-8c9c4e9a.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-01e41daa.js"></script>
@@ -308,9 +308,6 @@ testbenches emit hierarchical ones. Workaround: <code>--input-vcd-scope</code> (
 <li><strong>Complex FSM simulation</strong> — some FSM designs (e.g. <code>safe.v</code>) don’t simulate
 correctly; under investigation. Tracking:
 <a href="https://github.com/gpu-eda/Jacquard/issues/143">#143</a>.</li>
-<li><strong>Format-string preservation</strong> — Yosys may drop <code>gem_format</code> attributes, so
-<code>$display</code> messages show placeholders. This is an upstream Yosys limitation;
-the workaround is to extract format strings from the pre-synthesis JSON.</li>
 </ul>
 <h2 id="contributing"><a class="header" href="#contributing">Contributing</a></h2>
 <p>When adding documentation:</p>
