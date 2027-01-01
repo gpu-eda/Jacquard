@@ -53,18 +53,30 @@ struct Emitter<'a, 'f> {
     values: HashMap<usize, Value>,
     /// Those with their X lanes swapped.
     swaps: HashMap<usize, Value>,
+    /// Spike: how many gates are done, when each pin was last used, which are stored, and
+    /// after how many gates to load a pin again.
+    now: usize,
+    used: HashMap<usize, usize>,
+    stored: std::collections::HashSet<usize>,
+    window: usize,
 }
 
 impl Emitter<'_, '_> {
     const FLAGS: MemFlags = MemFlags::trusted();
 
     fn pin(&mut self, pin: usize) -> Value {
+        let last = self.used.insert(pin, self.now).unwrap_or(self.now);
         if let Some(&value) = self.values.get(&pin) {
-            return value;
+            let in_state = self.program.chunk_of[pin] != self.chunk || self.stored.contains(&pin);
+            if !in_state || self.now - last <= self.window {
+                return value;
+            }
+            self.swaps.remove(&pin);
         }
         let slot = self.program.slot_of[pin];
         assert!(
-            slot != NONE && self.program.chunk_of[pin] != self.chunk,
+            slot != NONE
+                && (self.program.chunk_of[pin] != self.chunk || self.stored.contains(&pin)),
             "aigpin {pin} is used, but nothing before it computes it"
         );
         let value = self
@@ -158,56 +170,93 @@ fn emit(program: &Program, index: usize, ctx: &mut Context, scratch: &mut Functi
         state,
         values: HashMap::new(),
         swaps: HashMap::new(),
+        now: 0,
+        used: HashMap::new(),
+        stored: Default::default(),
+        window: std::env::var("JQ_WIN").map_or(usize::MAX, |v| v.parse().unwrap()),
     };
+    let early = spike("JQ_EARLY");
     let flags = Emitter::FLAGS;
     let (always, branchless) = (spike("JQ_ALWAYS"), spike("JQ_NOBRANCH"));
-    for &(pin, x, y) in &chunk.gates {
-        let value = e.gate(x, y);
-        e.values.insert(pin, value);
-    }
-    for v in &chunk.next {
-        let mut value = e.operand(v.d_iv);
+    // Spike: what to store after which gate.
+    let at: HashMap<usize, usize> = chunk
+        .gates
+        .iter()
+        .enumerate()
+        .map(|(i, g)| (g.0, i))
+        .collect();
+    let end = chunk.gates.len();
+    let ready = |iv: usize| at.get(&(iv >> 1)).copied().unwrap_or(0);
+    let mut next_at: Vec<Vec<usize>> = vec![vec![]; end + 1];
+    for (n, v) in chunk.next.iter().enumerate() {
+        let mut when = ready(v.d_iv);
         if let Some((en_iv, q)) = v.hold {
-            value = e.hold(value, en_iv, q);
+            when = when.max(ready(en_iv)).max(ready(q << 1));
         }
-        e.b.ins().store(flags, value, next, offset(v.flop));
+        next_at[if early && end > 0 { when } else { end }].push(n);
     }
-    for group in &chunk.stores {
-        let mut changed: Option<Value> = None;
-        for pin in &group.pins {
-            let (value, at) = (e.values[pin], offset(program.slot_of[*pin]));
+    let mut store_at: Vec<Vec<(usize, usize)>> = vec![vec![]; end + 1];
+    for (g, group) in chunk.stores.iter().enumerate() {
+        for &pin in &group.pins {
+            store_at[if early { at[&pin] } else { end }].push((g, pin));
+        }
+    }
+    let mut left: Vec<usize> = chunk.stores.iter().map(|g| g.pins.len()).collect();
+    let mut changed: Vec<Option<Value>> = vec![None; chunk.stores.len()];
+    for i in 0..=end {
+        if let Some(&(pin, x, y)) = chunk.gates.get(i) {
+            let value = e.gate(x, y);
+            e.values.insert(pin, value);
+            e.used.insert(pin, i);
+        }
+        e.now = i;
+        for &n in &next_at[i] {
+            let v = &chunk.next[n];
+            let mut value = e.operand(v.d_iv);
+            if let Some((en_iv, q)) = v.hold {
+                value = e.hold(value, en_iv, q);
+            }
+            e.b.ins().store(flags, value, next, offset(v.flop));
+        }
+        for &(g, pin) in &store_at[i] {
+            let group = &chunk.stores[g];
+            let (value, at) = (e.values[&pin], offset(program.slot_of[pin]));
             if !group.wakes.is_empty() && !always {
                 let old = e.b.ins().load(types::I64, flags, state, at);
                 let diff = e.b.ins().bxor(old, value);
-                changed = Some(match changed {
+                changed[g] = Some(match changed[g] {
                     Some(so_far) => e.b.ins().bor(so_far, diff),
                     None => diff,
                 });
             }
             e.b.ins().store(flags, value, state, at);
-        }
-        let Some(changed) = changed else { continue };
-        if branchless {
+            e.stored.insert(pin);
+            left[g] -= 1;
+            if left[g] > 0 {
+                continue;
+            }
+            let Some(changed) = changed[g] else { continue };
             let any = e.b.ins().icmp_imm(IntCC::NotEqual, changed, 0);
+            if branchless || early {
+                for &user in &group.wakes {
+                    let at = i32::try_from(user).expect("under 2^31 wake flags");
+                    let old = e.b.ins().load(types::I8, flags, wake, at);
+                    let new = e.b.ins().bor(old, any);
+                    e.b.ins().store(flags, new, wake, at);
+                }
+                continue;
+            }
+            let (hit, done) = (e.b.create_block(), e.b.create_block());
+            e.b.ins().brif(any, hit, &[], done, &[]);
+            e.b.switch_to_block(hit);
+            let one = e.b.ins().iconst(types::I8, 1);
             for &user in &group.wakes {
                 let at = i32::try_from(user).expect("under 2^31 wake flags");
-                let old = e.b.ins().load(types::I8, flags, wake, at);
-                let new = e.b.ins().bor(old, any);
-                e.b.ins().store(flags, new, wake, at);
+                e.b.ins().store(flags, one, wake, at);
             }
-            continue;
+            e.b.ins().jump(done, &[]);
+            e.b.switch_to_block(done);
         }
-        let (hit, done) = (e.b.create_block(), e.b.create_block());
-        let any = e.b.ins().icmp_imm(IntCC::NotEqual, changed, 0);
-        e.b.ins().brif(any, hit, &[], done, &[]);
-        e.b.switch_to_block(hit);
-        let one = e.b.ins().iconst(types::I8, 1);
-        for &user in &group.wakes {
-            let at = i32::try_from(user).expect("under 2^31 wake flags");
-            e.b.ins().store(flags, one, wake, at);
-        }
-        e.b.ins().jump(done, &[]);
-        e.b.switch_to_block(done);
     }
     e.b.ins().return_(&[]);
     e.b.seal_all_blocks();
