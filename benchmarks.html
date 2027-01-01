@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-89ea2774.js";
+            window.path_to_searchindex_js = "searchindex-1e0b51f7.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-01e41daa.js"></script>
@@ -220,7 +220,8 @@ In our trials that made Verilator’s one-thread time for Rocket four times as l
 <li><strong>The AMD GPU is a small one,</strong> built into a desktop processor. A graphics card would be much faster.</li>
 </ul>
 <h2 id="how-ci-uses-it"><a class="header" href="#how-ci-uses-it">How CI uses it</a></h2>
-<p>The weekly run adds its results to this page. It can also be started by hand, as the workflow “Weekly benchmarks”.</p>
+<p>The weekly run adds its results to this page. If a design got slower, it opens an
+<a href="https://github.com/gpu-eda/Jacquard/issues?q=label%3Aregression">issue</a> for that architecture. It can also be started by hand, as the workflow “Weekly benchmarks”.</p>
 <p>Every pull request that changes code also runs the benchmarks on one of GitHub’s Macs, with its own build and with
 the last one from <code>main</code>. If a backend is more than 20% slower, the pull request gets a warning, but it doesn’t fail.</p>
 <p>In both, the outputs have to match Rocket’s recording and FFT’s RTL. The recording reads a

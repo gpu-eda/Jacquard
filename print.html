@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-89ea2774.js";
+            window.path_to_searchindex_js = "searchindex-1e0b51f7.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-01e41daa.js"></script>
@@ -1407,7 +1407,8 @@ In our trials that made Verilator’s one-thread time for Rocket four times as l
 <li><strong>The AMD GPU is a small one,</strong> built into a desktop processor. A graphics card would be much faster.</li>
 </ul>
 <h2 id="how-ci-uses-it"><a class="header" href="#how-ci-uses-it">How CI uses it</a></h2>
-<p>The weekly run adds its results to this page. It can also be started by hand, as the workflow “Weekly benchmarks”.</p>
+<p>The weekly run adds its results to this page. If a design got slower, it opens an
+<a href="https://github.com/gpu-eda/Jacquard/issues?q=label%3Aregression">issue</a> for that architecture. It can also be started by hand, as the workflow “Weekly benchmarks”.</p>
 <p>Every pull request that changes code also runs the benchmarks on one of GitHub’s Macs, with its own build and with
 the last one from <code>main</code>. If a backend is more than 20% slower, the pull request gets a warning, but it doesn’t fail.</p>
 <p>In both, the outputs have to match Rocket’s recording and FFT’s RTL. The recording reads a
@@ -17415,6 +17416,16 @@ comment if it has no reason, or if its author can’t write to the repository, a
 <li>A run with no valid result changes nothing.</li>
 <li>Compare only runs on the same processor. GitHub’s x86-64 machines have several, so each needs its own reference speed.</li>
 </ol>
+<p><strong>Built:</strong> <code>benchmarks/ci/slowdowns.py</code>, which the weekly workflow runs after publishing. It keeps what it knows in <code>bench-data/slowdowns.json</code> on <code>gh-pages</code>,
+so that losing old results from a history can’t hide a slowdown. Its choices:</p>
+<ul>
+<li>An accepted speed is the one that the issue showed when the comment was made, not the next run’s. Nobody has seen the next one yet. A comment counts
+once, at the next weekly run, and only from someone who can write to the repository.</li>
+<li>The reference is the slower of two runs in a row, so that a lucky run doesn’t set the bar. It never gets slower by itself. A design’s first run on a machine
+therefore can’t show a slowdown.</li>
+<li>A slowdown leaves the issue if that machine hasn’t run the design for eight weeks, because GitHub may not give us that processor again.</li>
+<li>The noise limits are guesses until there are enough runs: 5% for CUDA and HIP, 10% on the M2, and 20% on GitHub’s x86-64 machines.</li>
+</ul>
 <p><strong>Exit:</strong> tests with made-up histories cover a slowdown that recovers, one that lasts three weeks, one that’s accepted while another design stays slow, and a slow
 creep over several weeks.</p>
 <h2 id="phase-3--larger-designs-from-logikbench"><a class="header" href="#phase-3--larger-designs-from-logikbench">Phase 3 — larger designs from LogikBench</a></h2>
