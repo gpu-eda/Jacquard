@@ -118,5 +118,146 @@
    "Verilator on the RTL, 1 thread": 0.1
   },
   "date": "2027-01-01"
+ },
+ {
+  "commit": "801a1a4f071b79811060912b125e5f1a33708144",
+  "run": "53083920108",
+  "date": "2027-01-01",
+  "runner": "cuda",
+  "machine": "NVIDIA GeForce RTX 5060 Ti",
+  "tools": {
+   "driver": "580.126.20"
+  },
+  "gates": 61000,
+  "results": {
+   "cuda": {
+    "runs": [
+     11.149,
+     11.149
+    ]
+   }
+  }
+ },
+ {
+  "commit": "801a1a4f071b79811060912b125e5f1a33708144",
+  "run": "53083920108",
+  "date": "2027-01-01",
+  "runner": "hip",
+  "machine": "integrated RDNA2 (Ryzen 5 7600)",
+  "tools": {
+   "rocm": "7.2.4"
+  },
+  "gates": 61000,
+  "results": {
+   "hip": {
+    "runs": [
+     73.15,
+     72.269
+    ]
+   }
+  }
+ },
+ {
+  "commit": "801a1a4f071b79811060912b125e5f1a33708144",
+  "run": "53083920108",
+  "date": "2027-01-01",
+  "runner": "linux-x64",
+  "machine": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+  "tools": {
+   "verilator": "5.054"
+  },
+  "gates": 61000,
+  "results": {
+   "cpu-x64": {
+    "runs": [
+     87.583,
+     89.98,
+     89.163,
+     91.326,
+     90.969,
+     88.558,
+     88.821,
+     86.691,
+     90.749,
+     88.383
+    ]
+   },
+   "verilator-1": {
+    "runs": [
+     43.78,
+     43.62,
+     43.58
+    ]
+   },
+   "verilator-4": {
+    "runs": [
+     27.92,
+     27.92,
+     28.24
+    ]
+   },
+   "verilator-rtl": {
+    "runs": [
+     0.16,
+     0.16,
+     0.16
+    ]
+   }
+  }
+ },
+ {
+  "commit": "801a1a4f071b79811060912b125e5f1a33708144",
+  "run": "53083920108",
+  "date": "2027-01-01",
+  "runner": "mac-arm64",
+  "machine": "Apple M2",
+  "tools": {
+   "macos": "26.5",
+   "verilator": "5.054"
+  },
+  "gates": 61000,
+  "results": {
+   "cpu-arm64": {
+    "runs": [
+     43.798,
+     44.328,
+     43.526,
+     44.29,
+     44.22,
+     44.034,
+     43.962,
+     44.59,
+     44.261,
+     43.784
+    ]
+   },
+   "metal": {
+    "runs": [
+     42.25,
+     42.226
+    ]
+   },
+   "verilator-1": {
+    "runs": [
+     33.62,
+     33.62,
+     33.64
+    ]
+   },
+   "verilator-4": {
+    "runs": [
+     14.2,
+     14.22,
+     14.18
+    ]
+   },
+   "verilator-rtl": {
+    "runs": [
+     0.16,
+     0.14,
+     0.12
+    ]
+   }
+  }
  }
 ]
