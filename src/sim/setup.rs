@@ -12,7 +12,7 @@ use crate::aigpdk::AIGPDKLeafPins;
 use crate::cell_library::{ChainedPinProvider, RuntimeCellLibrary};
 use crate::display::extract_display_info_from_json;
 use crate::flatten::FlattenedScriptV1;
-use crate::path_timing::{Clocking, PathTiming};
+use crate::path_timing::{Clocking, StaticTiming, WorstPaths};
 use crate::pdk::{detect_library_from_file, CellLibrary};
 use crate::pe::{process_partitions, Partition};
 use crate::repcut::RCHyperGraph;
@@ -22,6 +22,7 @@ use crate::sky130::SKY130LeafPins;
 use crate::staging::{build_staged_aigs, StagedAIG};
 use crate::testbench::TestbenchConfig;
 use crate::timing_report::ClockOverride;
+use indexmap::IndexMap;
 use netlistdb::NetlistDB;
 use rayon::prelude::*;
 
@@ -36,8 +37,6 @@ pub struct DesignArgs {
     pub sdf: Option<PathBuf>,
     pub sdf_corner: String,
     pub sdf_debug: bool,
-    /// How many of the worst timing paths to keep for reading.
-    pub worst_paths: usize,
     /// Clock period in picoseconds, for a design with a source of delays.
     pub clock_period_ps: Option<u64>,
     /// Enable selective X-propagation.
@@ -499,7 +498,8 @@ pub fn load_design_io_only(args: &DesignArgs) -> LoadedDesign {
     let mut script = FlattenedScriptV1::io_only(&aig, input_layout(&aig), args.xprop);
     if args.has_timing_source() {
         let first_flop = script.place_flops(&aig);
-        load_timing(&mut script, &aig, &netlistdb, args, &clocks);
+        script.path_timing = load_timing(&script.input_map, &aig, &netlistdb, args, &clocks)
+            .map(StaticTiming::into_path_timing);
         script.keep_report_bits(first_flop);
     }
     LoadedDesign {
@@ -510,6 +510,16 @@ pub fn load_design_io_only(args: &DesignArgs) -> LoadedDesign {
         testbench: clocks.testbench,
         clock_overrides: clocks.overrides,
     }
+}
+
+/// The design's paths with the least slack. Nothing runs, so the design isn't partitioned.
+pub fn worst_paths(args: &DesignArgs, limit: usize) -> WorstPaths {
+    let (netlistdb, aig, _) = load_aig(args);
+    let clocks = settle_clocks(&aig, &netlistdb, args);
+    let mut script = FlattenedScriptV1::io_only(&aig, input_layout(&aig), false);
+    script.place_flops(&aig);
+    let timing = load_timing(&script.input_map, &aig, &netlistdb, args, &clocks);
+    or_exit(timing.ok_or_else(|| "the timing file didn't load".to_string())).worst_paths(limit)
 }
 
 /// Load a design through the full pipeline: netlist → AIG → staged → script.
@@ -579,7 +589,8 @@ pub fn load_design(args: &DesignArgs) -> LoadedDesign {
     }
 
     if args.has_timing_source() {
-        load_timing(&mut script, &aig, &netlistdb, args, &clocks);
+        script.path_timing = load_timing(&script.input_map, &aig, &netlistdb, args, &clocks)
+            .map(StaticTiming::into_path_timing);
     }
 
     // Print script hash
@@ -664,20 +675,48 @@ fn read_timing_ir(path: &Path) -> Option<TimingIrFile> {
     Some(file)
 }
 
-/// Work out the design's path timing, from the first source of delays that `args` have.
-fn load_timing(
-    script: &mut FlattenedScriptV1,
-    aig: &AIG,
-    netlistdb: &NetlistDB,
+/// Work out the design's timing, from the first source of delays that `args` have.
+fn load_timing<'a>(
+    input_map: &'a IndexMap<usize, u32>,
+    aig: &'a AIG,
+    netlistdb: &'a NetlistDB,
     args: &DesignArgs,
     clocks: &RunClocks,
-) {
+) -> Option<StaticTiming<'a>> {
+    // ADR 0019 D5: per-cell-type delays come from the cell-model-IR descriptor (explicit >
+    // bundled > netlist-prefix auto-select), with `--liberty` as an explicit override and
+    // AIGPDK as the default.
+    let library = || {
+        crate::liberty_parser::resolve_timing_library(
+            netlistdb.celltypes.iter().map(|s| s.as_str()),
+            args.cell_descriptor.as_deref(),
+            args.bundled_descriptor.as_deref(),
+            args.corner.as_deref(),
+            args.liberty.as_deref(),
+        )
+    };
+    let from_ir = |ir_file: &TimingIrFile, clocking: Clocking| {
+        let ir = ir_file.view();
+        let corner_index = crate::flatten::resolve_corner_index(&ir, args.timing_corner.as_deref())
+            .unwrap_or_else(|e| panic!("--timing-corner: {e}"));
+        // Only cells that the IR lacks take their delays from the library (ADR 0002).
+        let (library, debug) = (library(), args.sdf_debug);
+        StaticTiming::from_ir(
+            aig,
+            netlistdb,
+            input_map,
+            &ir,
+            clocking,
+            corner_index,
+            Some(&library),
+            debug,
+        )
+    };
+
     // Load timing IR if provided (preferred path, per docs/architecture/decisions/0006-sdf-preprocessing-model.md).
     if let Some(ref ir_path) = args.timing_ir {
-        // `settle_clocks` has warned that it didn't load.
-        let Some(ir_file) = &clocks.timing_ir else {
-            return;
-        };
+        // `settle_clocks` has warned if it didn't load.
+        let ir_file = clocks.timing_ir.as_ref()?;
         let clocking = clocks
             .clocking
             .clone()
@@ -687,72 +726,26 @@ fn load_timing(
             ir_path,
             clocking.main_period_ps()
         );
-        apply_timing_ir(
-            script,
-            aig,
-            netlistdb,
-            ir_file,
-            clocking,
-            args.liberty.as_deref(),
-            args.timing_corner.as_deref(),
-            args.cell_descriptor.as_deref(),
-            args.bundled_descriptor.as_deref(),
-            args.corner.as_deref(),
-            args.worst_paths,
-            args.sdf_debug,
-        );
-    } else if let Some(ref sdf_path) = args.sdf {
-        // Per ADR 0006 § Amendment: --sdf is processed by subprocessing
-        // `opensta-to-ir` (and through it OpenSTA). This is the shipping
-        // mechanism, not an interim bridge. The hand-rolled `load_sdf`
-        // path is gone; only `cosim_metal.rs` still ships an unrelated
-        // pre-converted-IR-only path.
-        load_sdf_via_opensta_to_ir(
-            script,
-            aig,
-            netlistdb,
-            sdf_path,
-            &args.netlist_verilog,
-            args.liberty.as_deref(),
-            args.top_module.as_deref(),
-            args.clock_period_ps,
-            args.timing_corner.as_deref(),
-            args.cell_descriptor.as_deref(),
-            args.bundled_descriptor.as_deref(),
-            args.corner.as_deref(),
-            args.worst_paths,
-            args.sdf_debug,
-        );
-    } else {
-        // Pre-layout (no-SDF, no-IR) timing. ADR 0019 D5: source per-cell-type L4
-        // from the cell-model-IR descriptor (explicit > bundled > netlist-prefix
-        // auto-select), with `--liberty` as an explicit `.lib` override and AIGPDK
-        // as the default — one implementation via `resolve_timing_library`. The
-        // trigger stays opt-in so functional runs pay no timing cost: fire when
-        // `--liberty` was passed (legacy) or `--timed` requested it (the D5 case —
-        // timing from the embedded descriptor with no `--liberty`).
-        let lib = crate::liberty_parser::resolve_timing_library(
-            netlistdb.celltypes.iter().map(|s| s.as_str()),
-            args.cell_descriptor.as_deref(),
-            args.bundled_descriptor.as_deref(),
-            args.corner.as_deref(),
-            args.liberty.as_deref(),
-        );
-        let clock_ps = one_period(aig, args.clock_period_ps, None);
-        clilog::info!(
-            "Loading pre-layout timing '{}' (clock_period={}ps)",
-            lib.name,
-            clock_ps
-        );
-        script.path_timing = Some(PathTiming::from_library(
-            aig,
-            netlistdb,
-            &script.input_map,
-            &lib,
-            clock_ps,
-            args.worst_paths,
+        return Some(from_ir(ir_file, clocking));
+    }
+    let clock_ps = one_period(aig, args.clock_period_ps, None);
+    if let Some(ref sdf_path) = args.sdf {
+        return Some(from_ir(
+            &convert_sdf(args, sdf_path, clock_ps),
+            clock_ps.into(),
         ));
     }
+    // Before layout, every cell takes its delays from the library. `has_timing_source` keeps
+    // this opt-in, so functional runs pay no timing cost.
+    let library = library();
+    clilog::info!(
+        "Loading pre-layout timing '{}' (clock_period={}ps)",
+        library.name,
+        clock_ps
+    );
+    Some(StaticTiming::from_library(
+        aig, netlistdb, input_map, &library, clock_ps,
+    ))
 }
 
 /// The period that `sim` checks every path against: the user's, or else the one that all
@@ -791,39 +784,21 @@ fn one_period(aig: &AIG, clock_period_ps: Option<u64>, sdc: Option<&SdcClocks>) 
     }
 }
 
-/// Convert SDF → IR via `opensta-to-ir` (subprocesses OpenSTA), then
-/// consume the IR through [`apply_timing_ir`].
+/// Convert SDF → IR via `opensta-to-ir`, which subprocesses OpenSTA. This is the shipping
+/// mechanism, not an interim bridge (ADR 0006 § Amendment).
 ///
-/// Subprocess wrapper per ADR 0006 § Amendment. Requires Liberty +
-/// Verilog (OpenSTA links the design from these). Per WS-RH.1, missing
+/// Requires Liberty + Verilog (OpenSTA links the design from these). Per WS-RH.1, missing
 /// or out-of-date OpenSTA — and missing Liberty when `--sdf` was
 /// requested — are hard errors, not silent fall-throughs.
-#[allow(clippy::too_many_arguments)]
-pub fn load_sdf_via_opensta_to_ir(
-    script: &mut FlattenedScriptV1,
-    aig: &AIG,
-    netlistdb: &NetlistDB,
-    sdf_path: &Path,
-    verilog_path: &Path,
-    liberty_path: Option<&Path>,
-    top_module: Option<&str>,
-    clock_period_ps: Option<u64>,
-    corner_name: Option<&str>,
-    cell_descriptor: Option<&Path>,
-    bundled_descriptor: Option<&str>,
-    l4_corner: Option<&str>,
-    worst_paths: usize,
-    debug: bool,
-) {
-    let liberty_path = liberty_path.unwrap_or_else(|| {
+fn convert_sdf(args: &DesignArgs, sdf_path: &Path, clock_ps: u64) -> TimingIrFile {
+    let verilog_path = &args.netlist_verilog;
+    let liberty_path = args.liberty.as_deref().unwrap_or_else(|| {
         panic!(
             "--sdf requires --liberty <PATH>. OpenSTA needs the Liberty library to link the \
              design. Alternatively, pre-convert the SDF with `opensta-to-ir` and pass the \
              result via --timing-ir."
         );
     });
-
-    let clock_ps = one_period(aig, clock_period_ps, None);
 
     let located = opensta_to_ir::opensta::locate_and_check(None).unwrap_or_else(|e| {
         panic!("--sdf requires OpenSTA: {e}");
@@ -837,7 +812,7 @@ pub fn load_sdf_via_opensta_to_ir(
         );
     }
 
-    let top = top_module.unwrap_or_else(|| {
+    let top = args.top_module.as_deref().unwrap_or_else(|| {
         verilog_path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -847,7 +822,7 @@ pub fn load_sdf_via_opensta_to_ir(
     let corners = vec![opensta_to_ir::opensta::CornerSpec::single_default(vec![
         liberty_path.to_path_buf(),
     ])];
-    let verilog_paths = vec![verilog_path.to_path_buf()];
+    let verilog_paths = vec![verilog_path.clone()];
     let invocation = opensta_to_ir::opensta::Invocation {
         corners: &corners,
         verilog: &verilog_paths,
@@ -869,24 +844,8 @@ pub fn load_sdf_via_opensta_to_ir(
         .unwrap_or_else(|e| panic!("opensta-to-ir failed processing {sdf_path:?}: {e}"));
 
     let (ir_buf, _stats) = opensta_to_ir::builder::build_ir(&doc, env!("CARGO_PKG_VERSION"), None);
-    let ir_file = TimingIrFile::from_bytes(ir_buf)
-        .unwrap_or_else(|e| panic!("opensta-to-ir produced invalid IR: {e}"));
-
-    // OpenSTA needed the Liberty file, so it's always the override here.
-    apply_timing_ir(
-        script,
-        aig,
-        netlistdb,
-        &ir_file,
-        clock_ps,
-        Some(liberty_path),
-        corner_name,
-        cell_descriptor,
-        bundled_descriptor,
-        l4_corner,
-        worst_paths,
-        debug,
-    );
+    TimingIrFile::from_bytes(ir_buf)
+        .unwrap_or_else(|e| panic!("opensta-to-ir produced invalid IR: {e}"))
 }
 
 /// Warn about an IR file from an older `opensta-to-ir`, and say how to replace it.
@@ -916,49 +875,6 @@ fn how_to_convert_again(ir: &timing_ir::TimingIR<'_>, path: &Path) -> String {
     } else {
         "Convert the SDF again with `opensta-to-ir`".to_string()
     }
-}
-
-/// Compute the design's path timing from a timing IR.
-#[allow(clippy::too_many_arguments)]
-fn apply_timing_ir(
-    script: &mut FlattenedScriptV1,
-    aig: &AIG,
-    netlistdb: &NetlistDB,
-    ir_file: &TimingIrFile,
-    clocking: impl Into<Clocking>,
-    liberty_fallback_path: Option<&Path>,
-    corner_name: Option<&str>,
-    cell_descriptor: Option<&Path>,
-    bundled_descriptor: Option<&str>,
-    l4_corner: Option<&str>,
-    worst_paths: usize,
-    debug: bool,
-) {
-    // ADR 0019 D5: cells absent from the timing IR fall back to the cell-model-
-    // IR descriptor's L4 (explicit > bundled > netlist-prefix auto-select), with
-    // `--liberty` as the override. The per-instance IR stays PRIMARY (ADR 0002).
-    let liberty_fallback = Some(crate::liberty_parser::resolve_timing_library(
-        netlistdb.celltypes.iter().map(|s| s.as_str()),
-        cell_descriptor,
-        bundled_descriptor,
-        l4_corner,
-        liberty_fallback_path,
-    ));
-
-    let ir = ir_file.view();
-    let corner_index = crate::flatten::resolve_corner_index(&ir, corner_name)
-        .unwrap_or_else(|e| panic!("--timing-corner: {e}"));
-    script.path_timing = Some(PathTiming::from_ir(
-        aig,
-        netlistdb,
-        &script.input_map,
-        &ir,
-        clocking,
-        corner_index,
-        liberty_fallback.as_ref(),
-        worst_paths,
-        debug,
-    ));
 }
 
 /// Invoke the mt-kahypar partitioner.

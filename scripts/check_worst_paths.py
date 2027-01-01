@@ -9,6 +9,8 @@ import json
 import sys
 from pathlib import Path
 
+from compare_slack import read
+
 # Each printed time is rounded to a picosecond, and slack is rounded down.
 ROUNDING_PS = 2
 
@@ -22,10 +24,12 @@ def adds_up(kind: str, path: dict) -> bool:
 
 def main() -> int:
     paths = json.loads(Path(sys.argv[1]).read_text())
-    rows = [line.split("\t") for line in Path(sys.argv[2]).read_text().splitlines()]
+    slacks = read(Path(sys.argv[2]), pins=False)
     failed = False
-    for column, kind in enumerate(("setup", "hold"), start=1):
-        expected = {row[0]: int(row[column]) for row in rows if row[column] != "inf"}
+    for column, kind in enumerate(("setup", "hold")):
+        expected = {
+            flop: slack[column] for flop, slack in slacks.items() if slack[column] != float("inf")
+        }
         found = {path["flop"]: path["slack_ps"] for path in paths[kind]}
         wrong = [path["flop"] for path in paths[kind] if not adds_up(kind, path)]
         print(

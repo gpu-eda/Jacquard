@@ -5,7 +5,7 @@
 //! Usage: flop_slack <netlist> <top> <timing IR> <clock period in ps, or cosim config> [<cell library>...]
 
 use indexmap::IndexMap;
-use jacquard::path_timing::{Clocking, EndpointCheck, PathTiming};
+use jacquard::path_timing::{Clocking, EndpointCheck, StaticTiming};
 use jacquard::sim::clocking::{self, SdcClocks};
 use jacquard::sim::{setup::build_netlist_and_aig, timing_ir_loader::TimingIrFile};
 use jacquard::testbench::TestbenchConfig;
@@ -49,7 +49,7 @@ fn main() {
         let next = positions.len() as u32;
         positions.entry(dff.q).or_insert(next);
     }
-    let timing = PathTiming::from_ir(
+    let timing = StaticTiming::from_ir(
         &aig,
         &netlistdb,
         &positions,
@@ -57,9 +57,9 @@ fn main() {
         clocking,
         0,
         None,
-        0,
         false,
-    );
+    )
+    .into_path_timing();
     for flop in timing.flops() {
         // A path between opposite clock edges has no hold check.
         let slack = |s: Option<EndpointCheck>| s.map_or("inf".into(), |s| s.slack_ps.to_string());

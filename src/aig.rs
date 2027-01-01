@@ -275,13 +275,8 @@ pub struct AIG {
     /// The fanout CSR array.
     pub fanouts: Vec<usize>,
 
-    // === SDF Back-Annotation Support ===
-    /// Maps AIG pin index → list of (netlistdb cell_id, cell_type, output_pin_name).
-    /// Accumulated: inverters sharing an AIG pin (via invert-bit reuse) push
-    /// their origins rather than overwriting. During SDF loading, delays from
-    /// all origins are summed (they form a serial chain, not parallel paths).
-    /// Internal AND gates from multi-gate decompositions get empty Vec (zero delay).
-    /// Index 0 is Tie0 (empty). Populated during AIG construction from netlistdb.
+    /// The netlist cells behind each AIG pin, as (cell id, cell type, output pin), to name it.
+    /// Inverters can share a pin, so there can be several. The AND gates inside a cell have none.
     pub aigpin_cell_origins: Vec<Vec<(usize, String, String)>>,
 
     /// Extra observable signals beyond the top-level cell-0 output ports.
@@ -337,7 +332,6 @@ impl Default for AIG {
             displays: IndexMap::new(),
             fanouts_start: Vec::new(),
             fanouts: Vec::new(),
-            // Timing fields
             aigpin_cell_origins: Vec::new(),
             extra_observable_names: IndexMap::new(),
             derived_clocks: IndexMap::new(),
