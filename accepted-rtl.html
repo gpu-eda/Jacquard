@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-7968c620.js";
+            window.path_to_searchindex_js = "searchindex-f98bd265.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-673e4a50.js"></script>
+        <script src="toc-01e41daa.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -219,6 +219,24 @@ inspection or as a fixture.</li>
 <pre><code>design.v: behavioral RTL → synthesized [YoWASP Yosys, functional QoR] → &lt;cache&gt;
 </code></pre>
 <hr>
+<h3 id="several-files"><a class="header" href="#several-files">Several files</a></h3>
+<p>Give a file list whose name ends in <code>.f</code> in place of the design:</p>
+<pre><code>jacquard sim chip.f in.vcd out.vcd NUM_BLOCKS
+</code></pre>
+<pre><code>// chip.f
++incdir+include
++define+WIDTH=8
+rtl/pkg.sv      // a package goes before the files that import it
+rtl/top.sv
+-F ip/uart.f    // another list
+</code></pre>
+<p>Paths are relative to the folder of the list they’re in. <code>-I &lt;folder&gt;</code> and <code>-D &lt;define&gt;</code> also work. Anything else is an
+error.</p>
+<ul>
+<li>If a define is given twice, the last one counts. Write a quote in one as <code>\"</code>.</li>
+<li>Headers are found beside the file that includes them and in the include folders, for a single RTL file too.</li>
+<li>An <code>`include</code> needs a name in quotes or <code>&lt;&gt;</code>. One made by a macro, as in <code>`include `HEADER</code>, is an error.</li>
+</ul>
 <h2 id="providing-yosyswasm"><a class="header" href="#providing-yosyswasm">Providing <code>yosys.wasm</code></a></h2>
 <p>The synthesis engine requires <code>yosys.wasm</code> (the YoWASP Yosys WebAssembly
 module). It is located in this order:</p>
@@ -280,7 +298,7 @@ fallback has a narrower surface.</p>
 <ul>
 <li>Packages and package imports</li>
 <li>Interfaces (including modports)</li>
-<li><code>always_ff</code>, <code>always_comb</code>, <code>always_latch</code></li>
+<li><code>always_ff</code>, <code>always_comb</code></li>
 <li><code>logic</code>, <code>enum</code>, <code>struct</code>, <code>union</code> (synthesizable forms)</li>
 <li>Parameters with complex types; advanced <code>generate</code> (<code>if</code>, <code>for</code>, <code>case</code>)</li>
 <li>Casting and type conversions (synthesizable)</li>
@@ -345,9 +363,9 @@ blocks) synthesize correctly via the <code>GEM_ASSERT</code> mapping above.</p>
 <p><strong>Testbench-only constructs are dropped.</strong> Synthesis discards <code>#delay</code> timing
 controls and most <code>initial</code> blocks (other than register initialization) without a
 warning.</p>
-<p><strong>Latches are not supported.</strong> Jacquard’s GPU emulator core is synchronous
-only — see <code>docs/synthesis-flow.md</code> for the latch constraint. A latch inferred
-from RTL causes a synthesis or AIG-load error.</p>
+<p><strong>Latches are not supported</strong>, and neither are flops with an asynchronous reset to a value
+that can change. Synthesis stops and lists each one with its source line.
+To gate a clock, use an enable in the flop’s block, or a <code>CKLNQD</code> cell.</p>
 <hr>
 <h2 id="qor-note"><a class="header" href="#qor-note">QoR note</a></h2>
 <p>YoWASP Yosys produces <strong>functional-grade QoR</strong> — correct results but not

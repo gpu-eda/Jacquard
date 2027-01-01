@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-7968c620.js";
+            window.path_to_searchindex_js = "../searchindex-f98bd265.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-673e4a50.js"></script>
+        <script src="../toc-01e41daa.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -366,7 +366,7 @@ rather than implementing a Verilog front end itself. Verilog-2005 (assign,
 case/if chains, parameterized modules and <code>generate</code>, inferred memories) is
 supported through Yosys’s built-in reader. Through <code>read_slang</code>, the
 SystemVerilog-2017 surface is substantially broader: packages, interfaces
-(including modports), <code>always_ff</code>/<code>always_comb</code>/<code>always_latch</code>,
+(including modports), <code>always_ff</code>/<code>always_comb</code>,
 <code>logic</code>/<code>enum</code>/<code>struct</code>/<code>union</code>, and advanced <code>generate</code>. Full subset table
 and known gaps: <a href="../accepted-rtl.html">the accepted RTL surface</a>.</p>
 <p>Three project-specific techmaps run on top of standard synthesis, defined in
@@ -383,8 +383,9 @@ path runs by hand.</li>
 </ul>
 <p>Testbench-only constructs (<code>#delay</code>, most <code>initial</code> blocks) have no synthesizable
 meaning and are dropped during elaboration. <code>$finish</code> and <code>$stop</code> are errors.
-Latches aren’t supported: the emulator core is synchronous only, and a latch
-inferred from RTL is a synthesis or AIG-load error.</p>
+Latches aren’t supported: the emulator core is synchronous only. Yosys would build one from a flop
+with an asynchronous set and reset, whose new value can be a step late, so the script stops on
+any latch and <code>yosys_error</code> lists them by name and source line.</p>
 <h2 id="rtl-source-provenance"><a class="header" href="#rtl-source-provenance">RTL-source provenance</a></h2>
 <p>The on-ramp maps to aigpdk cells via <strong><code>abc_new</code></strong>, abc9’s AIGER/XAIGER path,
 rather than the classic <code>abc -liberty</code> flow. XAIGER round-trips the design
