@@ -3444,11 +3444,17 @@ impl AIG {
                         "EN" => ap_en_iv = pin_iv,
                         "A" => ap_a_iv = pin_iv,
                         "CLK" => {
-                            // Try to trace clock, but if it's tied to 1, use constant
-                            if let Ok(clken) =
-                                aig.trace_clock_pin(netlistdb, pinid, false, false, cell_descriptor)
-                            {
-                                ap_clken_iv = clken;
+                            // Without a clock it's tied to 1, and checked in every step.
+                            if pin_iv != 1 {
+                                if let Ok(clken) = aig.trace_clock_pin(
+                                    netlistdb,
+                                    pinid,
+                                    false,
+                                    false,
+                                    cell_descriptor,
+                                ) {
+                                    ap_clken_iv = clken;
+                                }
                             }
                         }
                         _ => {}

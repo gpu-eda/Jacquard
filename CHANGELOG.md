@@ -93,6 +93,13 @@ the public contracts in `docs/release-process.md` follow stricter rules).
   Results could be wrong, with no warning. Rerun anything that used a VCD like that.
 - **Late outputs on the GPU backends.** An output port wired straight to a memory's read data, or to the input of a flop on
   another clock, was wrong: it changed only when that memory or flop did. (#342)
+- **RTL with memories, `assert` or `$display` now synthesizes.** The built-in synthesis stopped with an internal Yosys
+  error. A memory with an asynchronous read becomes flops, up to 4,096 words. `$display` still prints the cell's number
+  instead of its text.
+- **Registers and memories in RTL start with their initial values.** They started at 0.
+- **Assertions on a falling clock edge, or without a clock, are checked.** So is `$display` on a falling edge. They were
+  checked on the wrong edge, or never. Synthesize again any netlist that was made with `aigpdk/gem_formal.v`.
+- **Several built-in syntheses can run at once.** They shared temporary files, so some failed.
 - **`sim` drove only one of several inputs that share a code in the VCD.** Writers can give ports one code when
   they carry the same signal.
 - **`sim --inputs-at-edge old` replays recordings whose inputs change with the clock.** `sim` takes an
