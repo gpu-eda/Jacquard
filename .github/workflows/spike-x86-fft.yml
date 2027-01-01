@@ -1,0 +1,51 @@
+# Spike, never for main: why is FFT slow on x86-64?
+name: Spike x86 FFT
+on:
+  push:
+    branches: [spike/x86-fft]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+      - uses: ./.github/actions/init-submodules
+        with:
+          submodules: vendor/eda-infra-rs
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup-sccache
+      - run: sudo apt-get update -q && sudo apt-get install -yq clang libclang-dev
+      - run: cargo build -r --bin jacquard
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jacquard-spike
+          path: target/release/jacquard
+          retention-days: 7
+  time:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: jacquard-spike
+      - uses: actions/download-artifact@v8
+        with:
+          name: benchmark-inputs
+          path: inputs
+          run-id: 53083920108
+          github-token: ${{ github.token }}
+      - run: |
+          chmod +x jacquard
+          lscpu | grep -E "Model name|L1|L2|L3"
+          bash benchmarks/ci/spike/variants.sh ./jacquard inputs/fft 3 10000

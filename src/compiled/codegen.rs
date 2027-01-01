@@ -160,6 +160,7 @@ fn emit(program: &Program, index: usize, ctx: &mut Context, scratch: &mut Functi
         swaps: HashMap::new(),
     };
     let flags = Emitter::FLAGS;
+    let (always, branchless) = (spike("JQ_ALWAYS"), spike("JQ_NOBRANCH"));
     for &(pin, x, y) in &chunk.gates {
         let value = e.gate(x, y);
         e.values.insert(pin, value);
@@ -175,7 +176,7 @@ fn emit(program: &Program, index: usize, ctx: &mut Context, scratch: &mut Functi
         let mut changed: Option<Value> = None;
         for pin in &group.pins {
             let (value, at) = (e.values[pin], offset(program.slot_of[*pin]));
-            if !group.wakes.is_empty() {
+            if !group.wakes.is_empty() && !always {
                 let old = e.b.ins().load(types::I64, flags, state, at);
                 let diff = e.b.ins().bxor(old, value);
                 changed = Some(match changed {
@@ -186,6 +187,16 @@ fn emit(program: &Program, index: usize, ctx: &mut Context, scratch: &mut Functi
             e.b.ins().store(flags, value, state, at);
         }
         let Some(changed) = changed else { continue };
+        if branchless {
+            let any = e.b.ins().icmp_imm(IntCC::NotEqual, changed, 0);
+            for &user in &group.wakes {
+                let at = i32::try_from(user).expect("under 2^31 wake flags");
+                let old = e.b.ins().load(types::I8, flags, wake, at);
+                let new = e.b.ins().bor(old, any);
+                e.b.ins().store(flags, new, wake, at);
+            }
+            continue;
+        }
         let (hit, done) = (e.b.create_block(), e.b.create_block());
         let any = e.b.ins().icmp_imm(IntCC::NotEqual, changed, 0);
         e.b.ins().brif(any, hit, &[], done, &[]);
@@ -203,11 +214,17 @@ fn emit(program: &Program, index: usize, ctx: &mut Context, scratch: &mut Functi
     e.b.finalize();
 }
 
+/// Spike: whether an experiment is on.
+pub fn spike(name: &str) -> bool {
+    std::env::var_os(name).is_some()
+}
+
 fn host_isa() -> OwnedTargetIsa {
     let mut flags = settings::builder();
     // Straight-line code gains nothing from the optimiser: the spike's chunks ran
     // faster without it.
-    for (name, value) in [("opt_level", "none"), ("enable_verifier", "false")] {
+    let opt = if spike("JQ_OPT") { "speed" } else { "none" };
+    for (name, value) in [("opt_level", opt), ("enable_verifier", "false")] {
         flags.set(name, value).expect("a known Cranelift setting");
     }
     cranelift_native::builder()

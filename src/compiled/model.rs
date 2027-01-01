@@ -440,6 +440,9 @@ impl Model {
     }
 
     fn run_chunks(&mut self) {
+        if *ALWAYS {
+            self.wake.fill(u64::MAX);
+        }
         let state = self.state.as_mut_ptr();
         let next = self.next.as_mut_ptr();
         let functions = self.code.functions();
@@ -706,6 +709,8 @@ fn write_words(
         }
     }
 }
+
+static ALWAYS: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| codegen::spike("JQ_ALWAYS"));
 
 /// Change a slot, and wake its users if that makes a difference.
 fn set_slot(plan: &Plan, state: &mut [u64], wake: &mut [u64], slot: u32, signal: u64) {

@@ -13,7 +13,8 @@ use std::ops::Range;
 /// What it costs to run a chunk at all, in gates.
 const OVERHEAD: u64 = 200;
 /// The largest chunk to make. Compiling takes longer than in proportion to size.
-const MAX_GATES: u64 = 6000;
+static MAX_GATES: std::sync::LazyLock<u64> =
+    std::sync::LazyLock::new(|| std::env::var("JQ_MAXG").map_or(6000, |v| v.parse().unwrap()));
 /// Merge only chunks that run in at least one step out of this many. Quiet chunks
 /// have little to save, and may have run together only at power-up.
 const BUSY: u64 = 4;
@@ -191,7 +192,7 @@ fn merge_busy(counts: &[Count], step: u64) -> Merge {
         let merged = either * (OVERHEAD + all_gates);
         let busy = runs.min(own_runs) * BUSY >= step;
         match groups.last_mut() {
-            Some(group) if busy && all_gates <= MAX_GATES && merged < apart => {
+            Some(group) if busy && all_gates <= *MAX_GATES && merged < apart => {
                 group.end = c + 1;
                 saved += apart - merged;
                 (gates, runs) = (all_gates, either);
@@ -379,7 +380,7 @@ mod tests {
     #[test]
     fn limits_the_size() {
         let groups = groups(100, |_, _| true);
-        assert!(groups.iter().all(|g| g.len() as u64 * 200 <= MAX_GATES));
+        assert!(groups.iter().all(|g| g.len() as u64 * 200 <= *MAX_GATES));
         assert_eq!(groups.len(), 4);
     }
 }
