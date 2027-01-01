@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-faa397fc.js";
+            window.path_to_searchindex_js = "../searchindex-1e578b08.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-6a668afe.js"></script>
+        <script src="../toc-01e41daa.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -386,8 +386,50 @@ recorded reason why not.</p>
 <li>Go back to one thread if several are slower, as they are on a busy machine.</li>
 <li><code>sim</code> first. In <code>cosim</code> the peripheral models need every edge’s outputs, so measure that separately.</li>
 </ul>
+<p><strong>Built for <code>sim</code>:</strong> the move and the threaded step. The outputs, X and reports are the same on one to four threads, for
+the designs in <code>sim_backend_check.sh</code>, <code>fft</code> and Rocket running Dhrystone. Still to do: <code>cosim</code>. The implementation differs from the decision in these places:</p>
+<ul>
+<li><strong>The calling thread runs the value check, not the flop’s owner.</strong> The check also needs the enables of the flops where a path
+starts, and the ticks of divided clocks. The owner may not have either. The calling thread has the joined
+state of every step, so it runs the same code as with one thread, in the same order. A run with many failing flops therefore
+spends that time on one thread.</li>
+<li><strong>A thread waits only for threads whose state it reads, or that read its own.</strong> The others can’t affect it.</li>
+<li><strong>The time on one thread is an estimate.</strong> The design is divided instead of merged, so the merged speed is never measured.
+It’s taken as the time before, less the share of work that merging would save.</li>
+<li><strong>A run that won’t last long enough isn’t divided.</strong> The estimate is 10 µs for each gate. The benchmark recordings of <code>fft</code> and
+Dhrystone are too short by that measure.</li>
+</ul>
+<p><strong>Measured</strong> on an idle M2, which has four performance cores, in µs per clock cycle. Jacquard’s figures on two and four threads are
+after the division:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Design</th><th style="text-align: right">1 thread</th><th style="text-align: right">2 threads</th><th style="text-align: right">4 threads</th><th style="text-align: right">Verilator, 1 thread</th><th style="text-align: right">Verilator, 4 threads</th></tr>
+</thead>
+<tbody>
+<tr><td><code>fft</code></td><td style="text-align: right">32</td><td style="text-align: right">16</td><td style="text-align: right">5.1</td><td style="text-align: right">34</td><td style="text-align: right">14</td></tr>
+<tr><td>Rocket, Dhrystone</td><td style="text-align: right">68</td><td style="text-align: right">32</td><td style="text-align: right">28</td><td style="text-align: right">101</td><td style="text-align: right">33</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li>Dividing took 0.3 s for <code>fft</code> and 3.5 s for Rocket on four threads, which is 6 and 10 µs for each gate. So the estimate of 10 is about right.
+Nearly all of it is the partitioner. It could run beside the simulation instead of stopping it.</li>
+<li>The whole run of 150,000 cycles of <code>fft</code> is 4.3 times faster with <code>--threads 4</code>.</li>
+<li>Rocket saves 40 µs per cycle on four threads, so it takes about 87,000 cycles to repay the division. The recording has 50,000, and with a forced
+division the whole run is slower: 97 µs per cycle. With plain <code>--threads 4</code> it stays on one thread and loses nothing. Idle Rocket does the same.</li>
+</ul>
+<p><strong>Rocket running Dhrystone divides unevenly.</strong> On four threads, divided after 6,061 edges, the parts evaluate for 18, 10, 20
+and 3 µs of each step on a busy M4 Pro. Two things are missing from their weights:</p>
+<ul>
+<li>The counts come from the start of the run, and the program then does something else. One part had 24% of the gates that ran
+before the division, and has 7% after it. Divided after 25,000 edges, the parts take 14 to 17 µs.</li>
+<li>Only gates count. The slowest part also evaluates 63 RAMs in each step, which seem to take about 0.1 µs each.</li>
+</ul>
+<p>With a good division the slowest part takes 18 µs instead of 21, so the gain is limited. Counting RAMs is the smaller change. Dividing
+later, or again, needs a rule for when.</p>
 <p><strong>Exit:</strong> <code>fft</code> faster than four-thread Verilator; Rocket and the C64 no slower than on one thread; the same outputs and reports
-for any number of threads.</p>
+for any number of threads. <code>sim</code> meets this for <code>fft</code> and Rocket. The C64 runs in <code>cosim</code>, which doesn’t have threads yet.</p>
 <h3 id="later"><a class="header" href="#later">Later</a></h3>
 <ul>
 <li><strong>Fault simulation.</strong> 128 to 512 faulty copies per word already work in the spike. The CPU beat both

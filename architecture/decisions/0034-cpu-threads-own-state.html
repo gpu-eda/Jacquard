@@ -36,10 +36,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-faa397fc.js";
+            window.path_to_searchindex_js = "../../searchindex-1e578b08.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-6a668afe.js"></script>
+        <script src="../../toc-01e41daa.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -270,6 +270,8 @@ before it applies the report’s size limit. Otherwise the limit would keep diff
 <li><strong>Run the value check from the owner’s state.</strong> It reads the flops behind the failing path before and after the edge.
 The model holds them all, because it evaluates that logic.</li>
 </ul>
+<p><strong>Note, 2027-01-01:</strong> the caller checks setup and hold for all flops, not their owners. The check also needs the enables of the flops behind a path, and
+the ticks of divided clocks, which the owner may not hold. So that work doesn’t speed up with threads. If it becomes a problem, divide it then.</p>
 <h2 id="consequences"><a class="header" href="#consequences">Consequences</a></h2>
 <ul>
 <li>Busy designs can beat four-thread Verilator. Quiet ones, such as the C64 at 0.7 µs per edge, are expected to gain

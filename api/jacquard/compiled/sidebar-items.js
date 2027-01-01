@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"mod":["codegen","lanes","merge","model","plan"]};
+window.SIDEBAR_ITEMS = {"mod":["codegen","lanes","merge","model","plan","threads"]};

@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-faa397fc.js";
+            window.path_to_searchindex_js = "searchindex-1e578b08.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-6a668afe.js"></script>
+        <script src="toc-01e41daa.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -602,7 +602,8 @@ argument, <code>1</code>, is <code>NUM_BLOCKS</code> — always <code>1</code> f
 your GPU’s SM/CU count.</p>
 <p><strong>No GPU?</strong> Build without a GPU feature (<code>cargo build -r --bin jacquard</code>) and replace the <code>1</code> with
 <code>--backend cpu</code>. This compiles the design to machine code and runs it on one CPU thread. It’s often
-the faster choice for a small or mostly idle design.</p>
+the faster choice for a small or mostly idle design. For a long run of a busy design, <code>--threads 4</code> lets <code>sim</code> use
+up to four threads where they help.</p>
 <hr>
 <h2 id="tier-2--a-reactive-testbench-cosim"><a class="header" href="#tier-2--a-reactive-testbench-cosim">Tier 2 — A reactive testbench (<code>cosim</code>)</a></h2>
 <p><code>jacquard sim</code> drives the design from a <em>fixed</em> input waveform. Real testbenches
@@ -6576,9 +6577,18 @@ flop that fails and for each value that decides whether a report holds, and for 
 model compares the words that were woken with their old values. A failing flop that changed is reported, in state
 order. The reports’ code is shared with the GPU backends. <code>cosim</code> reports no violations on any backend.</p>
 </li>
+<li>
+<p><strong>Threads.</strong> <code>sim --threads N</code> can divide the design between two steps, when busy chunks are due to merge
+(<a href="#decision-0034--cpu-threads-each-own-part-of-the-state">Decision 0034</a>). <code>divide.rs</code> gives each flop, RAM and output to one part, by the
+counts of what ran, and moves the state to a model for each part. A part has a copy of the logic that it needs, and publishes
+its flops that others read. In <code>threads.rs</code> each thread runs a batch of steps and records its outputs. The calling thread
+joins the records in step order, and handles assertions, <code>$display</code> and timing reports as with one thread. It divides
+only if a step has 1 µs of work for each thread and the run is long enough to repay the time to divide. After five slow
+batches in a row, the design goes back to one model.</p>
+</li>
 </ul>
-<p>It runs on one thread. Tests compare it with a plain AIG
-interpreter on random designs, with and without X, and CI compares its VCDs and timing reports with each GPU backend’s. <a href="#backends">Cosim runtime</a> covers its
+<p><code>cosim</code> runs on one thread, and so does <code>sim</code> by default. Tests compare the backend with a plain AIG
+interpreter on random designs, with and without X, and divided at several points of a run. CI compares one to four threads, and its VCDs and timing reports with each GPU backend’s. <a href="#backends">Cosim runtime</a> covers its
 part in cosim. A flop whose data
 input is constant 1 reads 1 after its first enabled edge, and X before it with <code>--xprop</code>. The GPU script holds it
 at a known 0.</p>
@@ -7856,6 +7866,7 @@ retired as the records are reframed to the immutable model.</em></p>
 <tr><td><a href="#decision-0037--clocks-come-from-the-design-and-its-sdc">0037</a></td><td>Clocks come from the design and its SDC</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0038--one-meaning-for-each-timing-option">0038</a></td><td>One meaning for each timing option</td><td>Accepted</td></tr>
 <tr><td><a href="#decision-0039--published-benchmarks-come-from-a-weekly-run">0039</a></td><td>Published benchmarks come from a weekly run</td><td>Accepted</td></tr>
+<tr><td><a href="#decision-0040--a-given-liberty-file-comes-before-the-built-in-cell-data">0040</a></td><td>A given Liberty file comes before the built-in cell data</td><td>Accepted</td></tr>
 </tbody>
 </table>
 </div>
@@ -12589,6 +12600,8 @@ before it applies the report’s size limit. Otherwise the limit would keep diff
 <li><strong>Run the value check from the owner’s state.</strong> It reads the flops behind the failing path before and after the edge.
 The model holds them all, because it evaluates that logic.</li>
 </ul>
+<p><strong>Note, 2027-01-01:</strong> the caller checks setup and hold for all flops, not their owners. The check also needs the enables of the flops behind a path, and
+the ticks of divided clocks, which the owner may not hold. So that work doesn’t speed up with threads. If it becomes a problem, divide it then.</p>
 <h2 id="consequences-31"><a class="header" href="#consequences-31">Consequences</a></h2>
 <ul>
 <li>Busy designs can beat four-thread Verilator. Quiet ones, such as the C64 at 0.7 µs per edge, are expected to gain
@@ -12897,9 +12910,45 @@ compare with. The issue closes when the list is empty.</li>
 <li><strong>Measure by hand.</strong> That’s how the older figures were made. They go out of date, and nobody can tell from which build they came.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="decision-0040--a-given-liberty-file-comes-before-the-built-in-cell-data"><a class="header" href="#decision-0040--a-given-liberty-file-comes-before-the-built-in-cell-data">Decision 0040 — A given Liberty file comes before the built-in cell data</a></h1>
+<p><strong>Status:</strong> Accepted</p>
+<p><strong>Current architecture:</strong> <a href="#timing-correctness">Timing correctness</a>.</p>
+<p><strong>Relates to:</strong> <a href="#decision-0019--cell-model-ir-a-complete-per-cell-type-library-descriptor">Decision 0019</a> D5 (timing in the cell descriptor), whose order this changes, and
+<a href="#decision-0038--one-meaning-for-each-timing-option">Decision 0038</a> (an option that can’t do what it says is an error).</p>
+<h2 id="context-37"><a class="header" href="#context-37">Context</a></h2>
+<p>Jacquard has descriptors built in for several cell libraries, SKY130 among them, and picks one from the names of the design’s cells. A descriptor has the
+library’s delays and checks. Decision 0019 puts it before <code>--liberty</code>, which then only counts for libraries without one.</p>
+<p>So <code>--liberty slow.lib</code> on a SKY130 design gives the delays of the descriptor’s default corner. On <code>inv_chain_pnr</code>, <code>dump-paths</code> printed the same with two
+different Liberty files, with a path that doesn’t exist, and with no <code>--liberty</code>. A warning now says so, but the option still has no effect, unless <code>--sdf</code>
+needs it for the conversion.</p>
+<h2 id="decision-36"><a class="header" href="#decision-36">Decision</a></h2>
+<p><strong>If <code>--liberty</code> is given, its timing comes before the descriptor’s.</strong></p>
+<ul>
+<li><strong>Only timing changes.</strong> The descriptor still says what each cell does.</li>
+<li><strong>A cell that the file lacks</strong> takes its timing from the descriptor, with a warning that counts and names such cells. RAMs and IO cells often
+come in files of their own.</li>
+<li><strong>The same order applies with a timing file.</strong> Cells without delays in <code>--timing-ir</code> or <code>--sdf</code> take them from <code>--liberty</code>, then from the
+descriptor.</li>
+<li><strong>A file that can’t be read is an error,</strong> also when a descriptor exists.</li>
+<li><strong><code>--corner</code> with only <code>--liberty</code> is an error,</strong> as it is now for libraries without a descriptor. A Liberty file is for one corner. With a timing file,
+it picks that file’s corner. Cells that come from the descriptor then use its corner of the same name, or its default.</li>
+</ul>
+<h2 id="consequences-37"><a class="header" href="#consequences-37">Consequences</a></h2>
+<ul>
+<li>Runs that pass <code>--liberty</code> for such a library get other numbers. They asked for them, but the changelog has to say so.</li>
+<li>A run can take delays from two libraries, possibly at different corners. The warning is the only sign of that.</li>
+<li>The Liberty file is read at each run, which the descriptor avoids. Only runs that pass one pay for it.</li>
+</ul>
+<h2 id="options-considered-2"><a class="header" href="#options-considered-2">Options considered</a></h2>
+<ul>
+<li><strong>Make it an error when a descriptor exists.</strong> It’s honest, but then a corner that the descriptor lacks needs a descriptor of its own.</li>
+<li><strong>Keep the order, with the warning.</strong> The user still can’t get what they asked for.</li>
+<li><strong>Use 0 ps for cells that the file lacks.</strong> That hides real delay, where the descriptor has a better answer.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="decision-0003--opentimer-as-in-process-reference-sta"><a class="header" href="#decision-0003--opentimer-as-in-process-reference-sta">Decision 0003 — OpenTimer as in-process reference STA</a></h1>
 <p><strong>Status:</strong> Superseded (2026-05-01). Spike (<code>../spikes/opentimer-sky130.md</code>) failed Q2 — OpenTimer’s input pipeline cannot handle real OpenROAD-flow <code>.v</code>/<code>.spef</code> for SKY130 designs with bus ports. Fallback is OpenSTA subprocess validation only (Decision 0001); a future ADR may revisit libreda-sta or an in-house walker if an in-process reference is wanted later.</p>
-<h2 id="context-37"><a class="header" href="#context-37">Context</a></h2>
+<h2 id="context-38"><a class="header" href="#context-38">Context</a></h2>
 <p>Jacquard needs an in-process reference STA path to:</p>
 <ul>
 <li>Validate SDF-derived timing against an independent computation at load time and on demand (requirement R2 in <code>timing-correctness.md</code>).</li>
@@ -12913,7 +12962,7 @@ compare with. The issue closes when the list is empty.</li>
 <li><strong>Tatum</strong> (MIT, C++). Analysis engine only; does not parse Liberty/SDF/Verilog. Using Tatum would require supplying our own parsers, so it does not solve the problem directly.</li>
 <li><strong>In-house Rust walker.</strong> Author-shared blind spots with Jacquard’s main pipeline reduce the independence benefit.</li>
 </ul>
-<h2 id="decision-36"><a class="header" href="#decision-36">Decision</a></h2>
+<h2 id="decision-37"><a class="header" href="#decision-37">Decision</a></h2>
 <p><strong>Subject to the spike’s success</strong>, OpenTimer becomes Jacquard’s in-process reference STA, integrated via C++ FFI (<code>bindgen</code> or equivalent).</p>
 <ul>
 <li>Linked directly; MIT licence satisfies <code>project-scope.md</code>.</li>
@@ -12921,7 +12970,7 @@ compare with. The issue closes when the list is empty.</li>
 <li>Emits timing IR (per Decision 0002) so its output is directly diffable against Jacquard’s SDF-derived IR.</li>
 </ul>
 <p>Spike criteria in <code>../spikes/opentimer-sky130.md</code>. On spike failure, fallback is to drop the in-process reference entirely and rely on OpenSTA subprocess validation (Decision 0001). This weakens per-PR feedback on timing correctness but is not fatal.</p>
-<h2 id="consequences-37"><a class="header" href="#consequences-37">Consequences</a></h2>
+<h2 id="consequences-38"><a class="header" href="#consequences-38">Consequences</a></h2>
 <ul>
 <li>C++ FFI dependency; <code>bindgen</code>-generated bindings; build complexity rises modestly.</li>
 <li>Direct linking preserves permissive licensing (MIT).</li>
@@ -13095,7 +13144,7 @@ it’s the surrounding ecosystem that doesn’t.</p>
 <p>Q3 (cross-check vs OpenSTA) and Q4 (correlation with Jacquard’s
 <code>timing-analysis</code>) both depend on OpenTimer producing arrivals. With Q2
 unable to produce a single path, they’re moot for this spike.</p>
-<h3 id="decision-37"><a class="header" href="#decision-37">Decision</a></h3>
+<h3 id="decision-38"><a class="header" href="#decision-38">Decision</a></h3>
 <p><strong>Decision 0003 → Superseded.</strong> Per the spike’s decision matrix
 (“Fail on any → Decision 0003 → Superseded. Fall back to OpenSTA-subprocess-only
 validation”), the right move is to retire the in-process-OpenTimer plan
@@ -16965,8 +17014,50 @@ recorded reason why not.</p>
 <li>Go back to one thread if several are slower, as they are on a busy machine.</li>
 <li><code>sim</code> first. In <code>cosim</code> the peripheral models need every edge’s outputs, so measure that separately.</li>
 </ul>
+<p><strong>Built for <code>sim</code>:</strong> the move and the threaded step. The outputs, X and reports are the same on one to four threads, for
+the designs in <code>sim_backend_check.sh</code>, <code>fft</code> and Rocket running Dhrystone. Still to do: <code>cosim</code>. The implementation differs from the decision in these places:</p>
+<ul>
+<li><strong>The calling thread runs the value check, not the flop’s owner.</strong> The check also needs the enables of the flops where a path
+starts, and the ticks of divided clocks. The owner may not have either. The calling thread has the joined
+state of every step, so it runs the same code as with one thread, in the same order. A run with many failing flops therefore
+spends that time on one thread.</li>
+<li><strong>A thread waits only for threads whose state it reads, or that read its own.</strong> The others can’t affect it.</li>
+<li><strong>The time on one thread is an estimate.</strong> The design is divided instead of merged, so the merged speed is never measured.
+It’s taken as the time before, less the share of work that merging would save.</li>
+<li><strong>A run that won’t last long enough isn’t divided.</strong> The estimate is 10 µs for each gate. The benchmark recordings of <code>fft</code> and
+Dhrystone are too short by that measure.</li>
+</ul>
+<p><strong>Measured</strong> on an idle M2, which has four performance cores, in µs per clock cycle. Jacquard’s figures on two and four threads are
+after the division:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Design</th><th style="text-align: right">1 thread</th><th style="text-align: right">2 threads</th><th style="text-align: right">4 threads</th><th style="text-align: right">Verilator, 1 thread</th><th style="text-align: right">Verilator, 4 threads</th></tr>
+</thead>
+<tbody>
+<tr><td><code>fft</code></td><td style="text-align: right">32</td><td style="text-align: right">16</td><td style="text-align: right">5.1</td><td style="text-align: right">34</td><td style="text-align: right">14</td></tr>
+<tr><td>Rocket, Dhrystone</td><td style="text-align: right">68</td><td style="text-align: right">32</td><td style="text-align: right">28</td><td style="text-align: right">101</td><td style="text-align: right">33</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li>Dividing took 0.3 s for <code>fft</code> and 3.5 s for Rocket on four threads, which is 6 and 10 µs for each gate. So the estimate of 10 is about right.
+Nearly all of it is the partitioner. It could run beside the simulation instead of stopping it.</li>
+<li>The whole run of 150,000 cycles of <code>fft</code> is 4.3 times faster with <code>--threads 4</code>.</li>
+<li>Rocket saves 40 µs per cycle on four threads, so it takes about 87,000 cycles to repay the division. The recording has 50,000, and with a forced
+division the whole run is slower: 97 µs per cycle. With plain <code>--threads 4</code> it stays on one thread and loses nothing. Idle Rocket does the same.</li>
+</ul>
+<p><strong>Rocket running Dhrystone divides unevenly.</strong> On four threads, divided after 6,061 edges, the parts evaluate for 18, 10, 20
+and 3 µs of each step on a busy M4 Pro. Two things are missing from their weights:</p>
+<ul>
+<li>The counts come from the start of the run, and the program then does something else. One part had 24% of the gates that ran
+before the division, and has 7% after it. Divided after 25,000 edges, the parts take 14 to 17 µs.</li>
+<li>Only gates count. The slowest part also evaluates 63 RAMs in each step, which seem to take about 0.1 µs each.</li>
+</ul>
+<p>With a good division the slowest part takes 18 µs instead of 21, so the gain is limited. Counting RAMs is the smaller change. Dividing
+later, or again, needs a rule for when.</p>
 <p><strong>Exit:</strong> <code>fft</code> faster than four-thread Verilator; Rocket and the C64 no slower than on one thread; the same outputs and reports
-for any number of threads.</p>
+for any number of threads. <code>sim</code> meets this for <code>fft</code> and Rocket. The C64 runs in <code>cosim</code>, which doesn’t have threads yet.</p>
 <h3 id="later"><a class="header" href="#later">Later</a></h3>
 <ul>
 <li><strong>Fault simulation.</strong> 128 to 512 faulty copies per word already work in the spike. The CPU beat both

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["merge"],"struct":["Profile"]};
+window.SIDEBAR_ITEMS = {"fn":["merge"],"struct":["Merge","PartProfile","Profile"]};

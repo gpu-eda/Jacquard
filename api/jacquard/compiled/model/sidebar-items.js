@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["Model"]};
+window.SIDEBAR_ITEMS = {"struct":["DesignState","Model"]};

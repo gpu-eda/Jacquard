@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-faa397fc.js";
+            window.path_to_searchindex_js = "../searchindex-1e578b08.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-6a668afe.js"></script>
+        <script src="../toc-01e41daa.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -477,9 +477,18 @@ flop that fails and for each value that decides whether a report holds, and for 
 model compares the words that were woken with their old values. A failing flop that changed is reported, in state
 order. The reports’ code is shared with the GPU backends. <code>cosim</code> reports no violations on any backend.</p>
 </li>
+<li>
+<p><strong>Threads.</strong> <code>sim --threads N</code> can divide the design between two steps, when busy chunks are due to merge
+(<a href="decisions/0034-cpu-threads-own-state.html">Decision 0034</a>). <code>divide.rs</code> gives each flop, RAM and output to one part, by the
+counts of what ran, and moves the state to a model for each part. A part has a copy of the logic that it needs, and publishes
+its flops that others read. In <code>threads.rs</code> each thread runs a batch of steps and records its outputs. The calling thread
+joins the records in step order, and handles assertions, <code>$display</code> and timing reports as with one thread. It divides
+only if a step has 1 µs of work for each thread and the run is long enough to repay the time to divide. After five slow
+batches in a row, the design goes back to one model.</p>
+</li>
 </ul>
-<p>It runs on one thread. Tests compare it with a plain AIG
-interpreter on random designs, with and without X, and CI compares its VCDs and timing reports with each GPU backend’s. <a href="cosim-runtime.html#backends">Cosim runtime</a> covers its
+<p><code>cosim</code> runs on one thread, and so does <code>sim</code> by default. Tests compare the backend with a plain AIG
+interpreter on random designs, with and without X, and divided at several points of a run. CI compares one to four threads, and its VCDs and timing reports with each GPU backend’s. <a href="cosim-runtime.html#backends">Cosim runtime</a> covers its
 part in cosim. A flop whose data
 input is constant 1 reads 1 after its first enabled edge, and X before it with <code>--xprop</code>. The GPU script holds it
 at a known 0.</p>
