@@ -102,13 +102,32 @@ pub struct Plan {
     pub watched: Vec<StateWord>,
     /// Slots of the flops and RAM outputs that other models read, up to 64 to a word.
     pub published: Vec<Vec<u32>>,
-    /// Wake flags cover the chunks, then the RAMs, the output words, the watched words
-    /// and the published words.
-    pub ram_wake_base: usize,
-    pub output_wake_base: usize,
-    pub watch_wake_base: usize,
-    pub publish_wake_base: usize,
-    pub num_wakes: usize,
+    pub wakes: WakeLayout,
+}
+
+/// Where the wake flags of each kind of user start. The chunks' come first.
+pub struct WakeLayout {
+    pub rams: usize,
+    pub outputs: usize,
+    pub watched: usize,
+    pub published: usize,
+    /// How many flags there are.
+    pub count: usize,
+}
+
+impl WakeLayout {
+    fn new(chunks: usize, rams: usize, outputs: usize, watched: usize, published: usize) -> Self {
+        // The run loop scans the chunks' flags eight at a time, so the next ones start on
+        // a multiple of eight.
+        let first = chunks.next_multiple_of(8);
+        Self {
+            rams: first,
+            outputs: first + rams,
+            watched: first + rams + outputs,
+            published: first + rams + outputs + watched,
+            count: first + rams + outputs + watched + published,
+        }
+    }
 }
 
 /// Depth-first topological order of the gates that `roots` depend on.
@@ -148,7 +167,7 @@ fn is_constant(flop: &DFF) -> bool {
     flop.d_iv == 0
 }
 
-pub(super) fn ram_inputs(ram: &RAMBlock) -> impl Iterator<Item = usize> + '_ {
+fn ram_inputs(ram: &RAMBlock) -> impl Iterator<Item = usize> + '_ {
     std::iter::once(ram.port_r_en_iv)
         .chain(ram.port_r_addr_iv)
         .chain(ram.port_w_addr_iv)
@@ -194,20 +213,16 @@ impl Users {
     }
 }
 
-/// The run loop scans the chunks' wake flags eight at a time, so the RAMs' flags
-/// start on a multiple of eight.
-fn ram_wake_base(chunks: usize) -> usize {
-    chunks.next_multiple_of(8)
-}
-
 impl Plan {
     /// Move the wake flags after the chunks' to fit a new number of chunks.
-    pub fn set_wake_bases(&mut self, chunks: usize) {
-        self.ram_wake_base = ram_wake_base(chunks);
-        self.output_wake_base = self.ram_wake_base + self.rams.len();
-        self.watch_wake_base = self.output_wake_base + self.outputs.len();
-        self.publish_wake_base = self.watch_wake_base + self.watched.len();
-        self.num_wakes = self.publish_wake_base + self.published.len();
+    pub fn move_wakes(&mut self, chunks: usize) {
+        self.wakes = WakeLayout::new(
+            chunks,
+            self.rams.len(),
+            self.outputs.len(),
+            self.watched.len(),
+            self.published.len(),
+        );
     }
 
     /// Plan the logic behind the script's outputs, the flops and the RAMs.
@@ -313,9 +328,26 @@ impl Plan {
         }
         assert_eq!(at, flops.len(), "every flop belongs to a chunk");
 
+        let output_words: Vec<&[(usize, u32)]> =
+            outputs.chunk_by(|a, b| a.1 >> 5 == b.1 >> 5).collect();
+        let places = script.input_map.iter();
+        let mut watched: Vec<(usize, u32)> = places
+            .filter(|(&pin, _)| {
+                matches!(aig.drivers[pin], DriverType::DFF(_) | DriverType::SRAM(_))
+            })
+            .map(|(&pin, &pos)| (pin << 1, pos))
+            .collect();
+        watched.sort_unstable_by_key(|&(_, pos)| pos);
+        let watched_words: Vec<&[(usize, u32)]> =
+            watched.chunk_by(|a, b| a.1 >> 5 == b.1 >> 5).collect();
+        let wakes = WakeLayout::new(
+            chunks.len(),
+            aig.srams.len(),
+            output_words.len(),
+            watched_words.len(),
+            published.len(),
+        );
         // Who has to run again when a pin changes.
-        let ram_wake_base = ram_wake_base(chunks.len());
-        let output_wake_base = ram_wake_base + aig.srams.len();
         let mut pairs: Vec<(u32, u32)> = Vec::with_capacity(num_gates * 2);
         // Pins read by something other than a chunk, which therefore need a slot.
         let mut shared = vec![false; num_pins];
@@ -346,37 +378,23 @@ impl Plan {
         }
         for (r, ram) in aig.srams.values().enumerate() {
             for iv in ram_inputs(ram) {
-                pairs.push(((iv >> 1) as u32, (ram_wake_base + r) as u32));
+                pairs.push(((iv >> 1) as u32, (wakes.rams + r) as u32));
                 shared[iv >> 1] = true;
             }
         }
-        let output_words: Vec<&[(usize, u32)]> =
-            outputs.chunk_by(|a, b| a.1 >> 5 == b.1 >> 5).collect();
         for (w, bits) in output_words.iter().enumerate() {
             for &(iv, _) in *bits {
-                pairs.push(((iv >> 1) as u32, (output_wake_base + w) as u32));
+                pairs.push(((iv >> 1) as u32, (wakes.outputs + w) as u32));
                 shared[iv >> 1] = true;
             }
         }
         for &iv in &domain_ivs {
             shared[iv >> 1] = true;
         }
-        let places = script.input_map.iter();
-        let mut watched: Vec<(usize, u32)> = places
-            .filter(|(&pin, _)| {
-                matches!(aig.drivers[pin], DriverType::DFF(_) | DriverType::SRAM(_))
-            })
-            .map(|(&pin, &pos)| (pin << 1, pos))
-            .collect();
-        watched.sort_unstable_by_key(|&(_, pos)| pos);
-        let watched_words: Vec<&[(usize, u32)]> =
-            watched.chunk_by(|a, b| a.1 >> 5 == b.1 >> 5).collect();
-        let watch_wake_base = output_wake_base + output_words.len();
         for (w, bits) in watched_words.iter().enumerate() {
-            let user = (watch_wake_base + w) as u32;
+            let user = (wakes.watched + w) as u32;
             pairs.extend(bits.iter().map(|&(iv, _)| ((iv >> 1) as u32, user)));
         }
-        let publish_wake_base = watch_wake_base + watched_words.len();
         for (w, pins) in published.iter().enumerate() {
             assert!(pins.len() <= 64);
             for &pin in pins {
@@ -384,7 +402,7 @@ impl Plan {
                     aig.drivers[pin],
                     DriverType::DFF(_) | DriverType::SRAM(_)
                 ));
-                pairs.push((pin as u32, (publish_wake_base + w) as u32));
+                pairs.push((pin as u32, (wakes.published + w) as u32));
             }
         }
         let users = Users::new(&pairs, num_pins);
@@ -462,7 +480,7 @@ impl Plan {
                 read_addr: ram.port_r_addr_iv.map(slot_iv),
                 read_en: slot_iv(ram.port_r_en_iv),
                 read_data: ram.port_r_rd_data.map(|pin| match pin {
-                    0 | usize::MAX => NONE,
+                    0 => NONE,
                     pin => slot_of[pin],
                 }),
                 write_addr: ram.port_w_addr_iv.map(slot_iv),
@@ -490,7 +508,6 @@ impl Plan {
             flop_slots: aig.dffs.values().map(|f| slot_of[f.q]).collect(),
             num_gates,
             domains: domain_ivs.iter().map(|&iv| slot_iv(iv)).collect(),
-            num_wakes: publish_wake_base + published.len(),
             ranges,
             chunk_ranges,
             wake_start,
@@ -500,10 +517,7 @@ impl Plan {
             outputs,
             watched,
             published,
-            ram_wake_base,
-            output_wake_base,
-            watch_wake_base,
-            publish_wake_base,
+            wakes,
         };
         let program = Program {
             chunks,

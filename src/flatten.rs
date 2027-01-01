@@ -10,7 +10,7 @@
     clippy::needless_range_loop
 )]
 
-use crate::aig::{DriverType, EndpointGroup, AIG};
+use crate::aig::{state_pins, DriverType, EndpointGroup, AIG};
 use crate::aigpdk::{AIGPDK_SRAM_ADDR_WIDTH, AIGPDK_SRAM_SIZE};
 use crate::path_timing::PathTiming;
 use crate::pe::{Partition, BOOMERANG_NUM_STAGES};
@@ -1427,11 +1427,9 @@ impl FlattenedScriptV1 {
     /// buffer, after what's already there. Path timing needs one to describe a flop.
     /// Returns the first place, for [`keep_report_bits`](Self::keep_report_bits).
     pub fn place_flops(&mut self, aig: &AIG) -> u32 {
-        let ram_data = aig.srams.values().flat_map(|ram| ram.port_r_rd_data);
-        let connected = ram_data.filter(|&pin| pin != 0);
         let first_flop = self.reg_io_state_size * 32;
         let mut next = first_flop;
-        for pin in aig.dffs.values().map(|f| f.q).chain(connected) {
+        for pin in state_pins(aig.dffs.values(), aig.srams.values()) {
             self.input_map.insert(pin, next);
             next += 1;
         }
