@@ -111,6 +111,44 @@ fn usage_error(message: std::fmt::Arguments) -> ! {
     std::process::exit(1);
 }
 
+/// Stands in for an option that was removed, for one release. Giving the option is an error that
+/// says what to use instead, so that a script doesn't quietly change its meaning.
+#[derive(Debug, Clone)]
+struct Removed;
+
+impl Removed {
+    fn instead(advice: &'static str) -> impl Fn(&str) -> Result<Self, String> + Clone {
+        move |_| Err(format!("this option was removed. {advice}"))
+    }
+}
+
+/// Options of `sim` that were removed after 0.3.0.
+#[allow(dead_code)]
+#[derive(clap::Args, Debug)]
+struct RemovedSimOptions {
+    #[clap(long, hide = true, num_args = 0..=1, default_missing_value = "",
+        value_parser = Removed::instead("`jacquard dump-paths` lists the worst paths"))]
+    enable_timing: Option<Removed>,
+
+    #[clap(long, hide = true, num_args = 0..=1, default_missing_value = "",
+        value_parser = Removed::instead("Use --clock-period"))]
+    timing_clock_period: Option<Removed>,
+
+    #[clap(long, hide = true, num_args = 0..=1, default_missing_value = "",
+        value_parser = Removed::instead("`jacquard dump-paths` lists the worst paths, and \
+            --timing-summary the violations of a run"))]
+    timing_report_violations: Option<Removed>,
+}
+
+/// Options of `dump-paths` that were removed after 0.3.0.
+#[allow(dead_code)]
+#[derive(clap::Args, Debug)]
+struct RemovedDumpPathsOptions {
+    #[clap(long, hide = true, num_args = 0..=1, default_missing_value = "",
+        value_parser = Removed::instead("It had no effect on the paths, so leave it out"))]
+    level_split: Option<Removed>,
+}
+
 /// The timing report options of `sim` and `cosim`.
 #[derive(clap::Args)]
 struct TimingReportArgs {
@@ -298,18 +336,8 @@ struct SimArgs {
     #[clap(long)]
     clock_period: Option<u64>,
 
-    /// Enable timing analysis after simulation.
-    #[clap(long)]
-    enable_timing: bool,
-
-    /// Clock period in picoseconds for the summary of --enable-timing, if it isn't the one
-    /// that --clock-period or the --timing-ir file gives.
-    #[clap(long)]
-    timing_clock_period: Option<u64>,
-
-    /// Report all timing violations (not just summary).
-    #[clap(long)]
-    timing_report_violations: bool,
+    #[clap(flatten)]
+    removed: RemovedSimOptions,
 
     /// Path to Liberty library file for timing data.
     #[clap(long)]
@@ -620,9 +648,8 @@ struct DumpPathsArgs {
     #[clap(long)]
     top_module: Option<String>,
 
-    /// Level split thresholds (must match values used during mapping).
-    #[clap(long, value_delimiter = ',')]
-    level_split: Vec<usize>,
+    #[clap(flatten)]
+    removed: RemovedDumpPathsOptions,
 
     /// Path to Liberty library file for timing data.
     #[clap(long)]
@@ -796,10 +823,7 @@ fn cmd_sim(args: SimArgs) {
         sdf_corner: args.sdf_corner.clone(),
         sdf_debug: args.sdf_debug,
         worst_paths: 0,
-        // Checks that --enable-timing's delays bring with them have its period.
-        clock_period_ps: args
-            .clock_period
-            .or(args.timing_clock_period.filter(|_| args.enable_timing)),
+        clock_period_ps: args.clock_period,
         xprop: args.xprop,
         xprop_undriven_inputs: false,
         liberty: args.liberty.clone(),
@@ -840,11 +864,6 @@ fn cmd_sim(args: SimArgs) {
             );
             std::process::exit(1);
         }
-    }
-    let has_period = design_args.clock_period_ps.is_some() || design.script.path_timing.is_some();
-    if args.enable_timing && !has_period {
-        eprintln!("Error: --enable-timing needs --clock-period <ps>");
-        std::process::exit(1);
     }
 
     // Parse input VCD. These are user-supplied paths and user-authored files, so
@@ -980,9 +999,6 @@ fn cmd_sim(args: SimArgs) {
 
     if on_cpu {
         let states = sim_cpu(&design, input_states, num_cycles, &report_cfg);
-        if args.enable_timing {
-            run_timing_analysis(&mut design.aig, &design.netlistdb, &args, period);
-        }
         write_output(&design.script, &states);
         return;
     }
@@ -1026,12 +1042,6 @@ fn cmd_sim(args: SimArgs) {
                 num_cycles,
             );
         }
-    }
-
-    // Post-simulation timing analysis
-    #[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
-    if args.enable_timing {
-        run_timing_analysis(&mut design.aig, &design.netlistdb, &args, period);
     }
 
     #[cfg(any(feature = "metal", feature = "cuda", feature = "hip"))]
@@ -1849,94 +1859,6 @@ fn sim_hip(
     input_states_uvec[..].to_vec()
 }
 
-fn run_timing_analysis(
-    aig: &mut jacquard::aig::AIG,
-    netlistdb: &netlistdb::NetlistDB,
-    args: &SimArgs,
-    checked_period_ps: u64,
-) {
-    clilog::info!("Running timing analysis...");
-    let timer_timing = clilog::stimer!("timing_analysis");
-
-    // ADR 0019 D5: prefer the cell-model-IR descriptor's L4 timing (corner-
-    // selected via `--corner`, default `default_corner`) over a runtime `.lib`
-    // parse. Descriptor selection mirrors the functional path's C3.2 precedence
-    // (explicit file > bundled name > netlist-prefix auto-match); the same
-    // descriptor that built the AIG also supplies its timing. Falls back to
-    // `--liberty` / the AIGPDK default when nothing matches. Shared with the
-    // no-SDF pre-layout timing path via `resolve_timing_library`.
-    let lib = jacquard::liberty_parser::resolve_timing_library(
-        netlistdb.celltypes.iter().map(|s| s.as_str()),
-        args.cell_descriptor.as_deref(),
-        args.bundled_descriptor.as_deref(),
-        args.corner.as_deref(),
-        args.liberty.as_deref(),
-    );
-    clilog::info!("Loaded Liberty library: {}", lib.name);
-
-    aig.load_timing_library(&lib);
-    let clock_period_ps =
-        (args.timing_clock_period.or(args.clock_period)).unwrap_or(checked_period_ps);
-    aig.clock_period_ps = clock_period_ps;
-
-    let report = aig.compute_timing();
-    println!();
-    println!("{}", report);
-    println!(
-        "Clock period: {} ps ({:.3} ns)",
-        clock_period_ps,
-        clock_period_ps as f64 / 1000.0
-    );
-    println!();
-
-    println!("=== Critical Paths (Top 5) ===");
-    let critical_paths = aig.get_critical_paths(5);
-    for (i, (endpoint, arrival)) in critical_paths.iter().enumerate() {
-        let slack = clock_period_ps as i64 - *arrival as i64;
-        println!(
-            "#{}: endpoint aigpin {} arrival={} ps, slack={} ps",
-            i + 1,
-            endpoint,
-            arrival,
-            slack
-        );
-    }
-    println!();
-
-    if args.timing_report_violations && report.has_violations() {
-        println!("=== Timing Violations ===");
-        for (i, ((_cell_id, dff), (&setup_slack, &hold_slack))) in aig
-            .dffs
-            .iter()
-            .zip(aig.setup_slacks.iter().zip(aig.hold_slacks.iter()))
-            .enumerate()
-        {
-            if setup_slack < 0 || hold_slack < 0 {
-                println!("DFF #{}: D aigpin {}", i, dff.d_iv >> 1);
-                if setup_slack < 0 {
-                    println!("  SETUP VIOLATION: slack = {} ps", setup_slack);
-                }
-                if hold_slack < 0 {
-                    println!("  HOLD VIOLATION: slack = {} ps", hold_slack);
-                }
-            }
-        }
-        println!();
-    }
-
-    if report.has_violations() {
-        clilog::warn!(
-            "TIMING ANALYSIS: FAILED ({} setup, {} hold violations)",
-            report.setup_violations,
-            report.hold_violations
-        );
-    } else {
-        clilog::info!("TIMING ANALYSIS: PASSED");
-    }
-
-    clilog::finish!(timer_timing);
-}
-
 fn cmd_dump_paths(args: DumpPathsArgs) {
     use jacquard::sim::setup;
 
@@ -1946,8 +1868,8 @@ fn cmd_dump_paths(args: DumpPathsArgs) {
     let design_args = DesignArgs {
         netlist_verilog: args.netlist_verilog.clone(),
         top_module: args.top_module.clone(),
-        level_split: args.level_split.clone(),
-        num_blocks: 1, // Not needed for path analysis
+        level_split: Vec::new(), // It isn't partitioned
+        num_blocks: 1,           // Not needed for path analysis
         json_path: None,
         sdf: args.sdf.clone(),
         sdf_corner: args.sdf_corner.clone(),

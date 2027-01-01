@@ -30,7 +30,6 @@ class Jacquard < Formula
 
   def install
     bin.install "jacquard"
-    bin.install "timing_analysis"
     bin.install "opensta-to-ir"
   end
 

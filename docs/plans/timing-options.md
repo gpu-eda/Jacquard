@@ -21,7 +21,10 @@ By running the binary, or by reading the code where it says so:
 1. Work out paths from `PathTiming`, with every source of delays. For the worst flops, print setup and hold slack, and each cell and wire on the path with its delay.
 2. Add `--json`, which `timing_analysis` has as `--format json`.
 3. Remove `--enable-timing` with its two options, the `timing_analysis` binary, and the calculation in `aig.rs` that only they used. The release
-   workflow and `docs/installation.md` name the binary.
+   workflow, the Homebrew formula and `docs/installation.md` name the binary.
+
+**Done,** with two additions. `dump-paths` no longer partitions the design, which took 42 s of its 43 s on the MCU SoC, so its `--level-split` had
+no effect and is removed too. The errors for removed options, planned for Phase 2, came with the first options to go.
 
 **Exit:**
 
