@@ -94,8 +94,8 @@ string you put in the trace file.
 with `--output-vcd out.vcd` and you get chip outputs and traced nets per
 cycle, with transitions at clock edges (no arrival-time offsets). This is
 the right mode for functional / 4-state X-pessimism debugging, where
-there is no timing data to supply yet. Adding `--timing-ir` later only
-adds arrival-time offsets to the same VCD.
+there is no timing data to supply yet. Adding `--timing-ir` and `--timed`
+later only adds arrival-time offsets to the same VCD.
 
 ### Top-level inout (bidir) pads
 

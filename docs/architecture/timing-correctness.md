@@ -32,7 +32,7 @@ Every call to OpenSTA crosses a subprocess boundary, driven by
 **`opensta-to-ir`**, a standalone preprocessing tool that also owns the
 Liberty/Verilog/SDF/SPEF/SDC parsing on OpenSTA's side. `opensta-to-ir` may
 be invoked ahead of time to produce a `.jtir` file, or subprocessed live by
-`jacquard sim --sdf <path>` — both are permitted in the shipped runtime, as
+`--sdf <path>` in `sim`, `cosim` and `dump-paths` — both are permitted in the shipped runtime, as
 long as OpenSTA itself is discovered on `PATH` rather than bundled into a
 Jacquard release artefact. [Decision 0006](decisions/0006-sdf-preprocessing-model.md).
 
@@ -56,7 +56,7 @@ sidecar for CI diffs and human inspection. `opensta-to-ir` is the producer;
 `StaticTiming::from_ir` in `src/path_timing.rs` is the consumer. It uses the cell
 arcs, wire delays, clock arrivals and setup/hold times. The IR is
 multi-corner natively — values are min/typ/max across a declared PVT corner
-set, selectable at sim time via `--timing-corner` — and every arc carries
+set, selectable at sim time via `--corner` — and every arc carries
 provenance (`asserted` from the input file, `computed` by OpenSTA, or
 `defaulted`). Unrecognised vendor annotations pass through as typed
 `VendorExtension` blobs rather than being silently dropped. The IR's scope is
@@ -74,12 +74,17 @@ library. A runtime `.lib` parse (`liberty_parser::TimingLibrary`) remains only
 behind `--liberty`, for libraries without a descriptor.
 [Decision 0019](decisions/0019-cell-model-ir.md).
 
+`--corner` picks the corner of both. A cell that the timing file lacks takes the library's corner of the same name, or the
+library's default with a warning. `sim`, `cosim` and `dump-paths` share one set of timing options (`TimingOptions` in
+`src/sim/setup.rs`), and `settle_timing` in the same file turns them into delays and clocks.
+[Decision 0038](decisions/0038-one-meaning-for-each-timing-option.md).
+
 ## From SDF to a running gate
 
 The hand-rolled `src/sdf_parser.rs` is gone. Every path that once consumed
 SDF directly now consumes timing IR instead, which is what makes OpenSTA a
 **required runtime dependency** for any timing-aware flow, not just a CI
-concern: `jacquard sim --sdf <path>` and the standalone `opensta-to-ir` tool
+concern: `jacquard`'s `--sdf <path>` and the standalone `opensta-to-ir` tool
 both subprocess OpenSTA to produce the IR that `src/path_timing.rs` then loads.
 
 OpenSTA's own `read_verilog` accepts only structural Verilog — cell
@@ -155,7 +160,7 @@ backend, and the last two need a source of delays. [Decision 0008](decisions/000
 Built and in use: OpenSTA as the sole out-of-process STA oracle; the
 FlatBuffers + JSON timing IR with multi-corner support and provenance
 tagging; the `opensta-to-ir` subprocess path (both pre-converted `--timing-ir`
-and live `sim --sdf`); the structural-Verilog wrapper filter; arrival times
+and live `--sdf`); the structural-Verilog wrapper filter; arrival times
 and slack per flop on the host; setup/hold violation reports from every `sim`
 backend; and the
 structured output surface (symbolic violations, `--timing-report`,

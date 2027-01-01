@@ -28,13 +28,13 @@ persistent plans here.
 |---|---|
 | [Bus transaction tracing](bus-transaction-tracing.md) | Phase 1 (APB3) shipped; the rest is [#244](https://github.com/gpu-eda/Jacquard/issues/244) |
 | [CDC jitter completion](cdc-jitter-completion.md) | Active — tracks Decision 0012's deferred scope ([#92](https://github.com/gpu-eda/Jacquard/issues/92)) |
-| [WS3 follow-up: re-add cosim `--sdf` via `opensta-to-ir`](ws3-cosim-sdf-followup.md) | Deferred — the broader proposal is [#257](https://github.com/gpu-eda/Jacquard/issues/257) |
+| [WS3 follow-up: re-add cosim `--sdf` via `opensta-to-ir`](ws3-cosim-sdf-followup.md) | Implemented, by [one set of timing options](timing-options.md). Caching the converted file is [#257](https://github.com/gpu-eda/Jacquard/issues/257) |
 | [Multi-clock and stimulus architecture](multi-clock-and-stimulus-architecture.md) | Exploratory — demand-driven; MC.1 and MC.2 are [#250](https://github.com/gpu-eda/Jacquard/issues/250) |
 | [Small-design cosim throughput](small-design-cosim-throughput.md) | Active — C64 tapeout is the benchmark |
 | [Compiled CPU backend](compiled-cpu-backend.md) | Active — Phase 1 |
 | [Timing reports in cosim](cosim-timing-reports.md) | Built; both phases measured |
 | [Clocks from the design and its SDC](clocks-from-sdc.md) | Active — Phase 2 |
-| [One set of timing options](timing-options.md) | Approved |
+| [One set of timing options](timing-options.md) | Active — Phase 4 next |
 | [Weekly benchmarks on every architecture](weekly-benchmarks.md) | Approved |
 | [Rise and fall timing, then a value check](rise-fall-timing.md) | Active — Phase 1 built, Phase 2 next |
 | [Python engine as a bundled binary wheel](python-engine-binary-wheel.md) | Deferred — packaging decision is [#161](https://github.com/gpu-eda/Jacquard/issues/161) |

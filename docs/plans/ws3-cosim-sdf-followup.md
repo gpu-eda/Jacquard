@@ -1,6 +1,7 @@
 # Plan — WS3 follow-up: re-add cosim `--sdf` via `opensta-to-ir`
 
-**Status:** Deferred. Tracked here so future work can pick it up.
+**Status:** Implemented, by Phase 3 of [one set of timing options](timing-options.md). `cosim` takes `--sdf` with `--liberty` and `--sdc`. `--sdf-corner`,
+`--sdf-debug` and the config's SDF fields didn't come back. The rest of this page is the record from before.
 **Predecessor:** WS3 phase 3.4 (deletes hand-rolled `src/sdf_parser.rs`).
 
 ## Background

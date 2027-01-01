@@ -142,7 +142,7 @@ For post-PnR timing simulation you also need PDK Liberty files, fetched
 with [volare/ciel](https://github.com/fossi-foundation/ciel) (pinned in
 the root `pyproject.toml`). `opensta-to-ir` converts SDF to the Jacquard
 timing IR (`.jtir`) that `jacquard sim --timing-ir` / `cosim --timing-ir`
-consume. Pure functional (pre-PnR) runs need none of this — see
+consume, and `--sdf` does the same when a run starts. Pure functional (pre-PnR) runs need none of this — see
 [signal tracing § pre-PnR functional runs](signal-tracing.md#pre-pnr-functional-runs).
 
 ## Verify

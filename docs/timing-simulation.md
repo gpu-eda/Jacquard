@@ -18,8 +18,8 @@ Phase 1 closed 2026-05-02; see [`plans/archive/post-phase-0-roadmap.md`](plans/a
 | **`--timing-report <path.json>`** structured end-of-run report | ✅ every backend, in `sim` and `cosim` |
 | **`--timing-summary`** human-readable text summary | ✅ every backend, in `sim` and `cosim` |
 | OpenSTA detection + version check | ✅ |
-| Multi-corner timing IR (`--timing-corner <name>`) | ✅ |
-| `--sdf-corner` (min/typ/max selection from one SDF) | ⚠ One corner at a time |
+| Multi-corner timing IR (`--corner <name>`) | ✅ |
+| An SDF's min, typ and max values | ✅ setup uses the latest, hold the earliest |
 | Per-receiver wire delay | ✅ |
 | Separate rise and fall delays | ✅ |
 
@@ -252,9 +252,9 @@ hold slack  = earliest arrival - capture clock (latest) - hold time
 Rising and falling data each have their own arrival, setup time and hold time. The flop's slack is the
 worse of the two, rounded down to a picosecond.
 
-`--clock-period <ps>` sets the period. Without it, `sim` uses the period that all clocks of the `--timing-ir` file's SDC share, and stops if
-there isn't one. `cosim` gets its periods from the config or the SDC, and
-[stops if they differ](timing-violations.md#clocks-that-differ-from-the-sdc).
+`--clock-period <ps>` sets the period. Without it, `sim` uses the period that all clocks of the SDC share, and stops if
+there isn't one. `cosim` gets its periods from the config or the SDC. Both
+[stop if the period differs from the SDC's](timing-violations.md#clocks-that-differ-from-the-sdc).
 
 ### Violations
 
@@ -269,7 +269,7 @@ failure would make no difference.
 
 ### `--timed` output
 
-Each output, and each net traced with `--trace-signals`, changes at its latest arrival after the
+With `--timed`, in `sim` and `cosim`, each output, and each net traced with `--trace-signals`, changes at its latest arrival after the
 clock edge. An output driven by a flop changes at that flop's clock-to-Q. Outputs that only depend on
 inputs change on the edge.
 
