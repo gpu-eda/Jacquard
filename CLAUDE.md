@@ -211,7 +211,7 @@ uv run netlist-graph path tests/timing_test/minimal_build/6_final.v "gpio_in[40]
 
 # SRAM observability: discover port wires, then trace them
 uv run netlist-graph sram-ports design.v --cell-type SRAM -o sram_trace.txt
-jacquard cosim design.v --config sim.json --trace-signals sram_trace.txt --timing-vcd out.vcd
+jacquard cosim design.v --config sim.json --trace-signals sram_trace.txt --output-vcd out.vcd
 ```
 
 ### In-Design Signal Tracing (`--trace-signals`)
