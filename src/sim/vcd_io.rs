@@ -13,6 +13,7 @@ use vcd_ng::{Scope, ScopeItem, Var};
 
 use crate::aig::{DriverType, AIG};
 use crate::flatten::FlattenedScriptV1;
+use crate::sim::direct_outputs::{DirectOutputs, DirectValues, InputChanges};
 
 // ── VCDHier: hierarchical name representation in VCD ────────────────────────
 
@@ -257,6 +258,8 @@ pub struct ParsedInputVCD {
     pub offsets_timestamps: Vec<(usize, u64)>,
     /// Clock edges at which another input changed too, after the starting values.
     pub edges_with_input_changes: usize,
+    /// The changes of the inputs that the direct outputs depend on.
+    pub input_changes: InputChanges,
 }
 
 /// Resolve the top scope from VCD header, either from user-specified path or auto-detection.
@@ -375,6 +378,7 @@ pub fn parse_input_vcd(
     netlistdb: &NetlistDB,
     max_clock_edges: Option<usize>,
     inputs_at_edge: InputsAtEdge,
+    direct_outputs: &DirectOutputs,
 ) -> ParsedInputVCD {
     use vcd_ng::{FFValueChange, FastFlowToken};
 
@@ -389,6 +393,11 @@ pub fn parse_input_vcd(
     let mut starting = true;
     let mut input_changed = false;
     let mut edges_with_input_changes = 0;
+
+    let inputs = direct_outputs.inputs(aig, script);
+    let mut recorded: HashMap<u32, (u32, bool)> =
+        inputs.map(|(pos, source)| (pos, (source, false))).collect();
+    let mut input_changes = InputChanges::default();
 
     let mut input_states = Vec::new();
     let mut offsets_timestamps = Vec::new();
@@ -460,6 +469,12 @@ pub fn parse_input_vcd(
                         // A vector's leading zeros can be left out.
                         let bit = bits.iter().rev().nth(from_right);
                         let value = bit == Some(&b'1');
+                        if let Some((source, last)) = recorded.get_mut(&pos) {
+                            if *last != value {
+                                *last = value;
+                                input_changes.push(vcd_time, *source, value);
+                            }
+                        }
                         let old_value = state[(pos >> 5) as usize] >> (pos & 31) & 1 != 0;
                         let clock = aig.clock_pin2aigpins.get(&pin).copied();
                         if clock.is_none() && !starting && inputs_at_edge == InputsAtEdge::Old {
@@ -504,10 +519,17 @@ pub fn parse_input_vcd(
     input_states.extend(state.iter().copied());
     clilog::info!("total number of cycles: {}", offsets_timestamps.len());
 
+    // The limit leaves the last edge active.
+    input_changes.end = if last_vcd_time_active {
+        vcd_time
+    } else {
+        u64::MAX
+    };
     ParsedInputVCD {
         input_states,
         offsets_timestamps,
         edges_with_input_changes,
+        input_changes,
     }
 }
 
@@ -830,91 +852,71 @@ pub fn setup_cosim_output_vcd<W: std::io::Write>(
     mapping
 }
 
-/// Write simulation results to output VCD.
-pub fn write_output_vcd(
-    writer: &mut vcd_ng::Writer<std::io::BufWriter<std::fs::File>>,
+/// Call `write` with the outputs that change at each edge, as indices in the mapping, and
+/// at each time between edges that one changes. `xmasks` has the X bits of `states`.
+/// The flag says whether it's an edge.
+fn for_each_change(
     output_mapping: &OutputVCDMapping,
     offsets_timestamps: &[(usize, u64)],
     states: &[u32],
-) {
-    write_output_vcd_impl(writer, output_mapping, offsets_timestamps, states, None)
-}
-
-/// Write simulation results to output VCD with X-propagation support.
-///
-/// When `xmask_states` is provided, bits with X-mask=1 are emitted as `Value::X`
-/// in the output VCD.
-pub fn write_output_vcd_xprop(
-    writer: &mut vcd_ng::Writer<std::io::BufWriter<std::fs::File>>,
-    output_mapping: &OutputVCDMapping,
-    offsets_timestamps: &[(usize, u64)],
-    states: &[u32],
-    xmask_states: &[u32],
-) {
-    write_output_vcd_impl(
-        writer,
-        output_mapping,
-        offsets_timestamps,
-        states,
-        Some(xmask_states),
-    )
-}
-
-fn write_output_vcd_impl(
-    writer: &mut vcd_ng::Writer<std::io::BufWriter<std::fs::File>>,
-    output_mapping: &OutputVCDMapping,
-    offsets_timestamps: &[(usize, u64)],
-    states: &[u32],
-    xmask_states: Option<&[u32]>,
+    xmasks: Option<&[u32]>,
+    direct: &DirectValues,
+    mut write: impl FnMut(u64, bool, &[(usize, vcd_ng::Value)]),
 ) {
     use vcd_ng::Value;
 
-    clilog::info!("write out vcd");
-    // Use 3 to represent X in the last_val tracker (0=V0, 1=V1, 2=initial, 3=X)
-    let mut last_val = vec![2u32; output_mapping.wires.len()];
+    let wires = &output_mapping.wires;
+    let direct_index: Vec<Option<usize>> =
+        wires.iter().map(|wire| direct.index(wire.aigpin)).collect();
+    let direct_wires: Vec<(usize, usize)> = (direct_index.iter().enumerate())
+        .filter_map(|(i, &index)| Some((i, index?)))
+        .collect();
+    let mut last: Vec<Option<Value>> = vec![None; wires.len()];
+    let mut changes = Vec::new();
     let mut x_output_count = 0u64;
-    for &(offset, timestamp) in offsets_timestamps {
-        if timestamp == u64::MAX {
+    let mut set = |changes: &mut Vec<(usize, Value)>, i: usize, (value, is_x): (bool, bool)| {
+        let value = if is_x { Value::X } else { value.into() };
+        if last[i].replace(value) != Some(value) {
+            x_output_count += is_x as u64;
+            changes.push((i, value));
+        }
+    };
+
+    let mut t = 0;
+    for (i, &(offset, edge)) in offsets_timestamps.iter().enumerate() {
+        if edge == u64::MAX {
             continue;
         }
-        writer.timestamp(timestamp).unwrap();
-        for (i, wire) in output_mapping.wires.iter().enumerate() {
-            let (output_aigpin, output_pos, vid) = (wire.aigpin, wire.pos, wire.id);
-            let (value_new, is_x) = match output_pos {
-                u32::MAX => {
-                    assert!(output_aigpin <= 1);
-                    (output_aigpin as u32, false)
+        let bit =
+            |words: &[u32], pos: u32| words[offset + (pos >> 5) as usize] >> (pos & 31) & 1 != 0;
+        let recomputed = direct.times.get(t) == Some(&edge);
+        for (i, wire) in wires.iter().enumerate() {
+            let value = match (direct_index[i], wire.pos) {
+                (Some(index), _) if recomputed => direct.at(index, t),
+                (_, u32::MAX) => {
+                    assert!(wire.aigpin <= 1);
+                    (wire.aigpin == 1, false)
                 }
-                output_pos => {
-                    let v = states[offset + (output_pos >> 5) as usize] >> (output_pos & 31) & 1;
-                    let x = xmask_states
-                        .map(|xm| {
-                            xm[offset + (output_pos >> 5) as usize] >> (output_pos & 31) & 1 != 0
-                        })
-                        .unwrap_or(false);
-                    (v, x)
-                }
+                (_, pos) => (bit(states, pos), xmasks.is_some_and(|xm| bit(xm, pos))),
             };
+            set(&mut changes, i, value);
+        }
+        write(edge, true, &changes);
+        changes.clear();
+        t += recomputed as usize;
 
-            // Encode: 0=V0, 1=V1, 3=X
-            let encoded = if is_x { 3 } else { value_new };
-            if encoded == last_val[i] {
-                continue;
+        let next_edge = offsets_timestamps
+            .get(i + 1)
+            .map_or(u64::MAX, |&(_, time)| time);
+        while let Some(&time) = direct.times.get(t).filter(|&&time| time < next_edge) {
+            for &(i, index) in &direct_wires {
+                set(&mut changes, i, direct.at(index, t));
             }
-            last_val[i] = encoded;
-            if is_x {
-                x_output_count += 1;
+            if !changes.is_empty() {
+                write(time, false, &changes);
+                changes.clear();
             }
-            writer
-                .change_scalar(
-                    vid,
-                    match (is_x, value_new) {
-                        (true, _) => Value::X,
-                        (false, 1) => Value::V1,
-                        _ => Value::V0,
-                    },
-                )
-                .unwrap();
+            t += 1;
         }
     }
     if x_output_count > 0 {
@@ -923,6 +925,33 @@ fn write_output_vcd_impl(
             x_output_count
         );
     }
+}
+
+/// Write simulation results to output VCD. With `xmasks`, the bits set there are X.
+pub fn write_output_vcd(
+    writer: &mut vcd_ng::Writer<std::io::BufWriter<std::fs::File>>,
+    output_mapping: &OutputVCDMapping,
+    offsets_timestamps: &[(usize, u64)],
+    states: &[u32],
+    xmasks: Option<&[u32]>,
+    direct: &DirectValues,
+) {
+    clilog::info!("write out vcd");
+    for_each_change(
+        output_mapping,
+        offsets_timestamps,
+        states,
+        xmasks,
+        direct,
+        |time, _, changes| {
+            writer.timestamp(time).unwrap();
+            for &(i, value) in changes {
+                writer
+                    .change_scalar(output_mapping.wires[i].id, value)
+                    .unwrap();
+            }
+        },
+    );
 }
 
 /// Write output signals as VCD, each transition placed when the signal settles:
@@ -935,10 +964,9 @@ pub fn write_output_vcd_timed<W: std::io::Write>(
     offsets_timestamps: &[(usize, u64)],
     states: &[u32],
     xmask_states: Option<&[u32]>,
+    direct: &DirectValues,
     timescale: Option<(u32, vcd_ng::TimescaleUnit)>,
 ) {
-    use vcd_ng::Value;
-
     clilog::info!("write out timed vcd");
 
     // Compute how many picoseconds each VCD time unit represents.
@@ -954,85 +982,36 @@ pub fn write_output_vcd_timed<W: std::io::Write>(
         None => 1.0, // Assume 1ps if no timescale
     };
 
-    // Collect transitions: (actual_timestamp, output_index, value, is_x)
-    let mut last_val = vec![2u32; output_mapping.wires.len()]; // 2 = initial
-    let mut timed_transitions: Vec<(u64, usize, u32, bool)> = Vec::new();
-    let mut x_output_count = 0u64;
-
-    for &(offset, timestamp) in offsets_timestamps {
-        if timestamp == u64::MAX {
-            continue;
-        }
-
-        for (i, wire) in output_mapping.wires.iter().enumerate() {
-            let (output_aigpin, output_pos) = (wire.aigpin, wire.pos);
-            let (value_new, is_x) = match output_pos {
-                u32::MAX => {
-                    assert!(output_aigpin <= 1);
-                    (output_aigpin as u32, false)
-                }
-                output_pos => {
-                    let v = states[offset + (output_pos >> 5) as usize] >> (output_pos & 31) & 1;
-                    let x = xmask_states
-                        .map(|xm| {
-                            xm[offset + (output_pos >> 5) as usize] >> (output_pos & 31) & 1 != 0
-                        })
-                        .unwrap_or(false);
-                    (v, x)
-                }
-            };
-
-            let encoded = if is_x { 3 } else { value_new };
-            if encoded == last_val[i] {
-                continue;
+    let mut pending = PendingChanges::default();
+    let mut transitions = 0;
+    // An input can change again before an output has settled. Keep the output's changes in order.
+    let mut latest = vec![0; output_mapping.wires.len()];
+    for_each_change(
+        output_mapping,
+        offsets_timestamps,
+        states,
+        xmask_states,
+        direct,
+        |time, is_edge, changes| {
+            pending.write_before(time, writer, output_mapping);
+            transitions += changes.len();
+            for &(i, value) in changes {
+                // The delay is from a clock edge.
+                let arrival_ps = if is_edge {
+                    output_mapping.wires[i].arrival_ps
+                } else {
+                    0
+                };
+                let delay = (arrival_ps as f64 / ps_per_vcd_unit).round() as u64;
+                latest[i] = (time + delay).max(latest[i]);
+                pending.push(latest[i], i, value);
             }
-            last_val[i] = encoded;
-            if is_x {
-                x_output_count += 1;
-            }
+        },
+    );
 
-            // Convert arrival_ps to VCD time units and add to base timestamp
-            let arrival_vcd_units = if ps_per_vcd_unit > 0.0 {
-                (wire.arrival_ps as f64 / ps_per_vcd_unit).round() as u64
-            } else {
-                0
-            };
-            let actual_timestamp = timestamp + arrival_vcd_units;
+    pending.write_before(u64::MAX, writer, output_mapping);
 
-            timed_transitions.push((actual_timestamp, i, value_new, is_x));
-        }
-    }
-
-    // Sort by timestamp (stable sort preserves signal order within same timestamp)
-    timed_transitions.sort_by_key(|&(ts, _, _, _)| ts);
-
-    // Write sorted transitions
-    let mut current_timestamp = u64::MAX;
-    for &(ts, i, value_new, is_x) in &timed_transitions {
-        if ts != current_timestamp {
-            writer.timestamp(ts).unwrap();
-            current_timestamp = ts;
-        }
-        let vid = output_mapping.wires[i].id;
-        writer
-            .change_scalar(
-                vid,
-                match (is_x, value_new) {
-                    (true, _) => Value::X,
-                    (false, 1) => Value::V1,
-                    _ => Value::V0,
-                },
-            )
-            .unwrap();
-    }
-
-    clilog::info!("Timed VCD: {} transitions written", timed_transitions.len());
-    if x_output_count > 0 {
-        clilog::warn!(
-            "VCD output contains {} X-value transitions across all signals",
-            x_output_count
-        );
-    }
+    clilog::info!("Timed VCD: {} transitions written", transitions);
 }
 
 // ── Stimulus VCD (for cosim primary input capture) ──────────────────────────
@@ -1380,6 +1359,7 @@ mod timing_arrival_tests {
                 &offsets_timestamps,
                 &states,
                 None,
+                &DirectOutputs::default().no_values(),
                 Some((1, vcd_ng::TimescaleUnit::PS)),
             );
             // drop writer+bufwriter to flush
@@ -1443,6 +1423,7 @@ mod timing_arrival_tests {
                 &offsets_timestamps,
                 &states,
                 None,
+                &DirectOutputs::default().no_values(),
                 Some((1, vcd_ng::TimescaleUnit::NS)),
             );
             // drop writer+bufwriter to flush
@@ -1487,6 +1468,7 @@ mod timing_arrival_tests {
                 &offsets_timestamps,
                 &states,
                 None,
+                &DirectOutputs::default().no_values(),
                 Some((1, vcd_ng::TimescaleUnit::PS)),
             );
             // drop writer+bufwriter to flush
@@ -1542,6 +1524,7 @@ mod timing_arrival_tests {
             &netlistdb,
             max_clock_edges,
             inputs_at_edge,
+            &DirectOutputs::default(),
         );
         if max_clock_edges.is_none() {
             let last_edge = changes

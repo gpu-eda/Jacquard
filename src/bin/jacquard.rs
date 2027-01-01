@@ -809,6 +809,7 @@ fn cmd_sim(args: SimArgs) {
         bundled_descriptor: args.bundled_descriptor.clone(),
         trace_signals: args.trace_signals.clone(),
         extra_observable_signals: Vec::new(),
+        direct_outputs: true,
         // Derived clocks are declared in a cosim config, which `sim` doesn't take.
         derived_clock_nets: Vec::new(),
         testbench: None,
@@ -878,6 +879,7 @@ fn cmd_sim(args: SimArgs) {
         &design.netlistdb,
         args.max_clock_edges,
         args.inputs_at_edge.unwrap_or(InputsAtEdge::New),
+        &design.direct_outputs,
     );
     if args.inputs_at_edge.is_none() && parsed.edges_with_input_changes > 0 {
         clilog::warn!(
@@ -922,16 +924,6 @@ fn cmd_sim(args: SimArgs) {
     );
 
     let mut write_output = |script: &jacquard::flatten::FlattenedScriptV1, states: &[u32]| {
-        if !args.timing.timed {
-            write_untimed_output(
-                &mut writer,
-                &output_mapping,
-                &offsets_timestamps,
-                script,
-                states,
-            );
-            return;
-        }
         let split = script
             .xprop_enabled
             .then(|| vcd_io::split_xprop_states(states, script.reg_io_state_size as usize));
@@ -939,14 +931,36 @@ fn cmd_sim(args: SimArgs) {
             Some((values, xmasks)) => (&values[..], Some(&xmasks[..])),
             None => (states, None),
         };
-        vcd_io::write_output_vcd_timed(
+        let direct = design.direct_outputs.evaluate(
+            &design.aig,
+            script,
+            &offsets_timestamps,
+            (values, xmasks),
+            &parsed.input_changes,
+        );
+        if args.timing.timed {
+            vcd_io::write_output_vcd_timed(
+                &mut writer,
+                &output_mapping,
+                &offsets_timestamps,
+                values,
+                xmasks,
+                &direct,
+                header.timescale,
+            );
+            return;
+        }
+        vcd_io::write_output_vcd(
             &mut writer,
             &output_mapping,
             &offsets_timestamps,
             values,
             xmasks,
-            header.timescale,
+            &direct,
         );
+        if let Some(xmasks) = xmasks {
+            report_x_outputs(&output_mapping, script, xmasks);
+        }
     };
 
     if on_cpu {
@@ -1006,59 +1020,26 @@ fn cmd_sim(args: SimArgs) {
     write_output(&design.script, &gpu_states[..]);
 }
 
-/// Write the output VCD of a run without `--timed`. With `--xprop`, also say when the
-/// outputs stopped being X.
-fn write_untimed_output(
-    writer: &mut vcd_ng::Writer<std::io::BufWriter<std::fs::File>>,
+/// Say when the outputs stopped being X.
+fn report_x_outputs(
     output_mapping: &jacquard::sim::vcd_io::OutputVCDMapping,
-    offsets_timestamps: &[(usize, u64)],
     script: &jacquard::flatten::FlattenedScriptV1,
-    states: &[u32],
+    xmasks: &[u32],
 ) {
-    use jacquard::sim::vcd_io;
-
-    if script.xprop_enabled {
-        let rio = script.reg_io_state_size as usize;
-        let (values, xmasks) = vcd_io::split_xprop_states(states, rio);
-        vcd_io::write_output_vcd_xprop(
-            writer,
-            output_mapping,
-            offsets_timestamps,
-            &values,
-            &xmasks,
+    // The first is the state at power-up.
+    let mut cycles = xmasks.chunks(script.reg_io_state_size as usize).skip(1);
+    let num_cycles = cycles.len();
+    let x_free = cycles.position(|xmask| {
+        let mut places = output_mapping.wires.iter().map(|w| w.pos);
+        places.all(|pos| pos == u32::MAX || xmask[(pos >> 5) as usize] >> (pos & 31) & 1 == 0)
+    });
+    if let Some(cycle) = x_free {
+        clilog::info!("All primary outputs X-free at cycle {}", cycle);
+    } else if num_cycles > 0 {
+        clilog::warn!(
+            "Primary outputs still have X values at final cycle {}",
+            num_cycles - 1
         );
-
-        // X-propagation report: count X bits at primary outputs
-        let eff = script.effective_state_size() as usize;
-        let num_snapshots = states.len() / eff;
-        let mut first_x_free_cycle: Option<usize> = None;
-        for snap_i in 1..num_snapshots {
-            let xmask_base = snap_i * eff + rio;
-            let mut has_x = false;
-            for pos in output_mapping.wires.iter().map(|w| w.pos) {
-                if pos == u32::MAX {
-                    continue;
-                }
-                let x = states[xmask_base + (pos >> 5) as usize] >> (pos & 31) & 1;
-                if x != 0 {
-                    has_x = true;
-                    break;
-                }
-            }
-            if !has_x && first_x_free_cycle.is_none() {
-                first_x_free_cycle = Some(snap_i - 1);
-            }
-        }
-        if let Some(cycle) = first_x_free_cycle {
-            clilog::info!("All primary outputs X-free at cycle {}", cycle);
-        } else if num_snapshots > 1 {
-            clilog::warn!(
-                "Primary outputs still have X values at final cycle {}",
-                num_snapshots - 2
-            );
-        }
-    } else {
-        vcd_io::write_output_vcd(writer, output_mapping, offsets_timestamps, states);
     }
 }
 
@@ -1837,6 +1818,7 @@ fn cmd_dump_paths(args: DumpPathsArgs) {
         bundled_descriptor: args.bundled_descriptor.clone(),
         trace_signals: None,
         extra_observable_signals: Vec::new(),
+        direct_outputs: false,
         // dump-paths is static timing analysis; no reactive scheduler, so no
         // derived-clock cut.
         derived_clock_nets: Vec::new(),
@@ -2098,6 +2080,7 @@ fn cmd_cosim(args: CosimArgs) {
             bundled_descriptor: args.bundled_descriptor.clone(),
             trace_signals: args.trace_signals.clone(),
             extra_observable_signals: config.observed_nets(),
+            direct_outputs: false,
             derived_clock_nets,
             testbench: Some(config.clone()),
         };

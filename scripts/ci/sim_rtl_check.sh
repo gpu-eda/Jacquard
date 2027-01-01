@@ -30,4 +30,10 @@ grep -q "Total assertion failures: 15$" "$OUT/log" || fail "expected 15 assertio
 n=$({ grep -o "display at cell" "$OUT/messages" || true; } | wc -l | tr -d ' ')
 [ "$n" -eq 10 ] || fail "expected 10 messages from \$display, got $n"
 diff "$RTL/expected/fifo.vcd" "$OUT/out.vcd" || fail "the output VCD changed"
+
+# Outputs that depend directly on inputs, which change between clock edges. The golden VCD
+# is the same as Icarus Verilog's at all times after the first edge (direct_tb.v).
+"$BIN" sim "$RTL/direct.sv" "$RTL/direct_stimulus.vcd" "$OUT/out.vcd" 1 "$@" \
+  > "$OUT/messages" 2> "$OUT/log" || fail "sim direct.sv exited with an error"
+diff "$RTL/expected/direct.vcd" "$OUT/out.vcd" || fail "direct.sv's output VCD changed"
 echo "RTL with memories, assertions and a \$display is simulated correctly"

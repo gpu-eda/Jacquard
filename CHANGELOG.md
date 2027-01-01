@@ -91,6 +91,9 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 - **`sim` misread vector inputs that were written without their leading zeros.** VCD writers may drop them, and
   Icarus Verilog does, so `b101` for a 16-bit input set its top three bits and left the rest as they were.
   Results could be wrong, with no warning. Rerun anything that used a VCD like that.
+- **`sim` shows the right value of an output that depends directly on an input.** With no flop between them, the output
+  took the input's next value early, and a change between clock edges was shown at the edge before. The output VCD now
+  has those changes at their own times. (#348)
 - **Late outputs on the GPU backends.** An output port wired straight to a memory's read data, or to the input of a flop on
   another clock, was wrong: it changed only when that memory or flop did. (#342)
 - **RTL with memories, `assert` or `$display` now synthesizes.** The built-in synthesis stopped with an internal Yosys

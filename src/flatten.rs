@@ -1428,7 +1428,7 @@ impl FlattenedScriptV1 {
 
     /// Give every flop and RAM output a place in an [`io_only`](Self::io_only) state
     /// buffer, after what's already there. Path timing needs one to describe a flop.
-    /// Returns the first place, for [`keep_report_bits`](Self::keep_report_bits).
+    /// Returns the first place, for [`keep_state_bits`](Self::keep_state_bits).
     pub fn place_flops(&mut self, aig: &AIG) -> u32 {
         let first_flop = self.reg_io_state_size * 32;
         let mut next = first_flop;
@@ -1440,12 +1440,11 @@ impl FlattenedScriptV1 {
         first_flop
     }
 
-    /// Keep only the places that timing reports read, and close the gaps. A run has a
+    /// Of the places from `first_flop` on, keep only `bits`, and close the gaps. A run has a
     /// copy of the state for each clock edge.
-    pub fn keep_report_bits(&mut self, first_flop: u32) {
+    pub fn keep_state_bits(&mut self, first_flop: u32, bits: BTreeSet<u32>) {
         let mut next = first_flop;
         let mut place = HashMap::new();
-        let bits = (self.path_timing.as_ref()).map_or(BTreeSet::new(), PathTiming::report_bits);
         for pos in bits {
             place.insert(pos, if pos < first_flop { pos } else { next });
             next += (pos >= first_flop) as u32;
