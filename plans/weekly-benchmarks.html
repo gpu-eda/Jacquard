@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-d971f692.js";
+            window.path_to_searchindex_js = "../searchindex-473221ad.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-01e41daa.js"></script>
@@ -226,10 +226,11 @@ matched. It’s uploaded as an artifact, and added to <code>bench-data/</code> o
 </ol>
 <p><strong>Built:</strong> <code>.github/workflows/weekly-benchmarks.yml</code>, with these differences:</p>
 <ul>
-<li>History is kept by workflow run and runner, not by commit and machine. Phase 2 counts weeks, <code>main</code> may not change in one, and GitHub’s Linux machines
-have different processors from week to week.</li>
+<li>History is kept by workflow run and runner, not by commit and machine. Phase 2 counts weeks, and <code>main</code> may not change in one.</li>
 <li>A backend with wrong outputs, or that fails, gets an entry without a time. Every timed run of Jacquard has its outputs
 checked, and each Verilator model is checked once before it’s timed.</li>
+<li>The x86-64 CPU and Verilator runs are on <code>nvidia1</code>, in the Blackwell runner’s container, and take turns with the GPU jobs. GitHub’s Linux machines have a
+different processor from run to run. GitHub still builds the Verilator models, because that keeps every core busy for minutes.</li>
 <li>Verilator comes from Homebrew on both machines, which has no pinned version. The run records the version, and warns if they differ.</li>
 </ul>
 <p>Measured in a trial of the workflow, with every output correct:</p>
@@ -272,7 +273,7 @@ once, at the next weekly run, and only from someone who can write to the reposit
 <li>The reference is the slower of two runs in a row, so that a lucky run doesn’t set the bar. It never gets slower by itself. A design’s first run on a machine
 therefore can’t show a slowdown.</li>
 <li>A slowdown leaves the issue if that machine hasn’t run the design for eight weeks, because GitHub may not give us that processor again.</li>
-<li>The noise limits are guesses until there are enough runs: 5% for CUDA and HIP, 10% on the M2, and 20% on GitHub’s x86-64 machines.</li>
+<li>The noise limits are guesses until there are enough runs: 5% for CUDA and HIP, and 10% for the CPU backend and the M2.</li>
 </ul>
 <p><strong>Exit:</strong> tests with made-up histories cover a slowdown that recovers, one that lasts three weeks, one that’s accepted while another design stays slow, and a slow
 creep over several weeks.</p>

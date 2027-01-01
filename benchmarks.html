@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-d971f692.js";
+            window.path_to_searchindex_js = "searchindex-473221ad.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-01e41daa.js"></script>
@@ -215,8 +215,7 @@ shows, so use it there if you don’t need gates.</li>
 <li><strong>Loading isn’t included.</strong> Before a GPU run, Jacquard partitions the design, which takes about a minute for
 Rocket. Verilator takes over a minute to build a model of it.</li>
 <li><strong>Rocket runs for 50,000 cycles</strong>, or 20,000 on a GPU, and FFT for 10,000. Each number is the fastest of several
-runs. The Linux machine is one of GitHub’s, and can have a different processor each week.
-In our trials that made Verilator’s one-thread time for Rocket four times as long, so only compare its numbers within one run.</li>
+runs. Every machine is our own, so that the processor stays the same from week to week.</li>
 <li><strong>The AMD GPU is a small one,</strong> built into a desktop processor. A graphics card would be much faster.</li>
 </ul>
 <h2 id="how-ci-uses-it"><a class="header" href="#how-ci-uses-it">How CI uses it</a></h2>
