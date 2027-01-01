@@ -1,6 +1,6 @@
 # RTL in several files
 
-**Status:** Proposed
+**Status:** Active
 
 **Goal:** simulate RTL that is split over several files, with include folders and defines, without joining it by hand first. This is for built-in synthesis.
 
