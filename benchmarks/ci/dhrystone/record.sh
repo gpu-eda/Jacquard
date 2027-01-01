@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Record Rocket running Dhrystone, as rocket-dhrystone.vcd.xz beside this script.
-# Usage: record.sh <dir from "prepare.py rocket">
+# Usage: record.sh <dir from "prepare.py rocket-dhrystone">
 # Only needed to change the recording. It wants Verilator and a RISC-V GCC (riscv64-elf-gcc
 # from Homebrew, or set RISCV_PREFIX). Another version of GCC gives another recording, so
 # update the hash in prepare.py afterwards. The checked-in one is from GCC 16.2.0.

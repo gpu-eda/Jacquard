@@ -1,0 +1,186 @@
+# Times main on every architecture, for docs/benchmarks.md (Decision 0039).
+name: Weekly benchmarks
+
+on:
+  schedule:
+    # Early on Sunday, when the self-hosted machines are quiet.
+    - cron: "17 2 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-benchmarks
+
+jobs:
+  # CI's own builds expire after a day.
+  build:
+    name: Build
+    uses: ./.github/workflows/build.yml
+
+  inputs:
+    name: Netlists and stimulus
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+      # prepare.py synthesizes FFT with uvx.
+      - uses: astral-sh/setup-uv@v7
+      - name: Prepare the netlists and stimulus
+        run: |
+          designs=$(python3 benchmarks/ci/designs.py)  # Stops here if it fails
+          for design in $designs; do
+            python3 benchmarks/ci/prepare.py "$design" "inputs/$design"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-inputs
+          path: inputs
+          retention-days: 1
+
+  run:
+    name: Benchmarks (${{ matrix.runner }})
+    needs: [build, inputs]
+    # One failed build doesn't stop the other machines.
+    if: ${{ !cancelled() && needs.inputs.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: cuda
+            labels: [self-hosted, cuda, blackwell]
+            binary: cuda
+            gpu: cuda
+            backends: gpu
+            minutes: 15
+            host: nvidia1-gpu
+          - runner: hip
+            labels: [self-hosted, amd, rocm]
+            binary: hip-rocm
+            gpu: hip
+            backends: gpu
+            minutes: 15
+            host: nvidia1-gpu
+          - runner: linux-x64
+            labels: [ubuntu-24.04]
+            binary: cpu
+            backends: cpu
+            verilator: 1 4 rtl
+            minutes: 45
+          - runner: mac-arm64
+            labels: [macos-runner-1]
+            binary: metal
+            gpu: metal
+            backends: cpu gpu
+            verilator: 1 4 rtl
+            minutes: 45
+    runs-on: ${{ matrix.labels }}
+    timeout-minutes: ${{ matrix.minutes }}
+    # The two GPUs of nvidia1 take turns, also with CI's jobs there
+    # (ci/amd-runner/README.md, "Lost updates").
+    concurrency:
+      group: ${{ matrix.host || format('weekly-benchmarks-{0}', matrix.runner) }}
+      queue: max
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+      - name: Find the tools
+        run: |
+          for dir in /opt/rocm/bin /opt/homebrew/bin /home/linuxbrew/.linuxbrew/bin; do
+            if [ -d "$dir" ]; then echo "$dir" >> "$GITHUB_PATH"; fi
+          done
+      # macos-runner-1's own Python is too old for the scripts.
+      - uses: astral-sh/setup-uv@v7
+      - name: Set up Python
+        run: |
+          uv venv --no-project --python 3.12 "$RUNNER_TEMP/python"
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+      - name: Install runtime libs (libomp/libc++ for the prebuilt Metal binary)
+        if: matrix.binary == 'metal'
+        uses: ./.github/actions/setup-metal
+        with:
+          runtime-only: "true"
+      - uses: ./.github/actions/download-jacquard
+        with:
+          backend: ${{ matrix.binary }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: benchmark-inputs
+          path: inputs
+      # Homebrew on both, so that they have the same version.
+      - name: Install Verilator
+        if: matrix.verilator != ''
+        id: verilator
+        run: |
+          brew install verilator
+          echo "version=$(verilator --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      # This takes about 4 minutes. GitHub drops caches that go unused for a week.
+      - name: Build the designs with Verilator
+        if: matrix.verilator != ''
+        run: |
+          designs=$(python3 benchmarks/ci/designs.py)  # Stops here if it fails
+          for design in $designs; do
+            bash benchmarks/ci/build_verilator.sh "$design" "inputs/$design" ${{ matrix.verilator }}
+          done
+      - name: Run the benchmarks
+        env:
+          RUNNER_ID: ${{ matrix.runner }}
+          VERILATOR_VERSION: ${{ steps.verilator.outputs.version }}
+        run: |
+          tools=()
+          case "$RUNNER_ID" in
+            cuda)
+              machine=$(nvidia-smi --query-gpu=name --format=csv,noheader)
+              tools+=("driver=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader)") ;;
+            hip)
+              machine="integrated RDNA2 (Ryzen 5 7600)"
+              tools+=("rocm=$(cat /opt/rocm/.info/version)") ;;
+            linux-x64) machine=$(lscpu | sed -n 's/^Model name: *//p') ;;
+            mac-arm64)
+              machine=$(sysctl -n machdep.cpu.brand_string)
+              tools+=("macos=$(sw_vers -productVersion)") ;;
+          esac
+          if [ -n "$VERILATOR_VERSION" ]; then tools+=("verilator=$VERILATOR_VERSION"); fi
+          mkdir -p results
+          rc=0
+          designs=$(python3 benchmarks/ci/designs.py)  # Stops here if it fails
+          for design in $designs; do
+            python3 benchmarks/ci/run.py "$design" "inputs/$design" --jacquard target/release/jacquard \
+              --backends ${{ matrix.backends }} --gpu "${{ matrix.gpu || 'metal' }}" \
+              --verilator ${{ matrix.verilator }} --tools "${tools[@]}" \
+              --runner "$RUNNER_ID" --machine "$machine" --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" \
+              --json "results/$design.$RUNNER_ID.json" --summary "$GITHUB_STEP_SUMMARY" || rc=1
+          done
+          exit $rc
+      # A failed benchmark still has a result to record.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark-results-${{ matrix.runner }}
+          path: results/
+          if-no-files-found: error
+          retention-days: 90
+
+  publish:
+    name: Publish
+    needs: run
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: benchmark-results-*
+          path: results
+          merge-multiple: true
+      - name: Add the results to the histories on gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 benchmarks/ci/publish.py results
