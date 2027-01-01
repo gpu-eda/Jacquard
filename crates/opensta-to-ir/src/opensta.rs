@@ -244,8 +244,11 @@ pub enum InvokeError {
     Spawn(std::io::Error),
     NonZero {
         exit_code: Option<i32>,
-        stderr: String,
+        /// The end of what it printed. An error in a Tcl command goes to stdout.
+        output: String,
     },
+    /// The SDF has none of the design's cells and wires. Holds OpenSTA's warnings.
+    NothingAnnotated(Warnings),
     DumpRead(std::io::Error),
     DumpParse(ParseError),
 }
@@ -259,12 +262,21 @@ impl std::fmt::Display for InvokeError {
                  JACQUARD_OPENSTA_BIN, or pass --opensta-bin"
             ),
             Self::Spawn(e) => write!(f, "spawning OpenSTA: {e}"),
-            Self::NonZero { exit_code, stderr } => {
+            Self::NonZero { exit_code, output } => {
                 let code = exit_code
                     .map(|c| c.to_string())
                     .unwrap_or_else(|| "<signal>".into());
-                write!(f, "OpenSTA exited with status {code}\n{stderr}")
+                write!(f, "OpenSTA exited with status {code}\n{output}")
             }
+            Self::NothingAnnotated(warnings) => write!(
+                f,
+                "the SDF gave no delay or check of the design. Is it from another layout, or is \
+                 its top module another one?{}",
+                match warnings.is_empty() {
+                    true => String::new(),
+                    false => format!(" {warnings}"),
+                }
+            ),
             Self::DumpRead(e) => write!(f, "reading dump file: {e}"),
             Self::DumpParse(e) => write!(f, "parsing dump file: {e}"),
         }
@@ -272,6 +284,60 @@ impl std::fmt::Display for InvokeError {
 }
 
 impl std::error::Error for InvokeError {}
+
+/// A finished conversion.
+#[derive(Debug)]
+pub struct Converted {
+    pub doc: DumpDocument,
+    pub warnings: Warnings,
+}
+
+/// The warnings that OpenSTA printed, such as for a cell of the SDF that the design doesn't have.
+/// There can be millions, so this keeps the first few.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Warnings {
+    count: usize,
+    first: Vec<String>,
+}
+
+impl Warnings {
+    const SHOWN: usize = 5;
+
+    fn in_output<'a>(lines: impl Iterator<Item = &'a str>) -> Self {
+        let mut found = Self::default();
+        for warning in lines.filter(|line| line.starts_with("Warning")) {
+            found.count += 1;
+            if found.count <= Self::SHOWN {
+                found.first.push(warning.to_string());
+            }
+        }
+        found
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+}
+
+/// How many there are, and the first few.
+impl std::fmt::Display for Warnings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = if self.count == 1 { "" } else { "s" };
+        let starting = match self.count > Self::SHOWN {
+            true => ", starting with",
+            false => "",
+        };
+        write!(f, "OpenSTA gave {} warning{s}{starting}:", self.count)?;
+        self.first.iter().try_for_each(|w| write!(f, "\n  {w}"))
+    }
+}
+
+/// The last lines of what a failed OpenSTA printed, which say why.
+fn end_of(output: &str) -> String {
+    const LINES: usize = 10;
+    let lines: Vec<&str> = output.lines().collect();
+    lines[lines.len().saturating_sub(LINES)..].join("\n")
+}
 
 /// Locate the OpenSTA binary.
 ///
@@ -335,7 +401,8 @@ fn probe_via_build_script() -> Option<PathBuf> {
     }
 }
 
-/// Run OpenSTA with the embedded Tcl driver and return the parsed dump.
+/// Run OpenSTA with the embedded Tcl driver and return the parsed dump. Fails if there's an SDF
+/// that gives nothing of the design.
 ///
 /// Pass `keep_tmp = true` to keep the temp directory after the call (the
 /// path is logged to stderr) for debugging dump-format issues.
@@ -344,7 +411,7 @@ pub fn run(
     inv: &Invocation<'_>,
     keep_tmp: bool,
     verbose: bool,
-) -> Result<DumpDocument, InvokeError> {
+) -> Result<Converted, InvokeError> {
     let dir = TempDir::new().map_err(InvokeError::Spawn)?;
     let script_path = dir.path().join("dump_timing.tcl");
     let dump_path = dir.path().join("dump.osd");
@@ -409,21 +476,20 @@ pub fn run(
 
     let output = cmd.output().map_err(InvokeError::Spawn)?;
 
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
     if verbose {
-        if !output.stderr.is_empty() {
-            eprint!("{}", String::from_utf8_lossy(&output.stderr));
-        }
-        if !output.stdout.is_empty() {
-            eprint!("{}", String::from_utf8_lossy(&output.stdout));
-        }
+        eprint!("{stderr}{stdout}");
     }
 
     if !output.status.success() {
+        let printed = format!("{}\n{}", stdout.trim_end(), stderr.trim_end());
         return Err(InvokeError::NonZero {
             exit_code: output.status.code(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            output: end_of(printed.trim()),
         });
     }
+    let warnings = Warnings::in_output(stdout.lines().chain(stderr.lines()));
 
     let dump_text = std::fs::read_to_string(&dump_path).map_err(InvokeError::DumpRead)?;
     let doc = parse_dump(&dump_text).map_err(InvokeError::DumpParse)?;
@@ -433,7 +499,14 @@ pub fn run(
         eprintln!("opensta-to-ir: kept tmp dir at {}", kept.display());
     }
 
-    Ok(doc)
+    if doc
+        .header
+        .sdf_annotated
+        .is_some_and(|sdf| sdf.annotated == 0)
+    {
+        return Err(InvokeError::NothingAnnotated(warnings));
+    }
+    Ok(Converted { doc, warnings })
 }
 
 fn paths_to_lines(paths: &[PathBuf]) -> String {
@@ -474,6 +547,30 @@ fn filter_verilog_inputs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warnings_are_counted_and_the_first_shown() {
+        let lines = |count| (0..count).map(|i| format!("Warning 195: {i}\nother\n"));
+        let warnings = |count| Warnings::in_output(lines(count).collect::<String>().lines());
+        assert_eq!(
+            warnings(1).to_string(),
+            "OpenSTA gave 1 warning:\n  Warning 195: 0"
+        );
+        let many = warnings(7).to_string();
+        assert!(
+            many.starts_with("OpenSTA gave 7 warnings, starting with:"),
+            "{many}"
+        );
+        assert!(many.ends_with("Warning 195: 4"), "{many}");
+    }
+
+    #[test]
+    fn a_failure_shows_the_end_of_the_output() {
+        let output = (0..20).map(|i| format!("{i}\n")).collect::<String>();
+        assert!(end_of(&output).starts_with("10\n") && end_of(&output).ends_with("19"));
+        assert_eq!(end_of("one"), "one");
+        assert_eq!(end_of(""), "");
+    }
 
     #[test]
     fn parse_version_basic() {

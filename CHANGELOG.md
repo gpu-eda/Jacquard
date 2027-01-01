@@ -18,9 +18,9 @@ the public contracts in `docs/release-process.md` follow stricter rules).
   reports. `NUM_BLOCKS` isn't needed. See Decision 0030.
 - **`jacquard cosim --backend cpu`.** The same compiled backend, with every peripheral model that cosim
   has. The C64 tapeout runs at 0.7 µs per edge on an M4 Pro, about 25 times faster than on its GPU. It
-  supports `--xprop` and `--timing-ir`, and refuses checkpoints and `reg_init`.
+  supports `--xprop` and the timing options, and refuses checkpoints and `reg_init`.
 - **Timing reports from cosim.** `jacquard cosim` takes `--timing-report`, `--timing-summary` and
-  `--timing-report-max-violations`, on every backend, with `--timing-ir`. So setup and hold are checked in
+  `--timing-report-max-violations`, on every backend, with any source of delays. So setup and hold are checked in
   the cycles that a design runs with its peripherals. A path between two related clocks, or between a clock's
   two edges, has the time between those edges. Paths between unrelated clocks aren't checked.
 - **Divided clocks are found in the netlist.** A clock that a flop makes no longer has to be in the config's `clocks`, and
@@ -81,7 +81,7 @@ the public contracts in `docs/release-process.md` follow stricter rules).
   Timing files from version 0.3.1 are right. `opensta-to-ir --refresh` replaces an older one.
 - **`cosim --clock-period` now sets the speed of the clock.** It only changed the UART's baud and the slacks, so
   UART input ran at the wrong rate, and short periods crashed. With a `clocks` list, one of the clocks must
-  have that period.
+  have that period. If that isn't the first clock, the first keeps its own.
 - **A cosim config with no clock period now holds reset.** The clock ran at 40 ns, but the reset and UARTs assumed
   1 ns, so the reset lasted no time.
 - **Netlists with `signed` ports or wires are accepted.** Yosys writes them for designs that use signed ports.
@@ -137,11 +137,16 @@ the public contracts in `docs/release-process.md` follow stricter rules).
   options stop with an error that says what to use. See Decision 0038.
 - **Removed: `--timing-corner`, `--sdf-corner` and `--sdf-debug`.** `--corner` now picks the corner of the timing file as well as the library's. A timing
   file with several corners needs it, where `sim` used to take the first. `--sdf-corner` never had an effect: setup uses the latest of an SDF's three
-  values, and hold the earliest. Cells without delays are always in the debug log.
+  values, and hold the earliest. The debug log names the first five cells without delays.
 - **`cosim` needs `--timed` for arrival times in the output VCD.** It used to add them whenever it had a timing file.
 - **`sim` and `dump-paths` stop if `--clock-period` matches none of the SDC's clocks.** `sim` only warned. To differ on purpose, add
   `--override-sdc-period`, which the timing report lists.
 - **A timing file that can't be read stops the run.** `sim` and `cosim` used to go on without it.
+- **An SDF of another design stops the run.** `--sdf` and `opensta-to-ir` used the library's delays and said nothing. If the SDF fits only in part, the log
+  now has OpenSTA's warnings and how many delays it gave. If OpenSTA fails, the error shows why.
+- **`--sdf` finds the top module in the netlist.** It used the file's name, so without `--top-module` most conversions failed, and all from RTL.
+- **A `--liberty` file that isn't used gives a warning.** A library with a cell-model descriptor, such as SKY130, takes its delays from that.
+- **`cosim --gpu-profile` refuses `--output-vcd`,** which it never wrote.
 - **`dump-paths` reads the timing file.** It ignored `--timing-ir` and `--sdf`, and used library delays instead. It now has the same slacks as
   `sim`'s timing reports, lists every cell and wire on the worst setup and hold paths, and has a `--json` option. The text it prints is different.
 - **Clock periods have no defaults.** `sim` used 25,000 ps for timing checks, `cosim` 40,000 ps, and `dump-paths`, `timing_analysis`
@@ -159,8 +164,8 @@ the public contracts in `docs/release-process.md` follow stricter rules).
   been able to come down that path in that cycle. The MCU SoC's boot goes from 1,819 reports at 25 ns to none.
   `--timing-report` counts what was dropped in `setup_ruled_out` and `hold_ruled_out`, and its schema is
   now 1.4.0. See Decision 0033.
-- **`sim --clock-period <ps>` sets the period for setup checks.** It was fixed at 25 ns, which is now
-  the default, with a warning.
+- **`sim --clock-period <ps>` sets the period for setup checks.** It was fixed at 25 ns. Without a source of
+  delays it's now an error, because it has no effect.
 - **In `--timed` output, a flop's output changes at its clock-to-Q.** It used to change at the arrival
   of the path into the flop. Timed cosim VCDs now work on every backend.
 - **Divided clocks take their edges from the divider flop in cosim.** A `clocks[]`

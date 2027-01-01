@@ -1979,9 +1979,10 @@ fn cmd_cosim(args: CosimArgs) {
                 usage_error(format_args!("--clock-period: {e}"));
             }
         }
-        if args.timing.report.requested() && args.gpu_profile {
+        if args.gpu_profile && (args.timing.report.requested() || args.output_vcd.is_some()) {
             usage_error(format_args!(
-                "--timing-report and --timing-summary don't work with --gpu-profile"
+                "--gpu-profile only measures the kernels, so it doesn't work with --output-vcd, \
+                 --timing-report or --timing-summary"
             ));
         }
         if args.timing.timed && args.output_vcd.is_none() && !args.timing.report.requested() {

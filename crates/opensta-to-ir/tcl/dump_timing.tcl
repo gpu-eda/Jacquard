@@ -95,7 +95,36 @@ foreach cname $corner_names {
     incr ci
 }
 
-if { [string length $sdf_file] > 0 } { read_sdf $sdf_file }
+# How many of the design's delays and checks the SDF gave, from the totals of OpenSTA's reports.
+proc count_annotated { path } {
+    set annotated 0
+    set total 0
+    foreach report {report_annotated_delay report_annotated_check} {
+        $report > $path
+        set fh [open $path]
+        set found [regexp -line {^ +([0-9]+) +([0-9]+) +[0-9]+ *$} [read $fh] -> all given]
+        close $fh
+        if { !$found } { error "$report has no totals" }
+        incr total $all
+        incr annotated $given
+    }
+    return "$annotated $total"
+}
+
+set sdf_annotated ""
+if { [string length $sdf_file] > 0 } {
+    read_sdf $sdf_file
+    set sdf_annotated [count_annotated "$dump_path.annotated"]
+    if { [string match "0 *" $sdf_annotated] } {
+        # The caller stops on this, so don't walk the design first.
+        set fh [open $dump_path "w"]
+        puts $fh "# format-version: 2"
+        puts $fh "# sdf-annotated: $sdf_annotated"
+        puts $fh "# end"
+        close $fh
+        exit 0
+    }
+}
 if { [string length $spef_file] > 0 } { read_spef $spef_file }
 if { [string length $sdc_file] > 0 } { read_sdc $sdc_file }
 
@@ -405,6 +434,7 @@ puts $fh "# format-version: 2"
 puts $fh "# generator-tool: opensta-to-ir $generator_version"
 puts $fh "# generator-opensta: OpenSTA"
 puts $fh "# input-files: [join $input_files {, }]"
+if { $sdf_annotated ne "" } { puts $fh "# sdf-annotated: $sdf_annotated" }
 
 # The SDC's clocks. A generated clock has no period until timing is up to date, which
 # it is by now. Only the first rise and fall of a clock's cycle are kept.

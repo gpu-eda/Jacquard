@@ -79,11 +79,31 @@ check_report() {
 check_report xprop_demo tests/xprop_cosim/xprop_demo_synth.gv tests/xprop_cosim/xprop_demo_stim.vcd
 check_report multi_mem tests/multi_mem_cosim/multi_mem_dut_synth.gv tests/multi_mem_cosim/sim_stimulus.vcd
 
-# A report without delays would look as if every flop passed.
-if "$BIN" sim tests/assert_test/assert_synth.gv tests/assert_test/assert_fail.vcd "$OUT/none.vcd" 1 \
-  --backend cpu --timing-report "$OUT/none.json" > "$OUT/log" 2>&1 ||
-  ! grep -q "need a source of delays" "$OUT/log"; then
+# Stop with this error: stops_with <error> <jacquard arguments...>
+stops_with() {
+  local error="$1"
+  shift
+  if "$BIN" "$@" > "$OUT/log" 2>&1 || ! grep -qe "$error" "$OUT/log"; then
+    cat "$OUT/log"
+    echo "ERROR: this should stop with \"$error\": $*"
+    exit 1
+  fi
+}
+ASSERT=(sim tests/assert_test/assert_synth.gv tests/assert_test/assert_fail.vcd "$OUT/none.vcd" 1 --backend cpu)
+# Without delays, a report would look as if every flop passed, and a period does nothing.
+stops_with "need a source of delays" "${ASSERT[@]}" --timing-report "$OUT/none.json"
+stops_with "--clock-period needs a source of delays" "${ASSERT[@]}" --clock-period 25000
+# Profiling writes no VCD.
+stops_with "doesn't work with --output-vcd" cosim tests/multi_mem_cosim/multi_mem_dut_synth.gv \
+  --config tests/multi_mem_cosim/sim_config.json --gpu-profile --output-vcd "$OUT/none.vcd"
+echo "options that can't work stop the run"
+
+# SKY130's descriptor comes before --liberty (Decision 0019 D5), which the log has to say.
+"$BIN" dump-paths $TT/inv_chain_pnr/inv_chain.v --liberty $TT/inv_chain_pnr/cells.lib \
+  --clock-period 25000 > "$OUT/log" 2>&1
+grep -q "cells.lib isn't used" "$OUT/log" || {
   cat "$OUT/log"
-  echo "ERROR: --timing-report without timing should stop with an error"
+  echo "ERROR: no warning that --liberty isn't used"
   exit 1
-fi
+}
+echo "an unused --liberty is in the log"

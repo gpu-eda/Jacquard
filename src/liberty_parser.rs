@@ -73,6 +73,8 @@ pub struct TimingLibrary {
     pub time_unit: String,
     /// Cells in the library, keyed by cell name
     pub cells: IndexMap<String, CellTiming>,
+    /// Whether it comes from a cell-model descriptor, not a Liberty file.
+    pub from_descriptor: bool,
 }
 
 /// Which process corner to take from a cell library.
@@ -209,6 +211,7 @@ impl TimingLibrary {
             name: ir.library.name.clone(),
             time_unit: "1ps".to_string(),
             cells: IndexMap::new(),
+            from_descriptor: true,
         };
 
         for cell in &ir.cells {
