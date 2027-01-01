@@ -58,7 +58,7 @@ The timing options are the same in `sim`, `cosim` and `dump-paths`.
 | `--sdf <path>` | all three | The same, with the SDF file converted when the run starts. Needs OpenSTA and `--liberty`. |
 | `--sdc <path>` | all three | The SDC file with the design's clocks, for converting `--sdf`. Without it there are no clock arrivals, so `cosim` doesn't check hold, and the other slacks can be wrong. |
 | `--corner <name>` | all three | Process corner of the delays. Needed if the timing file has several. Cells that the file lacks take the library's corner of that name, or its default with a warning. |
-| `--liberty <path>` | all three | Liberty file of the cell library. `--sdf` needs it. Without a timing file, delays come from the library alone: from its [descriptor](adding-a-pdk.md) if it has one, as SKY130, GF180MCU and SG13G2 do, or else from this file. |
+| `--liberty <path>` | all three | Liberty file of the cell library. `--sdf` needs it. Without a timing file, delays come from the library alone: from its [descriptor](adding-a-pdk.md) if it has one, as SKY130, GF180MCU and SG13G2 do, or else from this file. There's a warning if the file isn't used. |
 | `--clock-period <ps>` | all three | Clock period that setup is checked against. It can be left out if the timing file has the SDC's clocks, and for `sim` and `dump-paths` if they share one period. Otherwise those two need it for timing checks. In `cosim` it replaces the config's period, and also sets the speed of the clock. With a `clocks` list, one of those has to have this period, or the first has to have none. There is no default. |
 | `--override-sdc-period <ps>` | all three | Allow `--clock-period` to [differ from the SDC](#clocks-that-differ-from-the-sdc). Takes the SDC's period. |
 | `--timed` | `sim`, `cosim` | Put [arrival times](timing-simulation.md#--timed-output) in the output VCD. |
@@ -125,12 +125,13 @@ Files from before version 0.4.0 don't record clocks, so there's a warning that t
 ### Example: inv_chain_pnr Test Case
 
 ```bash
-# Run with SDF timing
+# Its path takes 1,562 ps, so a 1 ns clock gives setup violations
 cargo run -r --features metal --bin jacquard -- sim \
-    tests/timing_test/inv_chain_pnr/6_final.v \
-    tests/timing_test/inv_chain_pnr/input.vcd \
-    tests/timing_test/inv_chain_pnr/output.vcd 1 \
-    --sdf tests/timing_test/inv_chain_pnr/6_final.sdf --liberty cells.lib --clock-period 25000
+    tests/timing_test/inv_chain_pnr/inv_chain.v \
+    tests/timing_test/inv_chain_pnr/inv_chain_stimulus.vcd output.vcd 1 \
+    --sdf tests/timing_test/inv_chain_pnr/inv_chain_test.sdf \
+    --liberty tests/timing_test/inv_chain_pnr/cells.lib \
+    --clock-period 1000 --timing-summary
 ```
 
 ## Reading Violation Reports

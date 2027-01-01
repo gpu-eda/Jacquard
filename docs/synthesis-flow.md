@@ -219,6 +219,8 @@ Then either set `JACQUARD_OPENSTA_BIN` to the path printed by `./scripts/build-o
 | `--sdf requires OpenSTA: OpenSTA binary not found.` | OpenSTA isn't installed or isn't on PATH. | Run `./scripts/build-opensta.sh`, set `JACQUARD_OPENSTA_BIN`, or install OpenSTA system-wide. |
 | `OpenSTA at <path> is v2.4.0; Jacquard requires v3.1.0 or newer.` | Installed OpenSTA is too old. | Rebuild from `vendor/opensta/` (which is pinned at 3.1.0) or upgrade your system OpenSTA. |
 | `Detected OpenSTA v3.2.0, newer than the latest tested version v3.1.0.` (warning) | OpenSTA version is newer than what Jacquard's test corpus has been validated against. Simulation proceeds. | Report any timing discrepancies as bugs; we'll bump the tested-version range when CI catches up. |
+| `the SDF gave no delay or check of the design.` | None of the SDF's cells and wires are in the netlist. | Use the SDF and netlist of the same layout, and check `--top-module`. |
+| `OpenSTA gave <n> warnings` (warning) | Some of the SDF's cells or wires aren't in the netlist, so part of the design takes library delays. | As above, unless the warnings are about cells that the Liberty file doesn't have, such as RAMs. |
 | `--sdf requires --liberty <PATH>.` | OpenSTA needs the Liberty library to link the design. | Pass `--liberty <PATH>` alongside `--sdf`. |
 
 For licensing context (Jacquard is permissively-licensed, OpenSTA is GPL-3, and Jacquard's runtime subprocess invocation is permitted but bundling is not), see [`architecture/decisions/0006-sdf-preprocessing-model.md`](architecture/decisions/0006-sdf-preprocessing-model.md).
