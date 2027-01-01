@@ -106,6 +106,11 @@ optional = true
 version = "0.1"
 optional = true
 
+# 0.2.0, the latest release, sometimes aborts when a design can't be divided evenly. The fork adds
+# only the fix. Later versions of mt-kahypar have one too, so drop this once a release includes it.
+[patch.crates-io]
+mt-kahypar = { git = "https://github.com/robtaylor/mt-kahypar-rs", rev = "a3092c927be5b764d4554074aeb28941d25f4bb1" }
+
 [lib]
 # Keep the library crate name `jacquard` (independent of the package name
 # above) so every `use jacquard::…` in src/bin and tests stays untouched.
