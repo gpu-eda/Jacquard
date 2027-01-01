@@ -16,7 +16,7 @@
 **Dataset**: Some (namely, netlists after AIG transformation in Steps 1-2 below, and reference VCDs) input data is available [here](https://drive.google.com/drive/folders/1M42vFoVZhG4ZjyD1hqYD0Hrw8F1rwNXd?usp=drive_link) .
 
 ## Step 0. Download the AIG Process Kit
-Go to [aigpdk](./aigpdk) directory where you can download `aigpdk.lib`, `aigpdk_nomem.lib`, `aigpdk.v`, and `memlib_yosys.txt`. You will need them later in the flow.
+Go to [aigpdk](./aigpdk) directory where you can download `aigpdk.lib`, `aigpdk_nomem.lib`, `aigpdk.v`, `memlib_yosys.txt`, and `gem_formal.v`. You will need them later in the flow.
 
 Before continuing, make sure your design's logic storage is edge-triggered
 flip-flops — a raw latch left in the gate-level logic is rejected (async
@@ -98,12 +98,18 @@ write -format verilog -hierarchy -out gatelevel.gv
 ### Use Yosys: Example script
 ``` tcl
 # if you exited Yosys in step 2, you can read back in your memory_mapped.v yourself.
-# read_verilog memory_mapped.v
+# read_verilog -sv memory_mapped.v
 # hierarchy -check -top TOP_MODULE
+
+# keep $display cells that print the same text apart
+setattr -set keep 1 t:$print
 
 # synthesis
 synth -flatten
-delete t:$print
+
+# turn assertions and $display into cells that Jacquard checks and prints.
+# to leave them out, use `chformal -remove` and `delete t:$print` instead.
+techmap -map path/to/gem_formal.v
 
 # change path/to/aigpdk_nomem.lib to a correct path. same for other commands.
 dfflibmap -liberty path/to/aigpdk_nomem.lib
@@ -113,6 +119,12 @@ opt_clean -purge
 techmap
 abc -liberty path/to/aigpdk_nomem.lib
 opt_clean -purge
+
+# the text of each $display, which Jacquard reads from gatelevel.json
+rename -enumerate -pattern gem_display_% t:GEM_DISPLAY
+select t:GEM_DISPLAY
+write_json -selected gatelevel.json
+select -clear
 
 # write out
 write_verilog gatelevel.gv
