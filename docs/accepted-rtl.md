@@ -111,7 +111,7 @@ The following are synthesizable and produce correct simulation output:
 **SystemVerilog-2017 (via yosys-slang `read_slang`):**
 - Packages and package imports
 - Interfaces (including modports)
-- `always_ff`, `always_comb`, `always_latch`
+- `always_ff`, `always_comb`
 - `logic`, `enum`, `struct`, `union` (synthesizable forms)
 - Parameters with complex types; advanced `generate` (`if`, `for`, `case`)
 - Casting and type conversions (synthesizable)
@@ -176,9 +176,8 @@ blocks) synthesize correctly via the `GEM_ASSERT` mapping above.
 controls and most `initial` blocks (other than register initialization) without a
 warning.
 
-**Latches are not supported.** Jacquard's GPU emulator core is synchronous
-only — see `docs/synthesis-flow.md` for the latch constraint. A latch inferred
-from RTL causes a synthesis or AIG-load error.
+**Latches are not supported.** Synthesis stops and lists each one with its source line.
+To gate a clock, use an enable in the flop's block, or a `CKLNQD` cell.
 
 ---
 
