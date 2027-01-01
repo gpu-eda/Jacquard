@@ -79,6 +79,7 @@ the public contracts in `docs/release-process.md` follow stricter rules).
 
 ### Fixed
 
+- **With `--xprop`, an assertion of an unknown value fails, as in Verilog.** Before, `sim` used whatever bit stood for it.
 - **`cosim` checks the design's assertions, and prints its `$display` messages.** It ignored both, so a run with a
   failing assertion passed. Now it ends with `SIMULATION: FAILED` and a non-zero exit code. A design with
   either is read back after every edge, so it can't skip idle edges.

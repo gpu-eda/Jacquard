@@ -100,8 +100,20 @@ pub struct SimControlNode {
     /// The condition input pin with invert (last bit)
     /// When this evaluates to 1, the control action fires.
     pub condition_iv: usize,
+    /// When an assertion is checked: its enable and clock edge, without its value. An
+    /// unknown `condition_iv` fails only if this is known to be 1.
+    pub enable_iv: usize,
     /// Optional message ID for display purposes
     pub message_id: u32,
+}
+
+impl SimControlNode {
+    /// The signals to keep in the state. None if it can never fire.
+    pub fn outputs(&self) -> impl Iterator<Item = usize> {
+        let fires = self.condition_iv != 0;
+        let enable = (fires && self.enable_iv > 1).then_some(self.enable_iv);
+        fires.then_some(self.condition_iv).into_iter().chain(enable)
+    }
 }
 
 /// A display node for $display/$write system tasks.
@@ -199,7 +211,7 @@ impl EndpointGroup<'_> {
                 }
             }
             Self::SimControl(ctrl) => {
-                f(ctrl.condition_iv >> 1);
+                ctrl.outputs().for_each(|iv| f(iv >> 1));
             }
             Self::Display(disp) => {
                 f(disp.enable_iv >> 1);
@@ -3467,11 +3479,12 @@ impl AIG {
                 // The condition for firing an assertion event:
                 // fire = clk_enable && EN && !A
                 // We store the "fire" condition (inverted A ANDed with EN and clock)
-                let fire_condition = aig.add_and_gate(ap_en_iv, ap_a_iv ^ 1);
-                let fire_condition = aig.add_and_gate(fire_condition, ap_clken_iv);
+                let enable = aig.add_and_gate(ap_en_iv, ap_clken_iv);
+                let fire_condition = aig.add_and_gate(enable, ap_a_iv ^ 1);
 
                 let simcontrol = aig.simcontrols.entry(cellid).or_default();
                 simcontrol.condition_iv = fire_condition;
+                simcontrol.enable_iv = enable;
                 simcontrol.control_type = None; // Assertion, not $stop/$finish
                 simcontrol.message_id = cellid as u32; // Use cell ID as message ID for now
 

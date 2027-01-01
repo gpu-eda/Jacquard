@@ -4109,7 +4109,8 @@ fn run_cosim_generic<B: CosimBackend>(
                     }
                 }
                 let time = edge_tick as u64 * backend.gcd_ps();
-                state_events.check(output_state, edge_tick, time);
+                let goes_on = state_events.check(output_state, edge_tick, time);
+                assert!(goes_on, "cosim can't end a run on a $finish yet");
                 // Draw on every edge whether or not an output VCD consumes it,
                 // so the streams' positions depend only on the edge count and
                 // a checkpoint taken without a VCD resumes them correctly.

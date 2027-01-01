@@ -349,11 +349,13 @@ impl FlatteningPart {
                         .insert(dff.en_iv << 1 | (dff.d_iv & 1), None);
                 }
                 EndpointGroup::SimControl(ctrl) => {
-                    // SimControl condition is always active (no clock enable)
-                    comb_outputs_activations
-                        .entry(ctrl.condition_iv >> 1)
-                        .or_default()
-                        .insert(2 | (ctrl.condition_iv & 1), None);
+                    // Always active (no clock enable)
+                    for iv in ctrl.outputs() {
+                        comb_outputs_activations
+                            .entry(iv >> 1)
+                            .or_default()
+                            .insert(2 | (iv & 1), None);
+                    }
                 }
                 EndpointGroup::Display(disp) => {
                     // Display enable is always active (no clock enable for now)
@@ -629,12 +631,11 @@ impl FlatteningPart {
                     input_map.insert(dff.q, pos);
                 }
                 EndpointGroup::SimControl(ctrl) => {
-                    // SimControl condition is like a primary output - always active
-                    if ctrl.condition_iv == 0 {
-                        continue;
+                    // Like a primary output: always active
+                    for iv in ctrl.outputs() {
+                        let pos = self.place_output(iv, 1);
+                        output_map.insert(iv, pos);
                     }
-                    let pos = self.place_output(ctrl.condition_iv, 1);
-                    output_map.insert(ctrl.condition_iv, pos);
                 }
                 EndpointGroup::Display(disp) => {
                     // Display enable condition
@@ -910,9 +911,18 @@ impl FlatteningPart {
     }
 }
 
-/// (cell_id, state_bit_position, message_id, control_type).
-/// control_type: None = assertion, Some(Stop) = $stop, Some(Finish) = $finish
-pub type AssertionPosition = (usize, u32, u32, Option<crate::aig::SimControlType>);
+/// Where an assertion, `$stop` or `$finish` is in the state.
+#[derive(Debug, Clone)]
+pub struct AssertionPosition {
+    pub cell_id: usize,
+    pub condition_pos: u32,
+    /// None if it's always enabled.
+    pub enable_pos: Option<u32>,
+    pub message_id: u32,
+    /// None for an assertion.
+    pub control_type: Option<crate::aig::SimControlType>,
+}
+
 /// Where a `$display` and its arguments are in the state.
 #[derive(Debug, Clone)]
 pub struct DisplayPosition {
@@ -935,25 +945,21 @@ fn assertion_positions(aig: &AIG, output_map: &IndexMap<usize, u32>) -> Vec<Asse
         .simcontrols
         .iter()
         .filter_map(|(&cell_id, ctrl)| {
-            // Get the position of the condition in the output state
-            output_map
-                .get(&ctrl.condition_iv)
-                .map(|&pos| (cell_id, pos, ctrl.message_id, ctrl.control_type))
+            let &condition_pos = output_map.get(&ctrl.condition_iv)?;
+            Some(AssertionPosition {
+                cell_id,
+                condition_pos,
+                enable_pos: output_map.get(&ctrl.enable_iv).copied(),
+                message_id: ctrl.message_id,
+                control_type: ctrl.control_type,
+            })
         })
         .collect();
 
     if !positions.is_empty() {
         clilog::info!("Found {} assertion/simcontrol nodes", positions.len());
-        for &(cell_id, pos, msg_id, ctrl_type) in &positions {
-            clilog::debug!(
-                "  Assertion: cell={}, pos={} (word={}, bit={}), msg_id={}, type={:?}",
-                cell_id,
-                pos,
-                pos >> 5,
-                pos & 31,
-                msg_id,
-                ctrl_type
-            );
+        for position in &positions {
+            clilog::debug!("  {:?}", position);
         }
     }
     positions
@@ -1387,7 +1393,7 @@ impl FlattenedScriptV1 {
             .collect();
         let first_output = input_layout.len().div_ceil(32) as u32 * 32;
         let mut output_map = IndexMap::new();
-        let conditions = aig.simcontrols.values().map(|c| c.condition_iv);
+        let conditions = aig.simcontrols.values().flat_map(|c| c.outputs());
         let displays = aig
             .displays
             .values()
@@ -1398,7 +1404,7 @@ impl FlattenedScriptV1 {
             .iter()
             .copied()
             .filter(|&iv| iv > 1)
-            .chain(conditions.filter(|&iv| iv != 0))
+            .chain(conditions)
             .chain(displays)
         {
             let pos = first_output + output_map.len() as u32;

@@ -129,7 +129,7 @@ standard Yosys synthesis:
 
 | RTL construct | Result | Notes |
 |---|---|---|
-| `$assert`, `$assume`, immediate `assert property` | `GEM_ASSERT` cell | Visible in simulation as assertion failures. One without a clock, as in `always_comb`, is checked at every clock edge. `$cover` is silently dropped. |
+| `$assert`, `$assume`, immediate `assert property` | `GEM_ASSERT` cell | Visible in simulation as assertion failures. One without a clock, as in `always_comb`, is checked at every clock edge, with the values from just before it, so the values after the run's last edge aren't checked. With `--xprop`, an assertion of an unknown value fails. `$cover` is silently dropped. |
 | `$display`, `$write` (→ Yosys `$print`) | `GEM_DISPLAY` cells | The text goes to standard output. See [Messages](#messages). |
 | Inferred synchronous memories | `$__RAMGEM_SYNC_` (RAMGEM) | Mapped via `aigpdk/memlib_yosys.txt`. |
 | Other memories, such as those with an asynchronous read | Flops | A few seconds to synthesize for a register file, minutes for 4,096 words. Larger ones stop with an error. |

@@ -27,27 +27,27 @@ pub fn raise_state_events(
         });
     };
 
-    for &(cell_id, pos, message_id, control_type) in &script.assertion_positions {
-        if state.bit(0, pos) {
-            let event_type = match control_type {
+    // As in Verilog, an unknown condition to check or print is false, but an assertion of
+    // an unknown value fails.
+    let is_one = |pos: u32| state.bit(0, pos) && !state.is_x(0, pos);
+    for assertion in &script.assertion_positions {
+        let pos = assertion.condition_pos;
+        let fails_if_unknown = assertion.control_type.is_none();
+        let fires = assertion.enable_pos.is_none_or(is_one)
+            && (is_one(pos) || fails_if_unknown && state.is_x(0, pos));
+        if fires {
+            let event_type = match assertion.control_type {
                 None => EventType::AssertFail,
                 Some(SimControlType::Stop) => EventType::Stop,
                 Some(SimControlType::Finish) => EventType::Finish,
             };
-            raise(events, event_type, message_id);
-            clilog::debug!(
-                "[cycle {}] Assertion condition fired: cell={}, pos={}, type={:?}",
-                cycle_i,
-                cell_id,
-                pos,
-                control_type
-            );
+            raise(events, event_type, assertion.message_id);
+            clilog::debug!("[cycle {}] Fired: {:?}", cycle_i, assertion);
         }
     }
     let mut text = Vec::new();
     for display in &script.display_positions {
-        // As in Verilog, an unknown condition is false.
-        if !state.bit(0, display.enable_pos) || state.is_x(0, display.enable_pos) {
+        if !is_one(display.enable_pos) {
             continue;
         }
         let arg = |&arg: &DisplayArgBit| match arg {
@@ -145,7 +145,8 @@ impl<'a> StateEvents<'a> {
     }
 
     pub fn assertion_failures(&self) -> usize {
-        self.stats.assertion_failures as usize
+        // Only assertions use the buffer, as nothing makes a `$stop` or `$finish` yet.
+        (self.stats.assertion_failures + self.stats.events_dropped) as usize
     }
 
     pub fn report(&self, cycles: usize) {
