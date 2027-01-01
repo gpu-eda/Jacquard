@@ -40,7 +40,7 @@
             window.path_to_searchindex_js = "searchindex-8c9c4e9a.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-01e41daa.js"></script>
+        <script src="toc-673e4a50.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -15552,6 +15552,7 @@ persistent plans here.</p>
 <tr><td><a href="#timing-reports-in-cosim">Timing reports in cosim</a></td><td>Built; both phases measured</td></tr>
 <tr><td><a href="#clocks-from-the-design-and-its-sdc">Clocks from the design and its SDC</a></td><td>Active — Phase 2</td></tr>
 <tr><td><a href="#one-set-of-timing-options">One set of timing options</a></td><td>Active — Phase 4 next</td></tr>
+<tr><td><a href="#rtl-in-several-files">RTL in several files</a></td><td>Active</td></tr>
 <tr><td><a href="#weekly-benchmarks-on-every-architecture">Weekly benchmarks on every architecture</a></td><td>Approved</td></tr>
 <tr><td><a href="#rise-and-fall-timing-then-a-value-check">Rise and fall timing, then a value check</a></td><td>Active — Phase 1 built, Phase 2 next</td></tr>
 <tr><td><a href="#plan--python-engine-as-a-bundled-binary-wheel">Python engine as a bundled binary wheel</a></td><td>Deferred — packaging decision is <a href="https://github.com/gpu-eda/Jacquard/issues/161">#161</a></td></tr>
@@ -17355,6 +17356,41 @@ and <code>cosim --timed</code> without <code>--output-vcd</code>.</li>
 <ul>
 <li><strong>Options that aren’t about timing,</strong> beyond their headings and the reference page.</li>
 <li><strong><code>--timing-report</code>’s format,</strong> which has its own <a href="#decision-0008--structured-timing-output-as-first-class-deliverable">contract</a>.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="rtl-in-several-files"><a class="header" href="#rtl-in-several-files">RTL in several files</a></h1>
+<p><strong>Status:</strong> Active</p>
+<p><strong>Goal:</strong> simulate RTL that is split over several files, with include folders and defines, without joining it by hand first. This is for built-in synthesis.</p>
+<h2 id="what-the-user-does"><a class="header" href="#what-the-user-does">What the user does</a></h2>
+<p>Give a file list in place of the design:</p>
+<pre><code>jacquard sim chip.f input.vcd output.vcd 1
+</code></pre>
+<p><code>chip.f</code> is the list that other simulators take:</p>
+<pre><code>+incdir+include
++define+WIDTH=8
+rtl/pkg.sv
+rtl/top.sv
+</code></pre>
+<ul>
+<li>Paths are relative to the list’s folder. Lists can include others with <code>-F</code>.</li>
+<li><code>sim</code> and <code>cosim</code> take it. There are no new options, and one file works as before.</li>
+<li>It supports <code>+incdir+</code>, <code>-I</code>, <code>+define+</code>, <code>-D</code>, <code>-F</code> and comments. Anything else in the list is an error that names the line.</li>
+</ul>
+<p>Separate <code>-I</code> and <code>-D</code> options were left out. They would do the same in a second way, and a list with two lines covers them.</p>
+<h2 id="how-it-works-2"><a class="header" href="#how-it-works-2">How it works</a></h2>
+<ol>
+<li><code>src/synth.rs</code> reads the list. <code>read_slang</code> can read one too, but Jacquard has to know the files for its cache.</li>
+<li>It copies each listed file, and every file in the include folders, into the folder that Yosys can see. They keep their paths, so errors and source lines show the user’s own names.</li>
+<li>The cache key covers the names and contents of the copied files. Yosys can’t read any others, so a change can’t be missed.</li>
+</ol>
+<p>yosys-slang’s list of the files it read (<code>--Mall</code>) would be smaller, but the pinned build doesn’t write it.</p>
+<h2 id="done-when"><a class="header" href="#done-when">Done when</a></h2>
+<ul>
+<li>A CI test simulates a design with a package, an include folder and a define, and checks its outputs.</li>
+<li>Changing only an included file causes a new synthesis.</li>
+<li>A missing file, and an unknown line in the list, give clear errors.</li>
+<li>An error in the RTL names the user’s file and line.</li>
+<li><code>docs/accepted-rtl.md</code> describes it, and this plan is deleted.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="weekly-benchmarks-on-every-architecture"><a class="header" href="#weekly-benchmarks-on-every-architecture">Weekly benchmarks on every architecture</a></h1>
