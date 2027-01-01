@@ -314,8 +314,7 @@ impl Cones {
             let dff = &aig.dffs[&flop.cell];
             let checks: Vec<_> = checks(flop)
                 .map(|check| {
-                    let clock = fanin.tables.clock_arrivals.get(&check.clock_pin);
-                    let clock = clock.copied().unwrap_or_default();
+                    let clock = fanin.tables.clock_arrival(check.clock_pin);
                     (place[check.data_pin], clock, check)
                 })
                 .collect();

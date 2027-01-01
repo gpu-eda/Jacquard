@@ -40,7 +40,6 @@ Liberty file (sky130_fd_sc_hd__tt_025C_1v80.lib). Key values at typical corner:
 | dfxtp_1 hold | ~-40 |
 
 Note: Actual values depend on load capacitance and input transition time.
-The defaults in `TimingLibrary::default_sky130()` are approximate.
 
 ## Pre-Layout (Liberty-Only) Timing Validation
 

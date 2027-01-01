@@ -437,7 +437,6 @@ mod tests {
             json_path: None,
             sdf: None,
             sdf_corner: "typ".into(),
-            worst_paths: 0,
             sdf_debug: false,
             clock_period_ps: None,
             xprop,

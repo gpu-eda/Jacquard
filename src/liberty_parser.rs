@@ -64,76 +64,6 @@ pub struct CellTiming {
     pub pins: IndexMap<String, PinTiming>,
 }
 
-impl CellTiming {
-    /// Get the maximum propagation delay through this cell (for combinational cells).
-    /// Returns (rise_delay_ps, fall_delay_ps).
-    pub fn max_combinational_delay(&self) -> (u64, u64) {
-        let mut max_rise = 0u64;
-        let mut max_fall = 0u64;
-
-        for pin in self.pins.values() {
-            if pin.direction == "output" {
-                for arc in &pin.timing_arcs {
-                    if arc.timing_type.is_none()
-                        || arc.timing_type.as_deref() == Some("combinational")
-                    {
-                        if let Some(rise) = arc.cell_rise_ps {
-                            max_rise = max_rise.max(rise);
-                        }
-                        if let Some(fall) = arc.cell_fall_ps {
-                            max_fall = max_fall.max(fall);
-                        }
-                    }
-                }
-            }
-        }
-
-        (max_rise, max_fall)
-    }
-
-    /// Get setup time for data pin relative to clock (for sequential cells).
-    /// Returns (rise_setup_ps, fall_setup_ps) for rising edge of clock.
-    pub fn setup_time(&self, data_pin: &str) -> Option<(u64, u64)> {
-        let pin = self.pins.get(data_pin)?;
-        for arc in &pin.timing_arcs {
-            if arc.timing_type.as_deref() == Some("setup_rising") {
-                return Some((
-                    arc.rise_constraint_ps.unwrap_or(0),
-                    arc.fall_constraint_ps.unwrap_or(0),
-                ));
-            }
-        }
-        None
-    }
-
-    /// Get hold time for data pin relative to clock (for sequential cells).
-    /// Returns (rise_hold_ps, fall_hold_ps) for rising edge of clock.
-    pub fn hold_time(&self, data_pin: &str) -> Option<(u64, u64)> {
-        let pin = self.pins.get(data_pin)?;
-        for arc in &pin.timing_arcs {
-            if arc.timing_type.as_deref() == Some("hold_rising") {
-                return Some((
-                    arc.rise_constraint_ps.unwrap_or(0),
-                    arc.fall_constraint_ps.unwrap_or(0),
-                ));
-            }
-        }
-        None
-    }
-
-    /// Get clock-to-Q delay for output pin (for sequential cells).
-    /// Returns (rise_delay_ps, fall_delay_ps).
-    pub fn clock_to_q(&self, output_pin: &str) -> Option<(u64, u64)> {
-        let pin = self.pins.get(output_pin)?;
-        for arc in &pin.timing_arcs {
-            if arc.timing_type.as_deref() == Some("rising_edge") {
-                return Some((arc.cell_rise_ps.unwrap_or(0), arc.cell_fall_ps.unwrap_or(0)));
-            }
-        }
-        None
-    }
-}
-
 /// A Liberty timing library containing cell timing data.
 #[derive(Debug, Clone, Default)]
 pub struct TimingLibrary {
@@ -146,10 +76,8 @@ pub struct TimingLibrary {
 }
 
 /// Resolve the runtime [`TimingLibrary`] a run should consume, applying the
-/// ADR 0019 D5 precedence — the single implementation shared by the `sim
-/// --timed` static-timing path, the no-SDF pre-layout timing path
-/// (`src/sim/setup.rs`), the SDF / timing-IR `liberty_fallback`, and the
-/// `dump-paths` command.
+/// ADR 0019 D5 precedence. `src/sim/setup.rs` uses it for timing before
+/// layout, and for cells that a timing IR lacks.
 ///
 /// Precedence:
 /// 1. **descriptor L4** — cell-model-IR (ADR 0019): explicit
@@ -218,10 +146,7 @@ impl TimingLibrary {
     /// This is the descriptor-driven counterpart of [`Self::from_file`]: instead
     /// of parsing a `.lib` at runtime, the per-cell-type timing is taken from
     /// the IR's pre-extracted, corner-keyed [`cell_model_ir::CellTiming`] arcs.
-    /// The resulting library exposes the *same* aggregate views the runtime
-    /// consumes (`and_gate_delay` / `dff_timing` / `sram_timing` /
-    /// `max_combinational_delay` / `clock_to_q` / `setup_time` / `hold_time`),
-    /// so its users needn't know which one the library came from.
+    /// It has the same arcs as a parsed `.lib`, so its users needn't know which it came from.
     ///
     /// `corner_index` selects which within-corner derate triple to read; the
     /// **typ** value is rounded to integer ps (the legacy `TimingLibrary` is
@@ -257,10 +182,7 @@ impl TimingLibrary {
             for arc in &timing.delays {
                 let timing_type = match arc.kind {
                     cell_model_ir::DelayKind::Combinational => None,
-                    // Clock→output: surface as `rising_edge` (what
-                    // `clock_to_q` / `sram_timing` look up). The reference
-                    // edge is implied by the cell's clock; negedge cells'
-                    // Q-arc still keys here, matching the legacy lookup.
+                    // `rising_edge`, whichever edge the cell's clock uses.
                     cell_model_ir::DelayKind::ClockToOutput => Some("rising_edge".to_string()),
                 };
                 let pin = ct
@@ -284,12 +206,7 @@ impl TimingLibrary {
             }
 
             for arc in &timing.constraints {
-                // Only setup/hold are consumed; map onto the rising-edge
-                // timing-type strings the aggregate views match. The IR's
-                // `edge` distinguishes rising/falling reference clocks; the
-                // runtime only reads `*_rising`, so falling-edge constraints
-                // (negedge cells) project to `*_falling` and are ignored —
-                // identical to a real `.lib` parse.
+                // Liberty's names for the timing types.
                 let edge = match arc.edge {
                     cell_model_ir::ClockEdge::Rising => "rising",
                     cell_model_ir::ClockEdge::Falling => "falling",
@@ -322,147 +239,6 @@ impl TimingLibrary {
 
             lib.cells.insert(cell.cell_type.clone(), ct);
         }
-
-        lib
-    }
-
-    /// Create a TimingLibrary with default SKY130 timing values.
-    ///
-    /// These are approximate values based on typical SKY130 HD cell characteristics.
-    /// For accurate timing, provide a proper Liberty file from the Skywater PDK.
-    pub fn default_sky130() -> Self {
-        // SKY130 typical timing values (in picoseconds):
-        // - Inverter: ~30ps
-        // - 2-input gates: ~50ps
-        // - Complex gates (AOI/OAI): ~60-80ps
-        // - DFF clk-to-Q: ~150ps
-        // - DFF setup: ~80ps
-        // - DFF hold: ~20ps
-        // - SRAM read: ~500ps (conservative estimate)
-
-        let mut lib = TimingLibrary {
-            name: "sky130_default".to_string(),
-            time_unit: "1ps".to_string(),
-            cells: IndexMap::new(),
-        };
-
-        // Add generic AND gate timing (used for all combinational logic)
-        let mut and_cell = CellTiming {
-            name: "AND2".to_string(),
-            pins: IndexMap::new(),
-        };
-        let and_out = PinTiming {
-            name: "X".to_string(),
-            direction: "output".to_string(),
-            is_clock: false,
-            timing_arcs: vec![TimingArc {
-                related_pin: "A".to_string(),
-                timing_type: None,
-                cell_rise_ps: Some(50),
-                cell_fall_ps: Some(50),
-                rise_constraint_ps: None,
-                fall_constraint_ps: None,
-                sense: ArcSense::Either,
-            }],
-        };
-        and_cell.pins.insert("X".to_string(), and_out);
-        lib.cells.insert("AND2".to_string(), and_cell);
-
-        // Also add as AND2_00_0 for compatibility with existing lookup
-        let mut and_compat = CellTiming {
-            name: "AND2_00_0".to_string(),
-            pins: IndexMap::new(),
-        };
-        let and_compat_out = PinTiming {
-            name: "Y".to_string(),
-            direction: "output".to_string(),
-            is_clock: false,
-            timing_arcs: vec![TimingArc {
-                related_pin: "A".to_string(),
-                timing_type: None,
-                cell_rise_ps: Some(50),
-                cell_fall_ps: Some(50),
-                rise_constraint_ps: None,
-                fall_constraint_ps: None,
-                sense: ArcSense::Either,
-            }],
-        };
-        and_compat.pins.insert("Y".to_string(), and_compat_out);
-        lib.cells.insert("AND2_00_0".to_string(), and_compat);
-
-        // Add DFF timing
-        let mut dff_cell = CellTiming {
-            name: "DFF".to_string(),
-            pins: IndexMap::new(),
-        };
-        // D pin with setup/hold
-        let d_pin = PinTiming {
-            name: "D".to_string(),
-            direction: "input".to_string(),
-            is_clock: false,
-            timing_arcs: vec![
-                TimingArc {
-                    related_pin: "CLK".to_string(),
-                    timing_type: Some("setup_rising".to_string()),
-                    cell_rise_ps: None,
-                    cell_fall_ps: None,
-                    rise_constraint_ps: Some(80),
-                    fall_constraint_ps: Some(80),
-                    sense: ArcSense::Either,
-                },
-                TimingArc {
-                    related_pin: "CLK".to_string(),
-                    timing_type: Some("hold_rising".to_string()),
-                    cell_rise_ps: None,
-                    cell_fall_ps: None,
-                    rise_constraint_ps: Some(20),
-                    fall_constraint_ps: Some(20),
-                    sense: ArcSense::Either,
-                },
-            ],
-        };
-        dff_cell.pins.insert("D".to_string(), d_pin);
-        // Q pin with clk-to-Q
-        let q_pin = PinTiming {
-            name: "Q".to_string(),
-            direction: "output".to_string(),
-            is_clock: false,
-            timing_arcs: vec![TimingArc {
-                related_pin: "CLK".to_string(),
-                timing_type: Some("rising_edge".to_string()),
-                cell_rise_ps: Some(150),
-                cell_fall_ps: Some(150),
-                rise_constraint_ps: None,
-                fall_constraint_ps: None,
-                sense: ArcSense::Either,
-            }],
-        };
-        dff_cell.pins.insert("Q".to_string(), q_pin);
-        lib.cells.insert("DFF".to_string(), dff_cell);
-
-        // Add SRAM timing (for CF_SRAM_* cells)
-        let mut sram_cell = CellTiming {
-            name: "$__RAMGEM_SYNC_".to_string(),
-            pins: IndexMap::new(),
-        };
-        let rd_data_pin = PinTiming {
-            name: "PORT_R_RD_DATA".to_string(),
-            direction: "output".to_string(),
-            is_clock: false,
-            timing_arcs: vec![TimingArc {
-                related_pin: "PORT_R_CLK".to_string(),
-                timing_type: Some("rising_edge".to_string()),
-                cell_rise_ps: Some(500),
-                cell_fall_ps: Some(500),
-                rise_constraint_ps: None,
-                fall_constraint_ps: None,
-                sense: ArcSense::Either,
-            }],
-        };
-        sram_cell
-            .pins
-            .insert("PORT_R_RD_DATA".to_string(), rd_data_pin);
-        lib.cells.insert("$__RAMGEM_SYNC_".to_string(), sram_cell);
 
         lib
     }
@@ -507,131 +283,6 @@ impl TimingLibrary {
     pub fn get_cell(&self, name: &str) -> Option<&CellTiming> {
         self.cells.get(name)
     }
-
-    /// Get combinational delay for an AND gate variant.
-    /// The AIGPDK uses AND2_XY_Z naming where X,Y are inversion flags.
-    pub fn and_gate_delay(&self, cell_name: &str) -> Option<(u64, u64)> {
-        self.cells
-            .get(cell_name)
-            .map(|c| c.max_combinational_delay())
-    }
-
-    /// Get delay for the inverter cell (INV).
-    pub fn inv_delay(&self) -> Option<(u64, u64)> {
-        self.cells.get("INV").map(|c| c.max_combinational_delay())
-    }
-
-    /// Get delay for the buffer cell (BUF).
-    pub fn buf_delay(&self) -> Option<(u64, u64)> {
-        self.cells.get("BUF").map(|c| c.max_combinational_delay())
-    }
-
-    /// Get DFF timing information.
-    pub fn dff_timing(&self) -> Option<DFFTiming> {
-        let cell = self.cells.get("DFF")?;
-        Some(DFFTiming {
-            setup_rise_ps: cell.setup_time("D").map(|(r, _)| r).unwrap_or(0),
-            setup_fall_ps: cell.setup_time("D").map(|(_, f)| f).unwrap_or(0),
-            hold_rise_ps: cell.hold_time("D").map(|(r, _)| r).unwrap_or(0),
-            hold_fall_ps: cell.hold_time("D").map(|(_, f)| f).unwrap_or(0),
-            clk_to_q_rise_ps: cell.clock_to_q("Q").map(|(r, _)| r).unwrap_or(0),
-            clk_to_q_fall_ps: cell.clock_to_q("Q").map(|(_, f)| f).unwrap_or(0),
-        })
-    }
-
-    /// Get DFFSR (DFF with set/reset) timing information.
-    pub fn dffsr_timing(&self) -> Option<DFFTiming> {
-        let cell = self.cells.get("DFFSR")?;
-        Some(DFFTiming {
-            setup_rise_ps: cell.setup_time("D").map(|(r, _)| r).unwrap_or(0),
-            setup_fall_ps: cell.setup_time("D").map(|(_, f)| f).unwrap_or(0),
-            hold_rise_ps: cell.hold_time("D").map(|(r, _)| r).unwrap_or(0),
-            hold_fall_ps: cell.hold_time("D").map(|(_, f)| f).unwrap_or(0),
-            clk_to_q_rise_ps: cell.clock_to_q("Q").map(|(r, _)| r).unwrap_or(0),
-            clk_to_q_fall_ps: cell.clock_to_q("Q").map(|(_, f)| f).unwrap_or(0),
-        })
-    }
-
-    /// Get SRAM timing information.
-    pub fn sram_timing(&self) -> Option<SRAMTiming> {
-        let cell = self.cells.get("$__RAMGEM_SYNC_")?;
-
-        // Get read data output timing (clock to Q)
-        let read_delay = cell
-            .pins
-            .get("PORT_R_RD_DATA")
-            .and_then(|p| {
-                p.timing_arcs.iter().find_map(|arc| {
-                    if arc.timing_type.as_deref() == Some("rising_edge") {
-                        Some((arc.cell_rise_ps.unwrap_or(0), arc.cell_fall_ps.unwrap_or(0)))
-                    } else {
-                        None
-                    }
-                })
-            })
-            .unwrap_or((0, 0));
-
-        Some(SRAMTiming {
-            read_clk_to_data_rise_ps: read_delay.0,
-            read_clk_to_data_fall_ps: read_delay.1,
-            // Setup/hold for address and data inputs (simplified)
-            addr_setup_ps: 0, // These use falling edge timing which is 0.0001ps
-            addr_hold_ps: 0,
-            write_data_setup_ps: 0,
-            write_data_hold_ps: 0,
-        })
-    }
-}
-
-/// DFF timing parameters.
-#[derive(Debug, Clone, Default)]
-pub struct DFFTiming {
-    /// Setup time for rising data transition (ps)
-    pub setup_rise_ps: u64,
-    /// Setup time for falling data transition (ps)
-    pub setup_fall_ps: u64,
-    /// Hold time for rising data transition (ps)
-    pub hold_rise_ps: u64,
-    /// Hold time for falling data transition (ps)
-    pub hold_fall_ps: u64,
-    /// Clock-to-Q delay for rising output (ps)
-    pub clk_to_q_rise_ps: u64,
-    /// Clock-to-Q delay for falling output (ps)
-    pub clk_to_q_fall_ps: u64,
-}
-
-impl DFFTiming {
-    /// Get maximum setup time (ps).
-    pub fn max_setup(&self) -> u64 {
-        self.setup_rise_ps.max(self.setup_fall_ps)
-    }
-
-    /// Get maximum hold time (ps).
-    pub fn max_hold(&self) -> u64 {
-        self.hold_rise_ps.max(self.hold_fall_ps)
-    }
-
-    /// Get maximum clock-to-Q delay (ps).
-    pub fn max_clk_to_q(&self) -> u64 {
-        self.clk_to_q_rise_ps.max(self.clk_to_q_fall_ps)
-    }
-}
-
-/// SRAM timing parameters.
-#[derive(Debug, Clone, Default)]
-pub struct SRAMTiming {
-    /// Read clock to data output rise delay (ps)
-    pub read_clk_to_data_rise_ps: u64,
-    /// Read clock to data output fall delay (ps)
-    pub read_clk_to_data_fall_ps: u64,
-    /// Address setup time (ps)
-    pub addr_setup_ps: u64,
-    /// Address hold time (ps)
-    pub addr_hold_ps: u64,
-    /// Write data setup time (ps)
-    pub write_data_setup_ps: u64,
-    /// Write data hold time (ps)
-    pub write_data_hold_ps: u64,
 }
 
 /// Tree-walking extraction from the generic Liberty AST.
@@ -796,6 +447,76 @@ mod walk {
 mod tests {
     use super::*;
 
+    impl CellTiming {
+        /// Get the maximum propagation delay through this cell (for combinational cells).
+        /// Returns (rise_delay_ps, fall_delay_ps).
+        fn max_combinational_delay(&self) -> (u64, u64) {
+            let mut max_rise = 0u64;
+            let mut max_fall = 0u64;
+
+            for pin in self.pins.values() {
+                if pin.direction == "output" {
+                    for arc in &pin.timing_arcs {
+                        if arc.timing_type.is_none()
+                            || arc.timing_type.as_deref() == Some("combinational")
+                        {
+                            if let Some(rise) = arc.cell_rise_ps {
+                                max_rise = max_rise.max(rise);
+                            }
+                            if let Some(fall) = arc.cell_fall_ps {
+                                max_fall = max_fall.max(fall);
+                            }
+                        }
+                    }
+                }
+            }
+
+            (max_rise, max_fall)
+        }
+
+        /// Get setup time for data pin relative to clock (for sequential cells).
+        /// Returns (rise_setup_ps, fall_setup_ps) for rising edge of clock.
+        fn setup_time(&self, data_pin: &str) -> Option<(u64, u64)> {
+            let pin = self.pins.get(data_pin)?;
+            for arc in &pin.timing_arcs {
+                if arc.timing_type.as_deref() == Some("setup_rising") {
+                    return Some((
+                        arc.rise_constraint_ps.unwrap_or(0),
+                        arc.fall_constraint_ps.unwrap_or(0),
+                    ));
+                }
+            }
+            None
+        }
+
+        /// Get hold time for data pin relative to clock (for sequential cells).
+        /// Returns (rise_hold_ps, fall_hold_ps) for rising edge of clock.
+        fn hold_time(&self, data_pin: &str) -> Option<(u64, u64)> {
+            let pin = self.pins.get(data_pin)?;
+            for arc in &pin.timing_arcs {
+                if arc.timing_type.as_deref() == Some("hold_rising") {
+                    return Some((
+                        arc.rise_constraint_ps.unwrap_or(0),
+                        arc.fall_constraint_ps.unwrap_or(0),
+                    ));
+                }
+            }
+            None
+        }
+
+        /// Get clock-to-Q delay for output pin (for sequential cells).
+        /// Returns (rise_delay_ps, fall_delay_ps).
+        fn clock_to_q(&self, output_pin: &str) -> Option<(u64, u64)> {
+            let pin = self.pins.get(output_pin)?;
+            for arc in &pin.timing_arcs {
+                if arc.timing_type.as_deref() == Some("rising_edge") {
+                    return Some((arc.cell_rise_ps.unwrap_or(0), arc.cell_fall_ps.unwrap_or(0)));
+                }
+            }
+            None
+        }
+    }
+
     #[test]
     fn test_parse_aigpdk() {
         let lib = TimingLibrary::load_aigpdk().expect("Failed to load AIGPDK library");
@@ -803,53 +524,15 @@ mod tests {
         assert_eq!(lib.name, "aigpdk");
         assert_eq!(lib.time_unit, "1ps");
 
-        // Check AND gate timing
-        let and_timing = lib.and_gate_delay("AND2_00_0");
-        assert!(and_timing.is_some());
-        let (rise, fall) = and_timing.unwrap();
-        assert_eq!(rise, 1); // 1.0ps
-        assert_eq!(fall, 1);
-
-        // Check INV timing (near-zero delay)
-        let inv_timing = lib.inv_delay();
-        assert!(inv_timing.is_some());
-        let (rise, fall) = inv_timing.unwrap();
-        assert_eq!(rise, 0); // 0.0001ps rounds to 0
-        assert_eq!(fall, 0);
-
-        // Check DFF timing
-        let dff = lib.dff_timing();
-        assert!(dff.is_some());
-        let dff = dff.unwrap();
-        assert_eq!(dff.max_setup(), 0); // 0.0001ps rounds to 0
-        assert_eq!(dff.max_hold(), 0);
-        assert_eq!(dff.max_clk_to_q(), 0);
-
-        // Check SRAM timing
-        let sram = lib.sram_timing();
-        assert!(sram.is_some());
-        let sram = sram.unwrap();
-        assert_eq!(sram.read_clk_to_data_rise_ps, 1); // 1.0ps
-    }
-
-    #[test]
-    fn test_all_and_gates() {
-        let lib = TimingLibrary::load_aigpdk().expect("Failed to load AIGPDK library");
-
-        let and_variants = [
-            "AND2_00_0",
-            "AND2_01_0",
-            "AND2_10_0",
-            "AND2_11_0",
-            "AND2_11_1",
-        ];
-
-        for name in and_variants {
-            let timing = lib.and_gate_delay(name);
-            assert!(timing.is_some(), "Missing timing for {}", name);
-            let (rise, fall) = timing.unwrap();
-            assert_eq!(rise, 1, "Wrong rise delay for {}", name);
-            assert_eq!(fall, 1, "Wrong fall delay for {}", name);
+        let inverter = lib.cells["INV"].max_combinational_delay();
+        assert_eq!(inverter, (0, 0)); // 0.0001ps rounds to 0
+        let dff = &lib.cells["DFF"];
+        assert_eq!(dff.setup_time("D"), Some((0, 0)));
+        assert_eq!(dff.hold_time("D"), Some((0, 0)));
+        assert_eq!(dff.clock_to_q("Q"), Some((0, 0)));
+        for gate in ["00_0", "01_0", "10_0", "11_0", "11_1"] {
+            let gate = &lib.cells[&format!("AND2_{gate}")];
+            assert_eq!(gate.max_combinational_delay(), (1, 1), "{}", gate.name);
         }
     }
 

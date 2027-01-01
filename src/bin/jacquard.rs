@@ -822,7 +822,6 @@ fn cmd_sim(args: SimArgs) {
         sdf: args.sdf.clone(),
         sdf_corner: args.sdf_corner.clone(),
         sdf_debug: args.sdf_debug,
-        worst_paths: 0,
         clock_period_ps: args.clock_period,
         xprop: args.xprop,
         xprop_undriven_inputs: false,
@@ -841,8 +840,7 @@ fn cmd_sim(args: SimArgs) {
         testbench: None,
     };
 
-    #[allow(unused_mut)]
-    let mut design = if on_cpu {
+    let design = if on_cpu {
         setup::load_design_io_only(&design_args)
     } else {
         setup::load_design(&design_args)
@@ -1874,7 +1872,6 @@ fn cmd_dump_paths(args: DumpPathsArgs) {
         sdf: args.sdf.clone(),
         sdf_corner: args.sdf_corner.clone(),
         sdf_debug: false,
-        worst_paths: args.limit,
         clock_period_ps: args.clock_period,
         xprop: false,
         xprop_undriven_inputs: false,
@@ -1895,14 +1892,11 @@ fn cmd_dump_paths(args: DumpPathsArgs) {
         testbench: None,
     };
 
-    // Nothing runs, so there is no need to partition the design.
-    let design = setup::load_design_io_only(&design_args);
+    let paths = setup::worst_paths(&design_args, args.limit);
     clilog::finish!(timer);
 
-    let timing = design.script.path_timing.as_ref();
-    let paths = timing.expect("`timed` loads delays").worst_paths();
     if args.json {
-        let json = serde_json::to_string_pretty(paths).expect("paths as JSON");
+        let json = serde_json::to_string_pretty(&paths).expect("paths as JSON");
         println!("{json}");
     } else {
         print!("{paths}");
@@ -2135,7 +2129,6 @@ fn cmd_cosim(args: CosimArgs) {
             sdf: None,
             sdf_corner: "typ".to_string(),
             sdf_debug: false,
-            worst_paths: 0,
             clock_period_ps: None,
             xprop: args.xprop,
             xprop_undriven_inputs: args.xprop,

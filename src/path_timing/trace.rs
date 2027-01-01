@@ -8,8 +8,7 @@ use std::fmt;
 
 use serde::Serialize;
 
-use super::{to_ps, Arc, ArcSense, Arrival, Edges, EndpointCheck, Fanin, Span, Walk};
-use super::{FlopChecks, FlopTiming};
+use super::{to_ps, Arrival, Edges, EndpointCheck, FlopTiming, Launch, Span, StaticTiming};
 use crate::timing_report::ViolationKind;
 use netlistdb::GeneralPinName;
 
@@ -51,29 +50,25 @@ pub struct WorstPaths {
 }
 
 pub(super) struct Tracer<'a> {
-    fanin: &'a Fanin<'a>,
-    checks: &'a FlopChecks<'a>,
-    /// The place of each pin in [`Walk::order`]. A path only goes back to pins with an earlier
-    /// one, as the walk did where it cut a loop.
+    timing: &'a StaticTiming<'a>,
+    /// The place of each pin in [`Walk::order`](super::Walk::order). A path only goes back to pins
+    /// with an earlier one, as the walk did where it cut a loop.
     place: Vec<usize>,
 }
 
 impl<'a> Tracer<'a> {
-    pub(super) fn new(fanin: &'a Fanin<'a>, checks: &'a FlopChecks<'a>, walk: &Walk) -> Self {
-        let mut place = vec![usize::MAX; walk.order.len()];
-        for (at, &pin) in walk.order.iter().enumerate() {
+    pub(super) fn new(timing: &'a StaticTiming<'a>) -> Self {
+        let order = &timing.walk.order;
+        let mut place = vec![usize::MAX; order.len()];
+        for (at, &pin) in order.iter().enumerate() {
             place[pin] = at;
         }
-        Self {
-            fanin,
-            checks,
-            place,
-        }
+        Self { timing, place }
     }
 
-    pub(super) fn worst(&self, flops: &[FlopTiming], limit: usize) -> WorstPaths {
+    pub(super) fn worst(&self, limit: usize) -> WorstPaths {
         let of = |kind: ViolationKind| {
-            let mut ranked: Vec<(&FlopTiming, EndpointCheck)> = (flops.iter())
+            let mut ranked: Vec<(&FlopTiming, EndpointCheck)> = (self.timing.flops.iter())
                 .filter_map(|flop| Some((flop, flop.check(kind)?)))
                 .collect();
             ranked.sort_by(|(a, x), (b, y)| (x.slack_ps, &a.name).cmp(&(y.slack_ps, &b.name)));
@@ -90,8 +85,8 @@ impl<'a> Tracer<'a> {
     fn trace(&self, flop: &FlopTiming, kind: ViolationKind, worst: EndpointCheck) -> TracedPath {
         let is_setup = matches!(kind, ViolationKind::Setup);
         let mut found = None;
-        self.checks
-            .each(flop.cell, |check, launch, data, clock, relation| {
+        self.timing
+            .each_check(flop.cell, |check, launch, data, clock, relation| {
                 let Some(relation) = relation else { return };
                 // One data edge at a time, to see which gave the slack.
                 for rising in [true, false] {
@@ -119,34 +114,36 @@ impl<'a> Tracer<'a> {
     }
 
     /// The path that gives a pin's latest arrival, or its earliest.
-    fn steps(&self, end: usize, launch: usize, rising: bool, latest: bool) -> Vec<PathStep> {
-        let arrival = self.checks.launched(launch);
+    fn steps(&self, end: usize, launch: &Launch, rising: bool, latest: bool) -> Vec<PathStep> {
+        let (arrival, fanin) = (self.timing.launched(launch), &self.timing.fanin);
         let time = |span: Span| if latest { span.latest } else { span.earliest };
         let (mut pin, mut rising) = (end, rising);
         let mut steps = Vec::new();
         let mut arcs = Vec::new();
         loop {
             let at = time(edge(arrival[pin], rising).expect("an arrival on a path"));
-            let is_launch = self.fanin.is_launch(pin);
+            let is_launch = fanin.is_launch(pin);
             if is_launch {
                 arcs.clear();
-                arcs.extend(self.fanin.launch_arcs(pin).copied());
+                arcs.extend(fanin.launch_arcs(pin).copied());
             } else {
-                self.fanin.arcs(pin, &mut arcs);
+                fanin.arcs(pin, &mut arcs);
             }
             let cause = arcs.iter().find_map(|arc| {
-                let delay = time(edge(arc.delay, rising));
                 if is_launch {
-                    let from_clock = self.checks.launches(launch, arc.from_pin);
-                    let clock = time(self.checks.clock_arrival(arc.from_pin));
+                    let from_clock = self.timing.edge_of(arc.from_pin) == launch.edge;
+                    let clock = time(fanin.tables.clock_arrival(arc.from_pin));
+                    let delay = time(edge(arc.delay, rising));
                     return (from_clock && clock + delay == at).then_some((arc, None, clock));
                 }
                 if self.place[arc.from_pin] >= self.place[pin] {
                     return None;
                 }
-                causes(arc, rising).iter().find_map(|&from_rising| {
-                    let from = time(edge(arrival[arc.from_pin], from_rising)?);
-                    (from + delay == at).then_some((arc, Some(from_rising), from))
+                let input = arrival[arc.from_pin];
+                [true, false].into_iter().find_map(|from_rising| {
+                    let from = time(edge(input, from_rising)?);
+                    let through = edge(arc.carry(only(input, from_rising)), rising)?;
+                    (time(through) == at).then_some((arc, Some(from_rising), from))
                 })
             });
             let (arc, from_rising, from) = cause.expect("an arc that gives the arrival");
@@ -163,7 +160,7 @@ impl<'a> Tracer<'a> {
     }
 
     fn step(&self, pin: usize, rising: Option<bool>, delay: i64, arrival: i64) -> PathStep {
-        let netlistdb = self.fanin.netlistdb;
+        let netlistdb = self.timing.fanin.netlistdb;
         PathStep {
             pin: netlistdb.pinnames[pin].dbg_fmt_pin(),
             cell_type: netlistdb.celltypes[netlistdb.pin2cell[pin]].to_string(),
@@ -186,15 +183,6 @@ fn only(data: Arrival, rising: bool) -> Arrival {
     Edges {
         rise: data.rise.filter(|_| rising),
         fall: data.fall.filter(|_| !rising),
-    }
-}
-
-/// The input edges that cause an arc's output edge.
-fn causes(arc: &Arc, rising: bool) -> &'static [bool] {
-    match (arc.sense, rising) {
-        (ArcSense::Either, _) => &[true, false],
-        (ArcSense::Positive, true) | (ArcSense::Negative, false) => &[true],
-        (ArcSense::Positive, false) | (ArcSense::Negative, true) => &[false],
     }
 }
 
