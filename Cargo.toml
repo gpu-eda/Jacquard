@@ -117,6 +117,7 @@ name = "jacquard"
 [dev-dependencies]
 criterion = "0.5"
 flatbuffers = "25"
+liberty-to-cellir = { path = "crates/liberty-to-cellir", default-features = false }
 tempfile = "3"
 
 [[bench]]

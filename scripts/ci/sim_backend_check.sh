@@ -134,12 +134,11 @@ stops_with "doesn't work with --output-vcd" cosim tests/multi_mem_cosim/multi_me
   --config tests/multi_mem_cosim/sim_config.json --gpu-profile --output-vcd "$OUT/none.vcd"
 echo "options that can't work stop the run"
 
-# SKY130's descriptor comes before --liberty (Decision 0019 D5), which the log has to say.
-"$BIN" dump-paths $TT/inv_chain_pnr/inv_chain.v --liberty $TT/inv_chain_pnr/cells.lib \
-  --clock-period 25000 > "$OUT/log" 2>&1
-grep -q "cells.lib isn't used" "$OUT/log" || {
+# --liberty overrides SKY130's descriptor (Decision 0040). Every value in this file is 0.01 ns.
+if ! "$BIN" dump-paths $TT/inv_chain_pnr/inv_chain.v --liberty $TT/inv_chain_pnr/cells.lib \
+  --clock-period 25000 > "$OUT/log" 2>&1 || ! grep -q "setup slack 24820 ps" "$OUT/log"; then
   cat "$OUT/log"
-  echo "ERROR: no warning that --liberty isn't used"
+  echo "ERROR: the delays aren't those of --liberty"
   exit 1
-}
-echo "an unused --liberty is in the log"
+fi
+echo "--liberty overrides the descriptor"

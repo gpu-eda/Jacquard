@@ -117,9 +117,9 @@ pub struct TimingOptions {
     )]
     pub sdc: Option<PathBuf>,
 
-    /// Liberty file of the cell library. `--sdf` needs it. Without a timing file, every delay
-    /// comes from the cell library: from its cell-model descriptor if it has one, as SKY130,
-    /// GF180MCU and SG13G2 do, or else from this file.
+    /// Liberty file of the cell library. `--sdf` needs it. Every delay comes from it, or with a
+    /// timing file only those of cells that the timing file lacks. Cells that this file lacks too
+    /// take theirs from the library's cell-model descriptor, if it has one.
     #[clap(long, value_name = "PATH")]
     pub liberty: Option<PathBuf>,
 
@@ -793,7 +793,7 @@ fn settle_timing(
         (Some((_, name)), _) => LibraryCorner::LikeTimingFile(name),
         (None, Some(name)) => LibraryCorner::Named(name),
     };
-    // Decision 0019 D5 has the order in which these count.
+    // Decision 0040 has the order in which these count.
     let library = resolve_timing_library(
         netlistdb.celltypes.iter().map(|s| s.as_str()),
         args.cell_descriptor.as_deref(),
@@ -801,14 +801,6 @@ fn settle_timing(
         library_corner,
         options.liberty.as_deref(),
     )?;
-    if let Some(path) = ignored_liberty(options, &library) {
-        clilog::warn!(
-            "--liberty {} isn't used, because {} has a cell-model descriptor, which comes first. \
-             To use another library, give a descriptor made from it with --cell-descriptor",
-            path.display(),
-            library.name
-        );
-    }
     let corner = in_file.map_or(0, |(index, _)| index);
     Ok(RunTiming {
         delays: Some(Delays {
@@ -820,12 +812,6 @@ fn settle_timing(
         testbench,
         overrides: settled.overrides,
     })
-}
-
-/// The `--liberty` file, if the run takes nothing from it. Converting an SDF does.
-fn ignored_liberty<'a>(options: &'a TimingOptions, library: &TimingLibrary) -> Option<&'a Path> {
-    let unused = library.from_descriptor && options.sdf.is_none();
-    options.liberty.as_deref().filter(|_| unused)
 }
 
 fn or_exit<T>(result: Result<T, String>) -> T {
@@ -1340,30 +1326,6 @@ mod timing_options_tests {
         }
         let run = settled(&netlist, Some(&config), TimingOptions::default()).unwrap();
         assert!(run.delays.is_none());
-    }
-
-    /// Decision 0019 D5: a library's descriptor comes before `--liberty`.
-    #[test]
-    fn an_unused_liberty_file_is_noticed() {
-        let liberty = PathBuf::from("aigpdk/aigpdk.lib");
-        let ignored = |netlist: &str, sdf: bool| {
-            let options = TimingOptions {
-                liberty: Some(liberty.clone()),
-                clock_period_ps: Some(8000),
-                ..Default::default()
-            };
-            let run = settled(netlist, None, options.clone()).unwrap();
-            let options = TimingOptions {
-                sdf: sdf.then(|| "design.sdf".into()),
-                ..options
-            };
-            ignored_liberty(&options, &run.delays.unwrap().library).is_some()
-        };
-        let sky130 = "tests/timing_test/inv_chain_pnr/inv_chain.v";
-        assert!(ignored(sky130, false));
-        assert!(!ignored(sky130, true));
-        let aigpdk = "tests/multi_mem_cosim/multi_mem_dut_synth.gv";
-        assert!(!ignored(aigpdk, false));
     }
 
     #[test]

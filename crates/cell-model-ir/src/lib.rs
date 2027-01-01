@@ -609,9 +609,7 @@ pub struct TimingValue {
 /// runtime consumes today from `liberty_parser::TimingLibrary` — combinational
 /// and clock→Q delays ([`Self::delays`]), setup/hold constraints
 /// ([`Self::constraints`]), and SRAM/macro timing ([`Self::sram`]) — but
-/// pre-extracted and keyed by corner. The per-cell aggregate views
-/// (`DFFTiming`, `max_combinational_delay`, …) are reconstructable from these
-/// arcs by the consumer.
+/// pre-extracted and keyed by corner.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CellTiming {
     /// Delay arcs: combinational input→output and sequential clock→output.
@@ -686,6 +684,50 @@ pub enum DelayKind {
     /// Clock pin → state output (`Q`/`QN`); Liberty `rising_edge` /
     /// `falling_edge` timing type.
     ClockToOutput,
+}
+
+/// What a Liberty `timing()` group gives: a delay or a check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArcKind {
+    /// A delay to an output.
+    Delay(DelayKind),
+    /// A check against this edge of the clock.
+    Constraint(ConstraintKind, ClockEdge),
+}
+
+impl ArcKind {
+    /// The kind for a Liberty `timing_type`. Three-state enables and disables count as
+    /// combinational, and arcs from clear and preset pins as clock-to-output. `None` for the
+    /// types that Jacquard doesn't use, such as `min_pulse_width`.
+    pub fn from_liberty(timing_type: Option<&str>) -> Option<Self> {
+        use {ClockEdge::*, ConstraintKind::*};
+        Some(match timing_type {
+            None
+            | Some(
+                "combinational"
+                | "combinational_rise"
+                | "combinational_fall"
+                | "three_state_enable"
+                | "three_state_enable_rise"
+                | "three_state_enable_fall"
+                | "three_state_disable"
+                | "three_state_disable_rise"
+                | "three_state_disable_fall",
+            ) => Self::Delay(DelayKind::Combinational),
+            Some("rising_edge" | "falling_edge" | "clear" | "preset") => {
+                Self::Delay(DelayKind::ClockToOutput)
+            }
+            Some("setup_rising") => Self::Constraint(Setup, Rising),
+            Some("setup_falling") => Self::Constraint(Setup, Falling),
+            Some("hold_rising") => Self::Constraint(Hold, Rising),
+            Some("hold_falling") => Self::Constraint(Hold, Falling),
+            Some("recovery_rising") => Self::Constraint(Recovery, Rising),
+            Some("recovery_falling") => Self::Constraint(Recovery, Falling),
+            Some("removal_rising") => Self::Constraint(Removal, Rising),
+            Some("removal_falling") => Self::Constraint(Removal, Falling),
+            Some(_) => return None,
+        })
+    }
 }
 
 /// A setup/hold (or recovery/removal) constraint arc on a sequential pin.

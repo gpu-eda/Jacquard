@@ -17,12 +17,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cell_model_ir::ArcSense;
+use cell_model_ir::{ArcKind, ArcSense, ConstraintKind, DelayKind};
 use indexmap::IndexMap;
 use netlistdb::{Direction, GeneralHierName, NetlistDB};
 
 use crate::aig::AIG;
-use crate::liberty_parser::{CellTiming, TimingLibrary};
+use crate::liberty_parser::{CellTiming, TimingArc as LibraryArc, TimingLibrary};
 use crate::timing_report::ViolationKind;
 
 mod clocks;
@@ -223,33 +223,23 @@ impl DelayTables {
         if !checks.is_empty() {
             self.checks.insert(cell, checks);
         }
-        for (name, pin) in &timing.pins {
+        for (name, arcs) in &timing.pins {
             for to in find_pins(netlistdb, cell, name) {
-                for arc in &pin.timing_arcs {
-                    let is_delay = match arc.timing_type.as_deref() {
-                        None
-                        | Some(
-                            "combinational" | "combinational_rise" | "combinational_fall"
-                            | "three_state_enable",
-                        ) => !sequential,
-                        Some("rising_edge" | "falling_edge") => sequential,
-                        _ => false,
-                    };
-                    if !is_delay {
-                        continue;
+                for arc in arcs {
+                    match arc.kind {
+                        ArcKind::Delay(DelayKind::Combinational) if !sequential => {}
+                        ArcKind::Delay(DelayKind::ClockToOutput) if sequential => {}
+                        _ => continue,
                     }
                     let edge =
                         |ps: Option<u64>| ps.map(|ps| Span::new(fs(ps as f64), fs(ps as f64)));
-                    let delay = Edges::known(edge(arc.cell_rise_ps), edge(arc.cell_fall_ps));
-                    // Liberty allows several pins in one `related_pin`.
-                    for related in arc.related_pin.split_whitespace() {
-                        for from_pin in find_pins(netlistdb, cell, related) {
-                            self.arcs[to].push(Arc {
-                                from_pin,
-                                delay,
-                                sense: arc.sense,
-                            });
-                        }
+                    let delay = Edges::known(edge(arc.rise_ps), edge(arc.fall_ps));
+                    for from_pin in related_pins(netlistdb, cell, arc) {
+                        self.arcs[to].push(Arc {
+                            from_pin,
+                            delay,
+                            sense: arc.sense,
+                        });
                     }
                 }
             }
@@ -260,20 +250,20 @@ impl DelayTables {
 
 fn library_checks(netlistdb: &NetlistDB, cell: usize, timing: &CellTiming) -> Vec<SetupHold> {
     let mut checks: BTreeMap<(usize, usize), CheckTimes> = BTreeMap::new();
-    for (name, pin) in &timing.pins {
-        for arc in &pin.timing_arcs {
-            let is_setup = match arc.timing_type.as_deref() {
-                Some("setup_rising" | "setup_falling") => true,
-                Some("hold_rising" | "hold_falling") => false,
+    for (name, arcs) in &timing.pins {
+        for arc in arcs {
+            let is_setup = match arc.kind {
+                ArcKind::Constraint(ConstraintKind::Setup, _) => true,
+                ArcKind::Constraint(ConstraintKind::Hold, _) => false,
                 _ => continue,
             };
             let time = |ps: Option<u64>| ps.map(|ps| fs(ps as f64));
             let times = Edges {
-                rise: time(arc.rise_constraint_ps),
-                fall: time(arc.fall_constraint_ps),
+                rise: time(arc.rise_ps),
+                fall: time(arc.fall_ps),
             };
             for data_pin in find_pins(netlistdb, cell, name) {
-                for clock_pin in find_pins(netlistdb, cell, &arc.related_pin) {
+                for clock_pin in related_pins(netlistdb, cell, arc) {
                     let entry = checks.entry((data_pin, clock_pin)).or_default();
                     let slot = if is_setup {
                         &mut entry.setup
@@ -289,6 +279,16 @@ fn library_checks(netlistdb: &NetlistDB, cell: usize, timing: &CellTiming) -> Ve
         .into_iter()
         .map(|((data, clock), times)| times.build(data, clock))
         .collect()
+}
+
+/// The pins in an arc's `related_pin`, which can name several.
+fn related_pins<'a>(
+    netlistdb: &'a NetlistDB,
+    cell: usize,
+    arc: &'a LibraryArc,
+) -> impl Iterator<Item = usize> + 'a {
+    let names = arc.related_pin.split_whitespace();
+    names.flat_map(move |name| find_pins(netlistdb, cell, name))
 }
 
 /// The pins of `cell` called `name`: one for `D` or `A[3]`, or every bit of a
