@@ -193,8 +193,7 @@ The [threads spike](../architecture/decisions/spikes/cpu-threads.md) tested the 
 - `sim` first. In `cosim` the peripheral models need every edge's outputs, so measure that separately.
 
 **Built for `sim`:** the move and the threaded step. The outputs, X and reports are the same on one to four threads, for
-the designs in `sim_backend_check.sh`, `fft` and Rocket running Dhrystone. Still to do: `cosim`, and measurements on idle machines, which
-also have to confirm the limits in `threads.rs`. The implementation differs from the decision in these places:
+the designs in `sim_backend_check.sh`, `fft` and Rocket running Dhrystone. Still to do: `cosim`. The implementation differs from the decision in these places:
 
 - **The calling thread runs the value check, not the flop's owner.** The check also needs the enables of the flops where a path
   starts, and the ticks of divided clocks. The owner may not have either. The calling thread has the joined
@@ -205,6 +204,20 @@ also have to confirm the limits in `threads.rs`. The implementation differs from
   It's taken as the time before, less the share of work that merging would save.
 - **A run that won't last long enough isn't divided.** The estimate is 10 µs for each gate. The benchmark recordings of `fft` and
   Dhrystone are too short by that measure.
+
+**Measured** on an idle M2, which has four performance cores, in µs per clock cycle. Jacquard's figures on two and four threads are
+after the division:
+
+| Design | 1 thread | 2 threads | 4 threads | Verilator, 1 thread | Verilator, 4 threads |
+|---|---:|---:|---:|---:|---:|
+| `fft` | 32 | 16 | 5.1 | 34 | 14 |
+| Rocket, Dhrystone | 68 | 32 | 28 | 101 | 33 |
+
+- Dividing took 0.3 s for `fft` and 3.5 s for Rocket on four threads, which is 6 and 10 µs for each gate. So the estimate of 10 is about right.
+  Nearly all of it is the partitioner. It could run beside the simulation instead of stopping it.
+- The whole run of 150,000 cycles of `fft` is 4.3 times faster with `--threads 4`.
+- Rocket saves 40 µs per cycle on four threads, so it takes about 87,000 cycles to repay the division. The recording has 50,000, and with a forced
+  division the whole run is slower: 97 µs per cycle. With plain `--threads 4` it stays on one thread and loses nothing. Idle Rocket does the same.
 
 **Rocket running Dhrystone divides unevenly.** On four threads, divided after 6,061 edges, the parts evaluate for 18, 10, 20
 and 3 µs of each step on a busy M4 Pro. Two things are missing from their weights:
@@ -217,7 +230,7 @@ With a good division the slowest part takes 18 µs instead of 21, so the gain is
 later, or again, needs a rule for when.
 
 **Exit:** `fft` faster than four-thread Verilator; Rocket and the C64 no slower than on one thread; the same outputs and reports
-for any number of threads.
+for any number of threads. `sim` meets this for `fft` and Rocket. The C64 runs in `cosim`, which doesn't have threads yet.
 
 ### Later
 
