@@ -140,7 +140,7 @@ drop GEM_ASSERT cells instead, for a pure logic netlist.
 
 ### Messages
 
-`sim` prints each `$display` and `$write` in a block with a clock edge, as Verilog does.
+`sim` and `cosim` print each `$display` and `$write` in a block with a clock edge, as Verilog does.
 With `--xprop`, unknown digits are `x`. Without it, they have a value, as flops do. Some forms
 differ from Verilog:
 
@@ -148,7 +148,7 @@ differ from Verilog:
 |---|---|
 | In `always_comb`, `initial`, or the branch of an asynchronous reset | Not printed, with a warning. |
 | In the action of an assertion, as in `assert (ok) else $display("bad")` | Not printed. The assertion still counts as a failure. |
-| `$time` with `%t` | In the time unit of the input VCD. |
+| `$time` with `%t` | In the time unit of the input VCD, or in picoseconds in `cosim`. |
 | `$time` with `%d` | The same, where Verilog uses the module's time unit. Gives a warning. |
 | `$time` with `%h` or `%b` | Synthesis doesn't finish. |
 | `%m` | The top module's name, not the instance's. |
@@ -158,7 +158,7 @@ differ from Verilog:
 | An `if` with an unknown condition, with `--xprop` | Neither branch prints. Verilog runs the `else`. |
 | `$displayb`, `$displayh`, `$displayo`, `$strobe`, `$monitor`, `$stime`, `$error`, `$finish`, `$stop` | Synthesis stops with an error. |
 
-`cosim` doesn't print messages, and says so. `--emit-synth out.gv` also writes
+`--emit-synth out.gv` also writes
 `out.display.json`, which holds the text. Keep the two together to simulate `out.gv`.
 
 ---

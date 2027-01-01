@@ -270,8 +270,9 @@ pads as a third X-source and maintains the X-mask per edge.
 
 `assert()` and `$display`/`$write` survive synthesis as `GEM_ASSERT` / `GEM_DISPLAY`
 cells (via the `gem_formal.v` techmap over Yosys `$check`/`$print` cells). The AIG
-records their bit positions in the script; after each GPU step the CPU reads those
-positions and acts on them. An assertion fires a configurable action (log, pause, or
+records their bit positions in the script; after each step of `sim` or `cosim` the CPU
+reads those positions and acts on them (`src/sim/state_events.rs`). In `cosim` a failed
+assertion also fails the run. An assertion fires a configurable action (log, pause, or
 terminate, bounded by `max_failures`). A display reconstructs its message from format
 strings held in JSON metadata and argument bits read from the state buffer.
 

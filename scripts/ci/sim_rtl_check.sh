@@ -44,4 +44,12 @@ for _ in 1 2; do
     > "$OUT/messages" 2> "$OUT/log" || fail "sim display.sv exited with an error"
 done
 diff "$RTL/expected/display.txt" "$OUT/messages" || fail "display.sv's messages changed"
+
+# cosim prints messages and fails if an assertion does. The counter runs for 46 cycles, so it's 3 three times.
+if "$BIN" cosim "$RTL/cosim_events.sv" --config "$RTL/cosim_events.json" "$@" \
+  > "$OUT/messages" 2> "$OUT/log"; then
+  fail "cosim passed with a failing assertion"
+fi
+grep -q "^SIMULATION: FAILED (3 assertion failures)$" "$OUT/messages" || fail "expected 3 assertion failures in cosim"
+grep " count [0-9]*$" "$OUT/messages" | diff "$RTL/expected/cosim_events.txt" - || fail "cosim's messages changed"
 echo "RTL with memories, assertions and a \$display is simulated correctly"
