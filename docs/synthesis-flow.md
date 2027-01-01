@@ -186,12 +186,12 @@ The simulated output ports value will be stored in `output.vcd`.
 
 ## Timing-Aware Simulation
 
-Jacquard supports two ways to feed timing data into the simulator:
+`sim`, `cosim` and `dump-paths` take timing data in two ways:
 
 1. **`--timing-ir <path.jtir>`** — pre-converted Jacquard timing IR. This is the canonical path and requires no external tools at run time. Generate the IR ahead of time with the standalone `opensta-to-ir` tool (see `crates/opensta-to-ir/`).
 
    The file records what it was converted from. When a newer Jacquard warns that a file is out of date, `opensta-to-ir --refresh <path.jtir>` converts it again from the same inputs. It stops without touching the file if an input is missing or has changed. Files from before IR 0.3.0 have no record, so convert those again by hand.
-2. **`--sdf <path.sdf> --liberty <path.lib>`** — raw SDF, converted to IR on the fly. This subprocesses [OpenSTA](https://github.com/parallaxsw/OpenSTA), which must be installed on the user's machine.
+2. **`--sdf <path.sdf> --liberty <path.lib> --sdc <path.sdc>`** — raw SDF, converted to IR when the run starts. Without the SDC file, there are no clock arrivals. This subprocesses [OpenSTA](https://github.com/parallaxsw/OpenSTA), which must be installed on the user's machine.
 
 ### OpenSTA dependency
 

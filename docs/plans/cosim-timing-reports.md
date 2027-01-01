@@ -97,7 +97,7 @@ the GPU backends.
 ## Not included
 
 - **Paths from input ports.** Neither `sim` nor `cosim` checks them. A peripheral model gives no time within the cycle.
-- **`--sdf` and `--liberty` in `cosim`.** Convert the SDF with `opensta-to-ir`, as today.
+- **`--sdf` and `--liberty` in `cosim`.** They came later, with [one set of timing options](timing-options.md).
 - **History in checkpoints.** After `--restore`, the first reports on each clock can't be checked against values until it has risen
   twice, so they're kept.
 

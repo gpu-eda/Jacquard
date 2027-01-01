@@ -104,7 +104,7 @@ cargo run -r --features metal --bin jacquard -- sim \
     tests/mcu_soc/jacquard_timed_mcu.vcd 1 \
     --sdf tests/mcu_soc/data/6_final_stripped.sdf \
     --liberty sky130_fd_sc_hd__tt_025C_1v80.lib \
-    --sdf-corner typ --clock-period 40000 \
+    --clock-period 40000 \
     --timed \
     --max-clock-edges 10000
 
@@ -180,7 +180,7 @@ The test drives `opensta-to-ir --liberty NAME=PATH` (WS2.4) three times
 with the genuine sky130 typ/slow/fast Liberty files and asserts the
 emitted timing IR carries three corners with *different* setup values
 (slow > typ > fast). This is the load-bearing check that
-`--timing-corner` actually means something — the companion
+`--corner` actually means something — the companion
 `aigpdk_dff_emits_per_corner_timing_values` only validates IR shape.
 
 **One-time setup on a fresh Mac:**
@@ -314,8 +314,7 @@ Post-layout designs include routing delays and P&R context:
    - Compare against reference testbench
 
 2. **Check SDF parsing**: Did parser successfully load all timing data?
-   - Enable debug logging: `--sdf-debug`
-   - Look for "unmatched SDF instances" warnings
+   - Look for "The timing file has no delays for cell" in the log. Fill cells and the like are expected there
 
 3. **Check initialization**: Are both simulators starting from same state?
    - Compare first 5-10 cycles after reset
@@ -333,8 +332,8 @@ Post-layout designs include routing delays and P&R context:
 
 ### When Arrival Times Seem Wrong
 
-1. **Verify SDF was loaded**: Check logs for "Failed to load SDF" warnings
-2. **Check corner selection**: Confirm `--sdf-corner typ|min|max` matches reality
+1. **Verify the delays were loaded**: Look for "The timing file has no delays for cell" in the log. A file that doesn't load stops the run
+2. **Check corner selection**: Confirm that `--corner`, and the Liberty file that the SDF was converted with, match the reference. Arrival times use the SDF's latest value
 3. **Compare against CVC RESULT lines**: If available, extract CVC timing measurements
 4. **Check for pipeline stage effects**: Arrival time = sum of delays across stages
 

@@ -96,7 +96,7 @@ cargo run -r --features cuda --bin jacquard -- sim design.gv input.vcd output.vc
 
 # With SDF timing back-annotation:
 cargo run -r --features metal --bin jacquard -- sim design.gv input.vcd output.vcd 1 \
-  --sdf design.sdf --liberty cells.lib --clock-period 10000
+  --sdf design.sdf --liberty cells.lib --sdc design.sdc --clock-period 10000
 ```
 
 Partitioning (mapping the design to GPU blocks) happens automatically at startup.

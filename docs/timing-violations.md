@@ -23,7 +23,7 @@ if the flop fails setup. [Timing simulation](timing-simulation.md) describes the
 
 ### Prerequisites
 
-1. **SDF file** with back-annotated delays from your place-and-route tool
+1. **SDF file** with back-annotated delays from your place-and-route tool, and the **SDC file** with its clocks
 2. **Gate-level netlist** synthesized to `aigpdk.lib` cells
 
 ### Step-by-step
@@ -40,7 +40,7 @@ if the flop fails setup. [Timing simulation](timing-simulation.md) describes the
    ```bash
    cargo run -r --features metal --bin jacquard -- sim \
        design.gv input.vcd output.vcd 1 \
-       --sdf design.sdf --liberty cells.lib \
+       --sdf design.sdf --liberty cells.lib --sdc design.sdc \
        --clock-period 1200 \
        --timing-summary
    ```
@@ -50,17 +50,21 @@ if the flop fails setup. [Timing simulation](timing-simulation.md) describes the
 
 ### CLI Flags Reference
 
-| Flag | Binary | Description |
+The timing options are the same in `sim`, `cosim` and `dump-paths`.
+
+| Flag | Command | Description |
 |------|--------|-------------|
-| `--sdf <path>` | `jacquard sim` | Path to SDF file with back-annotated delays |
-| `--sdf-corner <min\|typ\|max>` | all | Which SDF corner to use (default: `typ`) |
-| `--sdf-debug` | all | Print unmatched SDF instances for debugging |
-| `--clock-period <ps>` | `jacquard sim`, `cosim`, `dump-paths` | Clock period that setup is checked against. It can be left out if the `--timing-ir` file has the SDC's clocks, and for `sim` and `dump-paths` if they share one period. Otherwise those two need it for timing checks. In `cosim` it replaces the config's period, and also sets the speed of the clock. With a `clocks` list, one of those has to have this period, or the first has to have none. There is no default. |
-| `--override-sdc-period <ps>` | `cosim` | Allow `--clock-period` to [differ from the SDC](#clocks-that-differ-from-the-sdc). Takes the SDC's period. |
-| `--timing-report <path.json>` | `jacquard sim`, `cosim` | Write a structured end-of-run JSON report (schema in `src/timing_report.rs`, Decision 0008). |
-| `--timing-summary` | `jacquard sim`, `cosim` | Print a human-readable text summary at end of run. Independent of `--timing-report`; both can be combined. |
-| `--timing-report-max-violations <N>` | `jacquard sim`, `cosim` | Cap on the per-cycle violations list in `--timing-report`. Default 100k. `0` = unbounded. Totals + worst-slack always reflect every event. |
-| `--liberty <path>` | `jacquard sim` | Liberty library for timing data (optional, falls back to AIGPDK defaults) |
+| `--timing-ir <path>` | all three | Take delays from a timing file (`.jtir`), which `opensta-to-ir` makes from an SDF file. |
+| `--sdf <path>` | all three | The same, with the SDF file converted when the run starts. Needs OpenSTA and `--liberty`. |
+| `--sdc <path>` | all three | The SDC file with the design's clocks, for converting `--sdf`. Without it there are no clock arrivals, so `cosim` doesn't check hold, and the other slacks can be wrong. |
+| `--corner <name>` | all three | Process corner of the delays. Needed if the timing file has several. Cells that the file lacks take the library's corner of that name, or its default with a warning. |
+| `--liberty <path>` | all three | Liberty file of the cell library. `--sdf` needs it. Without a timing file, delays come from the library alone: from its [descriptor](adding-a-pdk.md) if it has one, as SKY130, GF180MCU and SG13G2 do, or else from this file. |
+| `--clock-period <ps>` | all three | Clock period that setup is checked against. It can be left out if the timing file has the SDC's clocks, and for `sim` and `dump-paths` if they share one period. Otherwise those two need it for timing checks. In `cosim` it replaces the config's period, and also sets the speed of the clock. With a `clocks` list, one of those has to have this period, or the first has to have none. There is no default. |
+| `--override-sdc-period <ps>` | all three | Allow `--clock-period` to [differ from the SDC](#clocks-that-differ-from-the-sdc). Takes the SDC's period. |
+| `--timed` | `sim`, `cosim` | Put [arrival times](timing-simulation.md#--timed-output) in the output VCD. |
+| `--timing-report <path.json>` | `sim`, `cosim` | Write a structured end-of-run JSON report (schema in `src/timing_report.rs`, Decision 0008). |
+| `--timing-summary` | `sim`, `cosim` | Print a human-readable text summary at end of run. Independent of `--timing-report`; both can be combined. |
+| `--timing-report-max-violations <N>` | `sim`, `cosim` | Cap on the per-cycle violations list in `--timing-report`. Default 100k. `0` = unbounded. Totals + worst-slack always reflect every event. |
 
 ### Listing the worst paths
 
@@ -80,8 +84,7 @@ script. Delays come from `--timing-ir`, or `--sdf` with `--liberty`, or else the
 `cosim --timing-ir design.jtir --timing-summary` checks the cycles that the design runs with its peripherals. The options and the
 report are the same as `sim`'s, on every backend, with these differences:
 
-- **It needs `--timing-ir`.** Convert an SDF file with `opensta-to-ir` first, with an SDC file that propagates the clock.
-  Without it, hold isn't checked.
+- **Hold needs an SDC file that propagates the clock,** given to `opensta-to-ir` or with `--sdc`. Without it, hold isn't checked.
 - **It allows for several clocks.** A path has the time between the edge that launches it and the one that captures it, from the
   config's `clocks`. Paths between clocks that aren't derived from each other, or from a common one, aren't checked, and the
   log says how many flops have one. The SDC file has to define the divided clocks, with `create_generated_clock`. The config doesn't
@@ -94,30 +97,30 @@ report are the same as `sim`'s, on every backend, with these differences:
 
 ### Clocks that differ from the SDC
 
-The delays in a timing file belong to the clocks of the SDC that it was made with, and `opensta-to-ir` records those clocks. `cosim`
-compares them with the ones it runs, by the pin that drives them, not by name. It stops if:
+The delays in a timing file belong to the clocks of the SDC that it was made with, and `opensta-to-ir` records those clocks. So does
+`--sdf` with `--sdc`. `cosim` compares them with the ones it runs, by the pin that drives them, not by name. It stops if:
 
 - a clock has another period than in the SDC
 - flops use a clock that the SDC doesn't define
 - a divided clock has another ratio
 
-If the config gives a clock no period, `cosim` takes the SDC's.
+If the config gives a clock no period, `cosim` takes the SDC's. `sim` and `dump-paths` have one period for every path, and stop if none of the
+SDC's clocks has it.
 
-To differ on purpose, say what the SDC has, in the clock's entry in `clocks`:
+To differ on purpose, say what the SDC has. In `cosim`, that goes in the clock's entry in `clocks`:
 
 ```json
 { "gpio": 0, "name": "clk_pad", "period_ps": 12500, "overrides_sdc": { "period_ps": 15625 } }
 ```
 
-With `--clock-period 12500`, add `--override-sdc-period 15625`. For a clock that the SDC leaves out, use `"overrides_sdc": "missing"`. The
+With `--clock-period 12500`, in any of the commands, add `--override-sdc-period 15625`. For a clock that the SDC leaves out, use `"overrides_sdc": "missing"`. The
 run stops again if the SDC changes, or if the override is no longer needed. The log and the timing report (`metadata.clock_overrides`)
 list every override.
 
-**Hold isn't checked** on a clock that the SDC doesn't define or doesn't propagate (`set_propagated_clock`), because the delays of its
+**`cosim` doesn't check hold** on a clock that the SDC doesn't define or doesn't propagate (`set_propagated_clock`), because the delays of its
 clock tree aren't known. The log names each one.
 
-`sim` doesn't stop. It warns if `--clock-period` matches none of the SDC's clocks. Files from before version 0.4.0 don't record clocks, so
-`cosim` warns that it can't compare them. `opensta-to-ir --refresh <file>` converts them again.
+Files from before version 0.4.0 don't record clocks, so there's a warning that they can't be compared. `opensta-to-ir --refresh <file>` converts them again.
 
 ### Example: inv_chain_pnr Test Case
 
