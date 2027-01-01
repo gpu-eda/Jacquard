@@ -13,7 +13,7 @@
 module _techmap_check (TRG, EN, A, ARGS);
     parameter TRG_WIDTH = 1;
     parameter TRG_ENABLE = 1;
-    parameter TRG_POLARITY = 1'b1;
+    parameter [(TRG_WIDTH > 0 ? TRG_WIDTH : 1)-1:0] TRG_POLARITY = 1'b1;
     parameter PRIORITY = 0;
     parameter ARGS_WIDTH = 0;
     parameter FORMAT = "";
@@ -32,7 +32,7 @@ module _techmap_check (TRG, EN, A, ARGS);
             // TRG[0] is the clock signal (if TRG_WIDTH >= 1)
             if (TRG_ENABLE && TRG_WIDTH >= 1) begin
                 GEM_ASSERT _TECHMAP_REPLACE_ (
-                    .CLK(TRG[0]),
+                    .CLK(TRG_POLARITY[0] ? TRG[0] : ~TRG[0]),
                     .EN(EN),
                     .A(A)
                 );
@@ -93,7 +93,7 @@ endmodule
 module _techmap_print (TRG, EN, ARGS);
     parameter TRG_WIDTH = 1;
     parameter TRG_ENABLE = 1;
-    parameter TRG_POLARITY = 1'b1;
+    parameter [(TRG_WIDTH > 0 ? TRG_WIDTH : 1)-1:0] TRG_POLARITY = 1'b1;
     parameter PRIORITY = 0;
     parameter ARGS_WIDTH = 32;
     parameter FORMAT = "";
@@ -121,7 +121,7 @@ module _techmap_print (TRG, EN, ARGS);
             (* gem_format = FORMAT *)
             (* gem_args_width = ARGS_WIDTH *)
             GEM_DISPLAY _TECHMAP_REPLACE_ (
-                .CLK(TRG[0]),
+                .CLK(TRG_POLARITY[0] ? TRG[0] : ~TRG[0]),
                 .EN(EN),
                 .MSG_ID(msg_id)
             );

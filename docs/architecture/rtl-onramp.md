@@ -84,8 +84,7 @@ cached under `$XDG_CACHE_HOME/jacquard`, keyed by content hash, so only the
 first run of a given `yosys.wasm` pays the cranelift compile — later runs
 deserialize the cached module. The *synthesized netlist* is cached separately,
 keyed by a hash of the design source, the generated script, the wasm bytes,
-and the embedded aigpdk support files (`aigpdk_nomem.lib`, `memlib_yosys.txt`,
-`gem_formal.v`), so editing any of those correctly invalidates a hit — a repeat
+and the embedded aigpdk support files (`SUPPORT_FILES` in `src/synth.rs`), so editing any of those correctly invalidates a hit — a repeat
 `sim`/`cosim` run of unchanged RTL skips synthesis entirely.
 
 The `yosys.wasm` module itself is fetched on first use rather than bundled

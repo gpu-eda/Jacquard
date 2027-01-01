@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Checks that `jacquard sim` takes RTL with memories, assertions and a $display through
+# the built-in synthesis (Decision 0021). Needs a binary with the synth feature.
+#
+# The counts, and the outputs in the golden VCD, were checked against Icarus Verilog:
+# from tests/rtl_onramp, `iverilog -g2012 -o /tmp/ref tb.v fifo.sv && vvp /tmp/ref`.
+# The assertion without a clock fails 3 times there and 4 here, where it's checked at every
+# clock edge.
+#
+#   JACQUARD_BIN=target/release/jacquard bash scripts/ci/sim_rtl_check.sh [sim options]
+set -euo pipefail
+
+BIN="${JACQUARD_BIN:-target/release/jacquard}"
+RTL=tests/rtl_onramp
+OUT="$(mktemp -d)"
+trap 'rm -rf "$OUT"' EXIT
+
+fail() {
+  echo "ERROR: $1"
+  cat "$OUT/log" "$OUT/messages"
+  exit 1
+}
+
+"$BIN" sim "$RTL/fifo.sv" "$RTL/sim_stimulus.vcd" "$OUT/out.vcd" 1 --emit-synth "$OUT/fifo.gv" "$@" \
+  > "$OUT/messages" 2> "$OUT/log" || fail "sim exited with an error"
+
+grep -q "RAMGEM_SYNC_" "$OUT/fifo.gv" || fail "the memory wasn't mapped to a RAM"
+grep -q 'src = "fifo.sv:35\.' "$OUT/fifo.gv" || fail "the \$display lost its line number"
+grep -q "Total assertion failures: 15$" "$OUT/log" || fail "expected 15 assertion failures"
+n=$({ grep -o "display at cell" "$OUT/messages" || true; } | wc -l | tr -d ' ')
+[ "$n" -eq 10 ] || fail "expected 10 messages from \$display, got $n"
+diff "$RTL/expected/fifo.vcd" "$OUT/out.vcd" || fail "the output VCD changed"
+echo "RTL with memories, assertions and a \$display is simulated correctly"

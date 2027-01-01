@@ -124,14 +124,15 @@ tracks the SystemVerilog-2017 standard closely.
 
 ## Project-specific mappings
 
-The synthesis script applies three project-specific transformations on top of
+The synthesis script applies these project-specific transformations on top of
 standard Yosys synthesis:
 
 | RTL construct | Result | Notes |
 |---|---|---|
-| `$assert`, `$assume`, immediate `assert property` | `GEM_ASSERT` cell | Visible in simulation as assertion failures. `$cover` is silently dropped. |
+| `$assert`, `$assume`, immediate `assert property` | `GEM_ASSERT` cell | Visible in simulation as assertion failures. One without a clock, as in `always_comb`, is checked at every clock edge. `$cover` is silently dropped. |
 | `$display` (→ Yosys `$print`) | `GEM_DISPLAY` cell | The cell is emitted, but the on-ramp does not yet write the display-info JSON companion the CPU side needs to decode format strings — so `$display` text is **not surfaced through the on-ramp path** yet (tracked as a Phase-4 follow-up). |
-| Inferred synchronous memories | `$__RAMGEM_SYNC_` (RAMGEM) | Mapped via `aigpdk/memlib_yosys.txt`. Asynchronous-read ports generate a warning. |
+| Inferred synchronous memories | `$__RAMGEM_SYNC_` (RAMGEM) | Mapped via `aigpdk/memlib_yosys.txt`. |
+| Other memories, such as those with an asynchronous read | Flops | A few seconds to synthesize for a register file, minutes for 4,096 words. Larger ones stop with an error. |
 
 The techmap rules are in `aigpdk/gem_formal.v`. Pass
 `--strip-assertions` (if available on your build) to use `chformal -remove` and
