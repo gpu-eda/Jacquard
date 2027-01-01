@@ -40,9 +40,43 @@ jobs:
           path: inputs
           retention-days: 1
 
+  # Building these keeps every core busy for minutes, so nvidia1 only runs them.
+  verilator-x64:
+    name: Verilator models (x86-64)
+    needs: inputs
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.verilator.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: benchmark-inputs
+          path: inputs
+      - name: Install Verilator
+        id: verilator
+        run: |
+          echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
+          /home/linuxbrew/.linuxbrew/bin/brew install verilator
+          echo "version=$(/home/linuxbrew/.linuxbrew/bin/verilator --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      - name: Build the designs with Verilator
+        run: |
+          designs=$(python3 benchmarks/ci/designs.py)  # Stops here if it fails
+          for design in $designs; do
+            bash benchmarks/ci/build_verilator.sh "$design" "inputs/$design" 1 4 rtl
+          done
+          tar cf models.tar inputs/*/verilator-*  # An artifact loses the files' modes
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verilator-x64
+          path: models.tar
+          retention-days: 1
+
   run:
     name: Benchmarks (${{ matrix.runner }})
-    needs: [build, inputs]
+    needs: [build, inputs, verilator-x64]
     # One failed build doesn't stop the other machines.
     if: ${{ !cancelled() && needs.inputs.result == 'success' }}
     strategy:
@@ -64,11 +98,13 @@ jobs:
             minutes: 15
             host: nvidia1-gpu
           - runner: linux-x64
-            labels: [ubuntu-24.04]
+            labels: [self-hosted, cuda, blackwell]
             binary: cpu
             backends: cpu
             verilator: 1 4 rtl
-            minutes: 45
+            models: verilator-x64
+            minutes: 30
+            host: nvidia1-gpu
           - runner: mac-arm64
             labels: [macos-runner-1]
             binary: metal
@@ -78,8 +114,7 @@ jobs:
             minutes: 45
     runs-on: ${{ matrix.labels }}
     timeout-minutes: ${{ matrix.minutes }}
-    # The two GPUs of nvidia1 take turns, also with CI's jobs there
-    # (ci/amd-runner/README.md, "Lost updates").
+    # The jobs on nvidia1 take turns, also with CI's, so that they don't slow each other's timings.
     concurrency:
       group: ${{ matrix.host || format('weekly-benchmarks-{0}', matrix.runner) }}
       queue: max
@@ -110,16 +145,23 @@ jobs:
         with:
           name: benchmark-inputs
           path: inputs
-      # Homebrew on both, so that they have the same version.
+      - uses: actions/download-artifact@v8
+        if: matrix.models != ''
+        with:
+          name: ${{ matrix.models }}
+      - name: Unpack the Verilator models
+        if: matrix.models != ''
+        run: tar xf models.tar
+      # Homebrew here and in verilator-x64, so that both have the same version.
       - name: Install Verilator
-        if: matrix.verilator != ''
+        if: matrix.verilator != '' && matrix.models == ''
         id: verilator
         run: |
           brew install verilator
           echo "version=$(verilator --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
       # This takes about 4 minutes. GitHub drops caches that go unused for a week.
       - name: Build the designs with Verilator
-        if: matrix.verilator != ''
+        if: matrix.verilator != '' && matrix.models == ''
         run: |
           designs=$(python3 benchmarks/ci/designs.py)  # Stops here if it fails
           for design in $designs; do
@@ -128,7 +170,7 @@ jobs:
       - name: Run the benchmarks
         env:
           RUNNER_ID: ${{ matrix.runner }}
-          VERILATOR_VERSION: ${{ steps.verilator.outputs.version }}
+          VERILATOR_VERSION: ${{ matrix.models != '' && needs.verilator-x64.outputs.version || steps.verilator.outputs.version }}
         run: |
           tools=()
           case "$RUNNER_ID" in

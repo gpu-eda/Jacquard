@@ -45,8 +45,7 @@ The results load from the project's site. If they don't appear, see the
 - **Loading isn't included.** Before a GPU run, Jacquard partitions the design, which takes about a minute for
   Rocket. Verilator takes over a minute to build a model of it.
 - **Rocket runs for 50,000 cycles**, or 20,000 on a GPU, and FFT for 10,000. Each number is the fastest of several
-  runs. The Linux machine is one of GitHub's, and can have a different processor each week.
-  In our trials that made Verilator's one-thread time for Rocket four times as long, so only compare its numbers within one run.
+  runs. Every machine is our own, so that the processor stays the same from week to week.
 - **The AMD GPU is a small one,** built into a desktop processor. A graphics card would be much faster.
 
 ## How CI uses it

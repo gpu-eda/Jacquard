@@ -25,7 +25,7 @@ from publish import gh, read_results, update_file
 STATE = "bench-data/slowdowns.json"
 RAW = "Accept: application/vnd.github.raw+json"
 # How much slower than its reference a design can be, in percent, before it counts.
-NOISE_PERCENT = {"cuda": 5, "hip": 5, "metal": 10, "cpu-arm64": 10, "cpu-x64": 20}
+NOISE_PERCENT = {"cuda": 5, "hip": 5, "metal": 10, "cpu-arm64": 10, "cpu-x64": 10}
 TITLES = {
     "cuda": "CUDA",
     "hip": "HIP",
