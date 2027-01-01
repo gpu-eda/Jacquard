@@ -510,7 +510,9 @@ fn run_recording(
         if range.end == back.unwrap_or(0) && range.end > 0 {
             assert_eq!(runner.is_divided(), max > 1);
             if max > 1 {
+                let chunks = runner.num_chunks();
                 runner.go_back();
+                assert!(runner.num_chunks() < chunks, "no chunks merged");
             }
         }
     }

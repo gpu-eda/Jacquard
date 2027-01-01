@@ -8,7 +8,7 @@
 
 use super::cores::{performance_cores, prefer_performance_cores};
 use super::divide::{assign, Division, OwnLine, Part, Published};
-use super::merge::Merge;
+use super::merge::{Merge, Profile};
 use super::model::Model;
 use crate::aig::AIG;
 use crate::flatten::FlattenedScriptV1;
@@ -64,20 +64,31 @@ impl Pace {
     }
 }
 
+/// How a run goes on. It only moves forward.
+enum Phase {
+    /// On one thread, counting what runs, until that shows what to do next.
+    Counting(Pace),
+    Divided {
+        team: Box<Team>,
+        /// The chunks to merge when going back to one thread.
+        merge: Merge,
+        /// About how long a step would take on one thread with those chunks merged.
+        alone_us: f64,
+        /// How many batches in a row took longer than that.
+        slow_batches: u32,
+    },
+    /// On one thread for the rest of the run, with busy chunks merged.
+    Settled,
+}
+
 /// Simulates a design from a recording of its inputs.
 pub struct Runner<'a> {
     aig: &'a AIG,
     script: &'a FlattenedScriptV1,
     /// The whole design. While the design is divided, this has an old state.
     model: Model,
-    team: Option<Team>,
     threads: Threads,
-    pace: Pace,
-    /// About how long a step takes on one thread once its chunks are merged.
-    alone_us: f64,
-    /// The chunks to merge if the design goes back to one thread.
-    merge: Option<Merge>,
-    slow_batches: u32,
+    phase: Phase,
     /// What the last step changed, while the design is divided.
     changes: Vec<(u32, u32)>,
 }
@@ -101,12 +112,8 @@ impl<'a> Runner<'a> {
             aig,
             script,
             model,
-            team: None,
             threads,
-            pace: Pace::default(),
-            alone_us: 0.,
-            merge: None,
-            slow_batches: 0,
+            phase: Phase::Counting(Pace::default()),
             changes: Vec::new(),
         }
     }
@@ -120,10 +127,10 @@ impl<'a> Runner<'a> {
     pub fn step(&mut self, states: &mut [u32], step: usize) -> &[(u32, u32)] {
         let slot = self.script.effective_state_size() as usize;
         assert_eq!(states.len() % slot, 0);
-        if self.team.as_ref().is_some_and(|team| team.end() == step) {
+        if matches!(&self.phase, Phase::Divided { team, .. } if team.end() == step) {
             self.next_batch(states, slot, step);
         }
-        let Some(team) = &mut self.team else {
+        let Phase::Divided { team, .. } = &mut self.phase else {
             self.step_alone(states, slot, step);
             return self.model.changes();
         };
@@ -135,47 +142,59 @@ impl<'a> Runner<'a> {
     fn step_alone(&mut self, states: &mut [u32], slot: usize, step: usize) {
         let steps_left = states.len() / slot - 2 - step;
         let (before, after) = states[step * slot..].split_at_mut(slot);
-        let start = (self.threads.max > 1 && step % TIMED_STEPS == 0).then(Instant::now);
+        let counting = matches!(self.phase, Phase::Counting(_));
+        let timed = counting && self.threads.max > 1 && step % TIMED_STEPS == 0;
+        let start = timed.then(Instant::now);
         let merge = self.model.evaluate(before);
         self.model.write_outputs(after);
         self.model.write_watched(after);
+        let Phase::Counting(pace) = &mut self.phase else {
+            assert!(merge.is_none(), "chunks merge only once");
+            return;
+        };
         if let Some(start) = start {
-            self.pace.add(start);
+            pace.add(start);
         }
-        if let Some(at) = self.threads.divide_at.filter(|&at| at > step) {
-            if at == step + 1 && self.threads.max > 1 {
-                self.divide(self.threads.max, step + 1);
-            }
-        } else if let Some(merge) = merge {
-            self.alone_us = self.pace.us_per_step() * merge.time_left();
-            let count = self.useful_threads(steps_left);
-            if count > 1 && self.divide(count, step + 1) {
-                self.merge = Some(merge);
-            } else {
+        let next = step + 1;
+        let forced = self.threads.divide_at.filter(|&at| at >= next);
+        let merge = match forced {
+            Some(at) if at > next => return,
+            Some(_) => self.model.profile().map(Profile::merge),
+            None => merge,
+        };
+        let Some(merge) = merge else { return };
+        let alone_us = pace.us_per_step() * merge.time_left();
+        let count = match forced {
+            Some(_) => self.threads.max,
+            None => self.useful_threads(alone_us, steps_left),
+        };
+        self.phase = match self.divide(count, next, alone_us) {
+            Some(team) => Phase::Divided {
+                team: Box::new(team),
+                merge,
+                alone_us,
+                slow_batches: 0,
+            },
+            None => {
                 self.model.merge_chunks(&merge.groups);
-                // Chunks merge only once, so the design won't be divided later either.
-                self.threads.max = 1;
+                Phase::Settled
             }
-        }
+        };
     }
 
     /// How many threads are worth using for the rest of the run.
-    fn useful_threads(&self, steps_left: usize) -> usize {
+    fn useful_threads(&self, alone_us: f64, steps_left: usize) -> usize {
         if self.threads.max == 1 {
             return 1;
         }
-        let count = self
-            .threads
-            .max
-            .min((self.alone_us / US_PER_THREAD) as usize);
+        let count = self.threads.max.min((alone_us / US_PER_THREAD) as usize);
         if count < 2 {
             clilog::info!(
-                "Staying on one thread, because a step takes only about {:.1} us",
-                self.alone_us
+                "Staying on one thread, because a step takes only about {alone_us:.1} us"
             );
             return 1;
         }
-        let gained = steps_left as f64 * self.alone_us * (1. - 1. / count as f64);
+        let gained = steps_left as f64 * alone_us * (1. - 1. / count as f64);
         if gained < self.model.plan().num_gates as f64 * DIVIDE_US_PER_GATE {
             clilog::info!("Staying on one thread, because the run ends soon");
             return 1;
@@ -183,47 +202,54 @@ impl<'a> Runner<'a> {
         count
     }
 
-    /// Divide the design for up to `count` threads, before `step`. Returns whether it could.
-    fn divide(&mut self, count: usize, step: usize) -> bool {
+    /// Divide the design for up to `count` threads, before `step`, if it can be.
+    /// `alone_us` is how long a step takes on one.
+    fn divide(&self, count: usize, step: usize, alone_us: f64) -> Option<Team> {
+        if count < 2 {
+            return None;
+        }
         let start = Instant::now();
         let profile = self.model.profile().expect("the chunks haven't merged");
         let owners = assign(self.aig, profile, count);
         if owners.iter().all(|&owner| owner == 0) {
             clilog::info!("Staying on one thread, because the design can't be divided");
-            return false;
+            return None;
         }
         let division = Division::new(self.aig, self.script, &self.model, &owners);
-        let words = self.model.recorded_words();
-        let team = Team::new(division, step, self.alone_us, words);
-        let gates = team.parts.iter().map(|p| p.model.plan().num_gates);
+        let gates = division.parts.iter().map(|p| p.model.plan().num_gates);
         clilog::info!(
             "Divided the design for {} threads after {} steps, in {:.2} s. Gates in each: {:?}",
-            team.parts.len(),
+            division.parts.len(),
             step,
             start.elapsed().as_secs_f64(),
             gates.collect::<Vec<_>>()
         );
-        self.team = Some(team);
-        true
+        let words = self.model.recorded_words();
+        Some(Team::new(division, step, alone_us, words))
     }
 
     /// Run a batch from `step`, or go back to one thread.
     fn next_batch(&mut self, states: &[u32], slot: usize, step: usize) {
-        let team = self.team.as_mut().expect("the design is divided");
-        let ran = !team.batch.is_empty();
-        if ran && team.batch_us > self.alone_us && self.threads.divide_at.is_none() {
-            self.slow_batches += 1;
-        } else {
-            self.slow_batches = 0;
-        }
-        if self.slow_batches == SLOW_BATCHES {
+        let Phase::Divided {
+            team,
+            alone_us,
+            slow_batches,
+            ..
+        } = &mut self.phase
+        else {
+            panic!("the design isn't divided");
+        };
+        // Before the first batch, its time is a guess, which is `alone_us`.
+        let is_slow = team.batch_us > *alone_us && self.threads.divide_at.is_none();
+        *slow_batches = if is_slow { *slow_batches + 1 } else { 0 };
+        if *slow_batches == SLOW_BATCHES {
             clilog::info!(
                 "Going back to one thread after {} steps: with {} threads a step takes {:.2} us, \
                  and with one about {:.2}",
                 step,
-                team.parts.len(),
+                team.division.parts.len(),
                 team.batch_us,
-                self.alone_us
+                alone_us
             );
             self.go_back();
             return;
@@ -236,35 +262,37 @@ impl<'a> Runner<'a> {
 
     /// Go back to one thread for the rest of the run.
     pub(super) fn go_back(&mut self) {
-        let team = self.team.take().expect("the design is divided");
-        if let Some(merge) = self.merge.take() {
-            self.model.merge_chunks(&merge.groups);
-        }
-        let division = Division {
-            parts: team.parts,
-            published: team.published,
+        let Phase::Divided { team, merge, .. } = std::mem::replace(&mut self.phase, Phase::Settled)
+        else {
+            panic!("the design isn't divided");
         };
-        division.join(self.aig, self.script, &mut self.model);
-        self.threads = Threads {
-            max: 1,
-            divide_at: None,
-        };
+        self.model.merge_chunks(&merge.groups);
+        team.division.join(self.aig, self.script, &mut self.model);
     }
 
     /// Whether the design is divided.
     #[cfg(test)]
     pub(super) fn is_divided(&self) -> bool {
-        self.team.is_some()
+        matches!(self.phase, Phase::Divided { .. })
+    }
+
+    /// How many chunks the model of the whole design has.
+    #[cfg(test)]
+    pub(super) fn num_chunks(&self) -> usize {
+        self.model.plan().chunk_ranges.len()
     }
 
     /// Log how fast the threads were.
     pub fn report(&self) {
-        if let Some(team) = self.team.as_ref().filter(|team| team.steps > 0) {
+        let Phase::Divided { team, .. } = &self.phase else {
+            return;
+        };
+        let steps = team.batch.end - team.start;
+        if steps > 0 {
             clilog::info!(
-                "{} threads took {:.3} us for each of their {} steps",
-                team.parts.len(),
-                team.total_us / team.steps as f64,
-                team.steps
+                "{} threads took {:.3} us for each of their {steps} steps",
+                team.division.parts.len(),
+                team.total_us / steps as f64
             );
         }
     }
@@ -301,8 +329,7 @@ struct Place {
 
 /// The parts of a divided design, with a thread for each.
 struct Team {
-    parts: Vec<Part>,
-    published: Vec<Published>,
+    division: Division,
     progress: Vec<Progress>,
     records: Vec<Record>,
     places: Vec<Place>,
@@ -317,22 +344,20 @@ struct Team {
     /// The time for each step in the last batch.
     batch_us: f64,
     total_us: f64,
-    steps: usize,
 }
 
 impl Team {
     /// Take over at step `start`. `words` are the words that a model of the whole design
     /// records, and `guess_us` is a first guess at the time for a step.
-    fn new(division: Division, start: usize, guess_us: f64, words: Vec<usize>) -> Self {
-        let Division {
-            mut parts,
-            published,
-        } = division;
-        parts.iter_mut().for_each(|p| p.model.keep_lines_apart());
+    fn new(mut division: Division, start: usize, guess_us: f64, words: Vec<usize>) -> Self {
         let mut seen = BTreeSet::new();
         let mut places = Vec::new();
-        for (part, Part { model, .. }) in parts.iter().enumerate() {
-            for (from, to) in model.recorded_words().into_iter().enumerate() {
+        let mut strides = Vec::new();
+        for (part, Part { model, .. }) in division.parts.iter_mut().enumerate() {
+            model.keep_lines_apart();
+            let words = model.recorded_words();
+            strides.push(words.len());
+            for (from, to) in words.into_iter().enumerate() {
                 places.push(Place {
                     part,
                     from,
@@ -342,22 +367,18 @@ impl Team {
             }
         }
         assert_eq!(seen, words.into_iter().collect(), "words without a part");
-        let count = parts.len();
+        let count = division.parts.len();
         Self {
-            strides: (parts.iter())
-                .map(|p| p.model.recorded_words().len())
-                .collect(),
+            division,
+            strides,
             progress: (0..count).map(|_| Progress::default()).collect(),
             records: (0..count).map(|_| Record::default()).collect(),
             next_change: vec![0; count],
-            parts,
-            published,
             places,
             start,
             batch: start..start,
             batch_us: guess_us,
             total_us: 0.,
-            steps: 0,
         }
     }
 
@@ -370,15 +391,15 @@ impl Team {
     fn run(&mut self, states: &[u32], slot: usize, batch: Range<usize>) {
         assert_eq!(batch.start, self.batch.end);
         let start = Instant::now();
+        let Division { parts, published } = &mut self.division;
+        let readers_of = |p: usize| {
+            let reads = |&r: &usize| parts[r].reads(p);
+            (0..parts.len()).filter(reads).collect()
+        };
         let shared = Shared {
-            published: &self.published,
+            readers: (0..parts.len()).map(readers_of).collect(),
+            published,
             progress: &self.progress,
-            readers: (0..self.parts.len())
-                .map(|p| {
-                    let reads = |&r: &usize| self.parts[r].reads(p);
-                    (0..self.parts.len()).filter(reads).collect()
-                })
-                .collect(),
             states,
             slot,
             batch: batch.clone(),
@@ -389,7 +410,7 @@ impl Team {
         std::thread::scope(|scope| {
             // Starting a thread can fail, and those that run already would wait for it.
             let _guard = StopOthers(&shared.stopped);
-            let mut parts = self.parts.iter_mut().zip(&mut self.records).enumerate();
+            let mut parts = parts.iter_mut().zip(&mut self.records).enumerate();
             let (_, (own_part, own_record)) = parts.next().expect("at least one part");
             for (p, (part, record)) in parts {
                 scope.spawn(move || {
@@ -402,7 +423,6 @@ impl Team {
         let us = start.elapsed().as_secs_f64() * 1e6;
         self.batch_us = us / batch.len() as f64;
         self.total_us += us;
-        self.steps += batch.len();
         self.batch = batch;
         self.next_change.fill(0);
     }
