@@ -23,7 +23,8 @@ as possible on an M4 Pro. Real time is 0.0078 µs per edge.
 1. **Correct results first.** Jacquard has two core uses, which the docs and code mix up: simulating RTL, for which AIGPDK is only the mechanism, and simulating a
    netlist in a real library's cells. Rob's order:
    1. Merge #356, the text of `$display` in `sim`, when CI is green. It adds no decision. `docs/accepted-rtl.md` lists what still differs from Verilog.
-   2. **#357:** `cosim` ignores failing assertions and says the run passed. At least warn, before a release. #360 is the same for `$display`.
+   2. **#357 and #360:** `cosim` ignored failing assertions and `$display`. Fixed on `fix/cosim-assertions`, where a failed assertion fails the run with exit code 1. Rob was asked
+      whether that's right, so wait for the answer before merging it. `sim` still exits with 0.
    3. A clear error for latches (`setup.rs` panics with `cannot build netlist`), and several RTL files with include folders (`synth_script` already takes a list).
    4. #349, #350, #353, #354, and #346, a late value in the Wishbone trace. #358 (gaps in yosys-slang, of which the hang and the lost `%s` text come first) and #359.
 2. **The user guide, from the use cases** (#338, #336). Rob agreed: start from the core uses, one page and one CI-tested example each, and every new page deletes those it

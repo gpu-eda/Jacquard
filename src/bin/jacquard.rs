@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 use jacquard::path_timing::States;
 use jacquard::sim::setup::{DesignArgs, TimingOptions, SOURCES_OF_DELAYS};
+use jacquard::sim::state_events::{raise_state_events, report_end, StateEvents};
 use jacquard::sim::vcd_io::InputsAtEdge;
 use jacquard::sim::violations::{log_ruled_out, TimingReportConfig, Violations};
 
@@ -1046,72 +1047,6 @@ fn report_x_outputs(
     }
 }
 
-/// Raise an event for each assertion, `$stop`, `$finish` and `$display` whose
-/// condition is high in `snapshot`, the state after `cycle_i`. Prints the displays, with
-/// `time` as `$time`.
-fn raise_state_events(
-    script: &jacquard::flatten::FlattenedScriptV1,
-    snapshot: &[u32],
-    cycle_i: usize,
-    time: u64,
-    events: &mut jacquard::event_buffer::EventBuffer,
-) {
-    use jacquard::aig::SimControlType;
-    use jacquard::display::Bit;
-    use jacquard::event_buffer::{Event, EventBuffer, EventType};
-    use jacquard::flatten::DisplayArgBit;
-    use std::io::Write;
-
-    let state = States::new(script, snapshot);
-    let raise = |events: &mut EventBuffer, event_type: EventType, message_id: u32| {
-        events.push(Event {
-            event_type: event_type as u32,
-            message_id,
-            cycle: cycle_i as u32,
-            ..Default::default()
-        });
-    };
-
-    for &(cell_id, pos, message_id, control_type) in &script.assertion_positions {
-        if state.bit(0, pos) {
-            let event_type = match control_type {
-                None => EventType::AssertFail,
-                Some(SimControlType::Stop) => EventType::Stop,
-                Some(SimControlType::Finish) => EventType::Finish,
-            };
-            raise(events, event_type, message_id);
-            clilog::debug!(
-                "[cycle {}] Assertion condition fired: cell={}, pos={}, type={:?}",
-                cycle_i,
-                cell_id,
-                pos,
-                control_type
-            );
-        }
-    }
-    let mut text = Vec::new();
-    for display in &script.display_positions {
-        // As in Verilog, an unknown condition is false.
-        if !state.bit(0, display.enable_pos) || state.is_x(0, display.enable_pos) {
-            continue;
-        }
-        let arg = |&arg: &DisplayArgBit| match arg {
-            DisplayArgBit::Constant(bit) => bit,
-            DisplayArgBit::Signal(pos) if state.is_x(0, pos) => Bit::X,
-            DisplayArgBit::Signal(pos) if state.bit(0, pos) => Bit::One,
-            DisplayArgBit::Signal(_) => Bit::Zero,
-        };
-        let args: Vec<_> = display.args.iter().map(arg).collect();
-        display.message.render(&args, time, &mut text);
-        raise(events, EventType::Display, display.cell_id as u32);
-    }
-    if !text.is_empty() {
-        std::io::stdout()
-            .write_all(&text)
-            .expect("can't write to stdout");
-    }
-}
-
 /// Warn about each `$display` whose text is missing or differs from Verilog's.
 fn report_display_limits(design: &jacquard::sim::setup::LoadedDesign) {
     let mut without_text = 0;
@@ -1130,8 +1065,8 @@ fn report_display_limits(design: &jacquard::sim::setup::LoadedDesign) {
             );
         } else if message.has_time_as_number() {
             clilog::warn!(
-                "The $display at {} prints $time in the input VCD's time unit, not in the \
-                 module's.",
+                "The $display at {} prints $time in the time unit of the waveforms, not \
+                 in the module's.",
                 src
             );
         }
@@ -1139,8 +1074,7 @@ fn report_display_limits(design: &jacquard::sim::setup::LoadedDesign) {
     if without_text > 0 {
         clilog::warn!(
             "{} $display cells have no text, so only their cell numbers are printed. Yosys's \
-             write_json gives it, in {} or the file that --json-path names. The cells need the \
-             same names there as in the netlist.",
+             write_json gives it. Put it in {}, with the same cell names as in the netlist.",
             without_text,
             design.json_path.display()
         );
@@ -1190,86 +1124,6 @@ fn drain_timing_events(
     violations.report(num_cycles);
 }
 
-/// Log how the simulation ended.
-fn report_end(
-    control: &jacquard::event_buffer::SimControl,
-    cycles: usize,
-    stats: &jacquard::event_buffer::SimStats,
-) {
-    use jacquard::event_buffer::SimControl;
-    match control {
-        SimControl::Continue => clilog::info!("Simulation completed {} cycles", cycles),
-        SimControl::Pause => {
-            clilog::info!("Simulation paused at cycle {} ($stop encountered)", cycles)
-        }
-        SimControl::Terminate => clilog::info!(
-            "Simulation terminated at cycle {} ($finish encountered)",
-            cycles
-        ),
-    }
-    if stats.assertion_failures > 0 {
-        clilog::warn!("Total assertion failures: {}", stats.assertion_failures);
-    }
-}
-
-/// Checks each cycle's assertions, `$stop`, `$finish` and `$display`, for backends
-/// whose kernels don't raise events of their own in the same buffer.
-struct StateEvents<'a> {
-    script: &'a jacquard::flatten::FlattenedScriptV1,
-    edge_times: &'a [u64],
-    buffer: Box<jacquard::event_buffer::EventBuffer>,
-    stats: jacquard::event_buffer::SimStats,
-    control: jacquard::event_buffer::SimControl,
-    ended_at: Option<usize>,
-}
-
-impl<'a> StateEvents<'a> {
-    fn new(script: &'a jacquard::flatten::FlattenedScriptV1, edge_times: &'a [u64]) -> Self {
-        Self {
-            script,
-            edge_times,
-            buffer: Box::new(jacquard::event_buffer::EventBuffer::new()),
-            stats: Default::default(),
-            control: jacquard::event_buffer::SimControl::Continue,
-            ended_at: None,
-        }
-    }
-
-    /// Handle the events in `snapshot`, the state after `cycle_i`. Returns false
-    /// if they end the simulation.
-    fn check(&mut self, snapshot: &[u32], cycle_i: usize) -> bool {
-        use jacquard::event_buffer::{process_events, AssertConfig, ReportingCtx, SimControl};
-        if self.script.assertion_positions.is_empty() && self.script.display_positions.is_empty() {
-            return true;
-        }
-        self.buffer.reset();
-        let time = self.edge_times[cycle_i];
-        raise_state_events(self.script, snapshot, cycle_i, time, &mut self.buffer);
-        match process_events(
-            &self.buffer,
-            &AssertConfig::default(),
-            &mut self.stats,
-            ReportingCtx::default(),
-            |_, _, _| {},
-        ) {
-            SimControl::Continue => true,
-            SimControl::Pause => {
-                self.control = SimControl::Pause;
-                true
-            }
-            SimControl::Terminate => {
-                self.control = SimControl::Terminate;
-                self.ended_at = Some(cycle_i + 1);
-                false
-            }
-        }
-    }
-
-    fn report(&self, cycles: usize) {
-        report_end(&self.control, self.ended_at.unwrap_or(cycles), &self.stats);
-    }
-}
-
 /// Simulate on the CPU, with code compiled from the AIG (Decision 0030).
 ///
 /// `states` holds the inputs. The result adds each cycle's outputs to the next
@@ -1304,7 +1158,7 @@ fn sim_cpu(
     assert_eq!(states.len(), (num_cycles + 1) * slot);
     model.write_watched(&mut states[..slot]);
     let mut runner = jacquard::compiled::threads::Runner::new(&design.aig, script, model, threads);
-    let mut events = StateEvents::new(script, edge_times);
+    let mut events = StateEvents::new(script);
     let mut violations = Violations::new(script, report_cfg);
     let mut cycles_completed = 0;
 
@@ -1316,7 +1170,11 @@ fn sim_cpu(
             let states = States::new(script, &states[..(cycle_i + 2) * slot]);
             violations.check(states, cycle_i, changes);
         }
-        if !events.check(&states[(cycle_i + 1) * slot..][..slot], cycle_i) {
+        if !events.check(
+            &states[(cycle_i + 1) * slot..][..slot],
+            cycle_i,
+            edge_times[cycle_i],
+        ) {
             break;
         }
     }
@@ -1716,9 +1574,9 @@ fn sim_cuda(
     }
 
     let slot = script.effective_state_size() as usize;
-    let mut events = StateEvents::new(script, edge_times);
+    let mut events = StateEvents::new(script);
     for (cycle_i, snapshot) in input_states_uvec[slot..].chunks(slot).enumerate() {
-        if !events.check(snapshot, cycle_i) {
+        if !events.check(snapshot, cycle_i, edge_times[cycle_i]) {
             break;
         }
     }
@@ -1841,9 +1699,9 @@ fn sim_hip(
     }
 
     let slot = script.effective_state_size() as usize;
-    let mut events = StateEvents::new(script, edge_times);
+    let mut events = StateEvents::new(script);
     for (cycle_i, snapshot) in input_states_uvec[slot..].chunks(slot).enumerate() {
-        if !events.check(snapshot, cycle_i) {
+        if !events.check(snapshot, cycle_i, edge_times[cycle_i]) {
             break;
         }
     }
@@ -2145,13 +2003,7 @@ fn cmd_cosim(args: CosimArgs) {
             setup::load_design(&design_args)
         };
 
-        let displays = design.aig.displays.len();
-        if displays > 0 {
-            clilog::warn!(
-                "cosim doesn't print the text of $display, which this design has {} of.",
-                displays
-            );
-        }
+        report_display_limits(&design);
 
         // Its clocks now all have a period.
         let config = design.testbench.take().expect("cosim has a config");

@@ -1,0 +1,12 @@
+180000 count 0
+340000 count 4
+500000 count 8
+660000 count 12
+820000 count 0
+980000 count 4
+1140000 count 8
+1300000 count 12
+1460000 count 0
+1620000 count 4
+1780000 count 8
+1940000 count 12

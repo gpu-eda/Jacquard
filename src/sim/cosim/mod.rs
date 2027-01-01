@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use crate::aig::{DriverType, AIG};
 use crate::flatten::FlattenedScriptV1;
 use crate::sim::setup::LoadedDesign;
+use crate::sim::state_events::StateEvents;
 // Shared with the `xsources` driven-input computation so cosim's GPIO
 // mapping and the static X-source query stay consistent (issue #98).
 use crate::sim::x_sources::{input_gpio_index, parse_gpio_index};
@@ -3322,6 +3323,10 @@ fn run_cosim_generic<B: CosimBackend>(
             !config.effective_signal_streams().is_empty(),
             "a signal stream",
         ),
+        (
+            StateEvents::is_needed(script),
+            "the design's assertions or $display",
+        ),
         (n_uarts > 0, "a UART"),
         (!bus_lanes.is_empty(), "a bus trace"),
         (backend.traces_wishbone(), "a Wishbone trace"),
@@ -3647,6 +3652,7 @@ fn run_cosim_generic<B: CosimBackend>(
     let vcd_enabled = stimulus_vcd_state.is_some()
         || output_vcd_state.is_some()
         || !stream_taps.is_empty()
+        || StateEvents::is_needed(script)
         || opts.timing_report.is_some();
     if vcd_enabled {
         assert!(skip_plan.is_none(), "a snapshot would miss skipped edges");
@@ -3880,6 +3886,7 @@ fn run_cosim_generic<B: CosimBackend>(
     let mut tick: usize = start_tick;
     let mut violation_watch = (opts.timing_report.as_ref())
         .and_then(|report| violation_watch::ViolationWatch::new(script, report, start_tick));
+    let mut state_events = StateEvents::new(script);
     let mut stop_triggered = false;
     let mut models = models; // re-bind as mutable for the loop
 
@@ -4101,6 +4108,8 @@ fn run_cosim_generic<B: CosimBackend>(
                         watch.end_batch(output_state);
                     }
                 }
+                let time = edge_tick as u64 * backend.gcd_ps();
+                state_events.check(output_state, edge_tick, time);
                 // Draw on every edge whether or not an output VCD consumes it,
                 // so the streams' positions depend only on the edge count and
                 // a checkpoint taken without a VCD resumes them correctly.
@@ -5148,14 +5157,17 @@ fn run_cosim_generic<B: CosimBackend>(
     // cleanup needed.
 
     println!();
-    if events_passed {
-        println!("SIMULATION: PASSED");
-    } else {
+    let assertion_failures = state_events.assertion_failures();
+    if !events_passed {
         println!("SIMULATION: FAILED (event mismatch)");
+    } else if assertion_failures > 0 {
+        println!("SIMULATION: FAILED ({assertion_failures} assertion failures)");
+    } else {
+        println!("SIMULATION: PASSED");
     }
 
     CosimResult {
-        passed: events_passed,
+        passed: events_passed && assertion_failures == 0,
         uart_events,
         edges_simulated: edges_actually_simulated,
     }
