@@ -115,7 +115,8 @@ pub struct FlattenedScriptV1 {
     /// expected input AIG pins layout
     pub input_layout: Vec<usize>,
     /// maps from primary outputs, FF:D and SRAM:PORT_R_RD_DATA AIG pins
-    /// to state offset, index with invert.
+    /// to state offset, index with invert. A primary output keeps its own place if it shares
+    /// its net with a flop's D or a RAM's read data, whose places only change on their clock.
     pub output_map: IndexMap<usize, u32>,
     /// maps from primary inputs, FF:Q/SRAM:* input AIG pins to state offset,
     /// index WITHOUT invert.
@@ -542,7 +543,9 @@ impl FlatteningPart {
                             continue;
                         }
                         input_map.insert(d, sram_rd_data_global_start * 32 + k as u32);
-                        output_map.insert(d << 1, sram_rd_data_global_start * 32 + k as u32);
+                        output_map
+                            .entry(d << 1)
+                            .or_insert(sram_rd_data_global_start * 32 + k as u32);
                         self.place_clken_datainv(
                             sram_rd_data_local_offset * 32 + k,
                             perm_r_en_iv,
@@ -621,7 +624,7 @@ impl FlatteningPart {
                         continue;
                     }
                     let pos = self.place_output(dff.d_iv, dff.en_iv);
-                    output_map.insert(dff.d_iv, pos);
+                    output_map.entry(dff.d_iv).or_insert(pos);
                     input_map.insert(dff.q, pos);
                 }
                 EndpointGroup::SimControl(ctrl) => {
