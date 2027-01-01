@@ -1,6 +1,6 @@
 # Decision 0040 — A given Liberty file comes before the built-in cell data
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Current architecture:** [Timing correctness](../timing-correctness.md).
 
