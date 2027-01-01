@@ -7,10 +7,10 @@
 //! and then publishes its own changes. The caller has to keep the parts in step: every part
 //! calls [`Part::pull`] before any calls [`Part::publish`], and the other way round.
 
-use super::merge::{self, Profile};
-use super::model::{state_pins, DesignState, Model};
-use super::plan::{ram_inputs, Plan, NONE};
-use crate::aig::{DriverType, EndpointGroup, AIG};
+use super::merge::Profile;
+use super::model::{DesignState, Model};
+use super::plan::{Plan, NONE};
+use crate::aig::{state_pins, DriverType, EndpointGroup, AIG};
 use crate::flatten::FlattenedScriptV1;
 use crate::repcut::RCHyperGraph;
 use crate::staging::StagedAIG;
@@ -23,13 +23,18 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 #[derive(Default)]
 pub(super) struct OwnLine<T>(pub T);
 
+/// The bytes that [`OwnLine`] keeps apart.
+pub(super) const LINE: usize = std::mem::align_of::<OwnLine<()>>();
+/// How many published words fit in them.
+const LINE_WORDS: usize = LINE / std::mem::size_of::<AtomicU64>();
+
 /// What a part publishes. Only the part itself writes here.
 #[derive(Default)]
 pub(super) struct Published {
     /// The last step that changed anything. Steps count from 1.
     changed: OwnLine<AtomicU64>,
     /// The words of [`Plan::published`], then the X bits of the first ones.
-    words: Vec<OwnLine<[AtomicU64; 16]>>,
+    words: Vec<OwnLine<[AtomicU64; LINE_WORDS]>>,
     /// How many words there are of values, and of X bits.
     values: usize,
     x_words: usize,
@@ -39,7 +44,7 @@ impl Published {
     fn new(initial: &[(u64, u64)], x_words: usize) -> Self {
         let values = initial.len();
         let mut words = Vec::new();
-        words.resize_with((values + x_words).div_ceil(16), OwnLine::default);
+        words.resize_with((values + x_words).div_ceil(LINE_WORDS), OwnLine::default);
         let published = Self {
             changed: Default::default(),
             words,
@@ -53,7 +58,7 @@ impl Published {
     }
 
     fn word(&self, w: usize) -> &AtomicU64 {
-        &self.words[w / 16].0[w % 16]
+        &self.words[w / LINE_WORDS].0[w % LINE_WORDS]
     }
 
     fn set(&self, w: usize, (values, x): (u64, u64)) {
@@ -84,13 +89,14 @@ struct Import {
 
 /// The part of a design that one model evaluates. Parts can be neighbours in memory, and
 /// each changes in a thread of its own.
-#[repr(align(128))]
 pub(super) struct Part {
     pub model: Model,
     /// Which of the design's RAMs each of the model's is.
     rams: Vec<usize>,
     /// What it reads of each other part.
     imports: Vec<(usize, Vec<Import>)>,
+    /// Aligns the part.
+    _own_line: OwnLine<()>,
 }
 
 impl Part {
@@ -177,7 +183,10 @@ fn shares(aig: &AIG, script: &FlattenedScriptV1, owners: &[usize]) -> Vec<Share>
     assert_eq!(owners.len(), aig.num_endpoint_groups());
     let count = owners.iter().max().map_or(1, |&last| last + 1);
     let mut shares: Vec<Share> = Vec::new();
-    shares.resize_with(count, Share::default);
+    shares.resize_with(count, || Share {
+        used: vec![false; aig.drivers.len()],
+        ..Default::default()
+    });
     // Several endpoints can read one output. The first one's owner computes it.
     let mut output_owned = vec![false; aig.drivers.len() * 2];
     let (first_dff, first_ram) = (
@@ -191,12 +200,20 @@ fn shares(aig: &AIG, script: &FlattenedScriptV1, owners: &[usize]) -> Vec<Share>
                 && !std::mem::replace(&mut output_owned[iv], true)
             {
                 share.outputs.push(iv);
+                share.used[iv >> 1] = true;
             }
         };
-        match aig.get_endpoint_group(endpoint) {
+        let group = aig.get_endpoint_group(endpoint);
+        match group {
             EndpointGroup::PrimaryOutput(iv) => output(iv),
-            EndpointGroup::DFF(_) => share.dffs.push(endpoint - first_dff),
-            EndpointGroup::RAMBlock(_) => share.rams.push(endpoint - first_ram),
+            EndpointGroup::DFF(_) => {
+                share.dffs.push(endpoint - first_dff);
+                group.for_each_input(|pin| share.used[pin] = true);
+            }
+            EndpointGroup::RAMBlock(_) => {
+                share.rams.push(endpoint - first_ram);
+                group.for_each_input(|pin| share.used[pin] = true);
+            }
             EndpointGroup::SimControl(control) => output(control.condition_iv),
             EndpointGroup::Display(display) => {
                 output(display.enable_iv);
@@ -205,19 +222,9 @@ fn shares(aig: &AIG, script: &FlattenedScriptV1, owners: &[usize]) -> Vec<Share>
             EndpointGroup::StagedIOPin(_) => unreachable!("the design isn't staged"),
         }
     }
-    for share in &mut shares {
-        let mut used = vec![false; aig.drivers.len()];
-        for &i in &share.dffs {
-            used[aig.dffs[i].d_iv >> 1] = true;
-            used[aig.dffs[i].en_iv >> 1] = true;
-        }
-        for &i in &share.rams {
-            ram_inputs(&aig.srams[i]).for_each(|iv| used[iv >> 1] = true);
-        }
-        for &iv in &share.outputs {
-            used[iv >> 1] = true;
-        }
-        // Pins are in topological order.
+    for Share { used, .. } in &mut shares {
+        // Pins are in topological order, so one pass is enough. It takes less time than a
+        // `TopoTraverser`.
         for pin in (0..used.len()).rev() {
             if let (true, &DriverType::AndGate(a, b)) = (used[pin], &aig.drivers[pin]) {
                 assert!(a >> 1 < pin && b >> 1 < pin);
@@ -225,7 +232,6 @@ fn shares(aig: &AIG, script: &FlattenedScriptV1, owners: &[usize]) -> Vec<Share>
                 used[b >> 1] = true;
             }
         }
-        share.used = used;
     }
     let outputs: usize = shares.iter().map(|s| s.outputs.len()).sum();
     assert_eq!(outputs, script.output_map.len(), "outputs without an owner");
@@ -338,21 +344,14 @@ impl Division {
         let x_capable = &profile.program.x_capable;
         let exports = exports(&shares, &home, x_capable);
 
-        let mut division = Division {
-            parts: Vec::new(),
-            published: Vec::new(),
-        };
-        for (p, share) in shares.iter().enumerate() {
+        let new_part = |p: usize| {
+            let share = &shares[p];
             let own = part_aig(aig, share, &home, p);
             let places = part_script(script, &own, share, &home, p);
-            let chunks = profile.part(&share.used);
+            let chunks = profile.part(&share.used).merged();
             let (words, x_words) = &exports[p];
-            let (mut plan, mut program) =
-                Plan::from_chunks(&own, &places, x_capable.clone(), &chunks.chunks, words);
-            let groups = chunks.merge().groups;
-            if groups.len() < chunks.chunks.len() {
-                merge::merge(&mut plan, &mut program, &groups);
-            }
+            let (plan, program) =
+                Plan::from_chunks(&own, &places, x_capable.clone(), &chunks, words);
             let slot = |pin: usize| match home[pin] != p && share.used[pin] {
                 true => program.slot_of[pin],
                 false => NONE,
@@ -384,21 +383,25 @@ impl Division {
             let mut model = Model::from_plan(&own, &places, plan, &program);
             model.load(&state, &share.rams, &imported);
             let published = Published::new(model.published(), *x_words);
-            division.published.push(published);
-            division.parts.push(Part {
+            let part = Part {
                 model,
                 rams: share.rams.clone(),
                 imports,
-            });
-        }
-        for part in &mut division.parts {
+                _own_line: OwnLine(()),
+            };
+            (part, published)
+        };
+        // Compiling takes most of the time, and uses every core for one part already.
+        let (mut parts, published): (Vec<Part>, Vec<Published>) =
+            (0..shares.len()).map(new_part).unzip();
+        for part in &mut parts {
             for (owner, imports) in &mut part.imports {
                 for import in imports {
-                    import.seen = division.published[*owner].get(import.word);
+                    import.seen = published[*owner].get(import.word);
                 }
             }
         }
-        division
+        Division { parts, published }
     }
 
     /// Give the design back to a model of all of it.

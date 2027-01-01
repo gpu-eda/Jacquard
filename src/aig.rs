@@ -139,6 +139,15 @@ pub struct RAMBlock {
     pub port_w_wr_data_iv: [usize; 32],
 }
 
+/// The pins that change when flops and RAMs commit. A RAM's unconnected data bits are 0.
+pub fn state_pins<'a>(
+    dffs: impl Iterator<Item = &'a DFF> + 'a,
+    srams: impl Iterator<Item = &'a RAMBlock> + 'a,
+) -> impl Iterator<Item = usize> + 'a {
+    let data = srams.flat_map(|ram| ram.port_r_rd_data);
+    dffs.map(|flop| flop.q).chain(data.filter(|&pin| pin != 0))
+}
+
 /// A type of endpoint group. can be a primary output-related pin,
 /// a D flip-flop, a ram block, or a simulation control node.
 ///

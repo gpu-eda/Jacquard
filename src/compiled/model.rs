@@ -2,10 +2,11 @@
 //! The state of a compiled design, and its evaluation.
 
 use super::codegen::{self, Code};
+use super::divide::LINE;
 use super::lanes;
 use super::merge::{self, Merge, Profile};
 use super::plan::{Plan, Program, Ram, SlotIv, StateWord, NONE};
-use crate::aig::{DriverType, RAMBlock, AIG, DFF};
+use crate::aig::{state_pins, DriverType, AIG};
 use crate::aigpdk::AIGPDK_SRAM_SIZE;
 use crate::flatten::FlattenedScriptV1;
 use crate::sim::violations::changed_bits;
@@ -84,16 +85,6 @@ pub struct DesignState {
 /// Marks a pin that no model has saved. No signal has this in its lanes.
 const UNSAVED: u64 = 1;
 
-/// The pins that change when flops and RAMs commit.
-pub(super) fn state_pins<'a>(
-    dffs: impl Iterator<Item = &'a DFF> + 'a,
-    srams: impl Iterator<Item = &'a RAMBlock> + 'a,
-) -> impl Iterator<Item = usize> + 'a {
-    let data = srams.flat_map(|ram| ram.port_r_rd_data);
-    let connected = data.filter(|&pin| pin != 0 && pin != usize::MAX);
-    dffs.map(|flop| flop.q).chain(connected)
-}
-
 impl DesignState {
     pub fn new(aig: &AIG, xprop: bool) -> Self {
         let words = aig.srams.len() * AIGPDK_SRAM_SIZE;
@@ -133,11 +124,11 @@ impl Model {
         let code = codegen::compile(program);
         assert_eq!(code.functions().len(), plan.chunk_ranges.len());
         let mut state = vec![0; plan.num_slots];
-        for (pin, driver) in aig.drivers.iter().enumerate() {
-            let slot = program.slot_of[pin];
-            // A flop with both Q and Q_N connected leaves a pin without a slot.
-            if slot != NONE && matches!(driver, DriverType::DFF(_) | DriverType::SRAM(_)) {
-                if xprop && program.x_capable[pin] {
+        for (pin, _) in program.x_capable.iter().enumerate().filter(|(_, &x)| x) {
+            if matches!(aig.drivers[pin], DriverType::DFF(_) | DriverType::SRAM(_)) {
+                let slot = program.slot_of[pin];
+                // A flop with both Q and Q_N connected leaves a pin without a slot.
+                if slot != NONE {
                     state[slot as usize] = lanes::signal(false, true);
                 }
             }
@@ -166,7 +157,7 @@ impl Model {
             state_slots,
             state,
             next: vec![0; plan.num_flops],
-            wake: vec![u64::MAX; plan.num_wakes.div_ceil(8)],
+            wake: vec![u64::MAX; plan.wakes.count.div_ceil(8)],
             inputs: vec![0; plan.input_slots.len().div_ceil(32)],
             outputs: vec![0; plan.outputs.len()],
             memory: vec![0; plan.rams.len() * AIGPDK_SRAM_SIZE],
@@ -266,7 +257,7 @@ impl Model {
     /// Run everything in the next step, as at power-up. That computes every flop's
     /// next value again, including those that wait for their domain's enable.
     fn wake_everything(&mut self) {
-        self.wake = vec![u64::MAX; self.plan.num_wakes.div_ceil(8)];
+        self.wake = vec![u64::MAX; self.plan.wakes.count.div_ceil(8)];
         self.waiting.iter_mut().for_each(Vec::clear);
         self.pending = vec![false; self.plan.ranges.len()];
     }
@@ -314,30 +305,60 @@ impl Model {
     /// model doesn't share a cache line with another thread's model.
     pub(super) fn keep_lines_apart(&mut self) {
         fn pad<T>(items: &mut Vec<T>) {
-            const LINE: usize = 128;
-            items.reserve(LINE.div_ceil(std::mem::size_of::<T>()));
+            items.reserve_exact(LINE.div_ceil(std::mem::size_of::<T>()));
         }
-        pad(&mut self.state);
-        pad(&mut self.next);
-        pad(&mut self.wake);
-        pad(&mut self.inputs);
-        pad(&mut self.outputs);
-        pad(&mut self.watched);
-        pad(&mut self.changes);
-        pad(&mut self.memory);
-        self.waiting.iter_mut().for_each(pad);
-        pad(&mut self.waiting);
-        pad(&mut self.pending);
-        pad(&mut self.commits);
-        pad(&mut self.reads);
-        pad(&mut self.published);
-        pad(&mut self.published_changes);
-        if let Some(x) = &mut self.x {
-            pad(&mut x.inputs);
-            pad(&mut x.outputs);
-            pad(&mut x.watched);
-            pad(&mut x.memory);
-            pad(&mut x.unsure);
+        // Name every field, so that a new one isn't forgotten.
+        let Self {
+            plan: _,
+            code: _,
+            state,
+            next,
+            wake,
+            inputs,
+            outputs,
+            watched,
+            changes,
+            memory,
+            waiting,
+            pending,
+            commits,
+            reads,
+            published,
+            published_changes,
+            state_slots: _,
+            x,
+            profile: _,
+        } = self;
+        pad(state);
+        pad(next);
+        pad(wake);
+        pad(inputs);
+        pad(outputs);
+        pad(watched);
+        pad(changes);
+        pad(memory);
+        waiting.iter_mut().for_each(pad);
+        pad(waiting);
+        pad(pending);
+        pad(commits);
+        pad(reads);
+        pad(published);
+        pad(published_changes);
+        if let Some(x) = x {
+            let XState {
+                half: _,
+                inputs,
+                outputs,
+                watched,
+                memory,
+                domain_ranges: _,
+                unsure,
+            } = &mut **x;
+            pad(inputs);
+            pad(outputs);
+            pad(watched);
+            pad(memory);
+            pad(unsure);
         }
     }
 
@@ -451,7 +472,7 @@ impl Model {
 
     fn read_outputs(&mut self) {
         for (w, StateWord { bits, .. }) in self.plan.outputs.iter().enumerate() {
-            if clear_wake(&mut self.wake, self.plan.output_wake_base + w) {
+            if clear_wake(&mut self.wake, self.plan.wakes.outputs + w) {
                 self.outputs[w] = gather_bits(&self.state, bits, read_bit);
                 if let Some(x) = &mut self.x {
                     x.outputs[w] = gather_bits(&self.state, bits, read_x);
@@ -463,7 +484,7 @@ impl Model {
     fn compare_watched(&mut self) {
         self.changes.clear();
         for (w, StateWord { word, bits }) in self.plan.watched.iter().enumerate() {
-            if !clear_wake(&mut self.wake, self.plan.watch_wake_base + w) {
+            if !clear_wake(&mut self.wake, self.plan.wakes.watched + w) {
                 continue;
             }
             let new = gather_bits(&self.state, bits, read_bit);
@@ -483,7 +504,7 @@ impl Model {
     fn compare_published(&mut self) {
         self.published_changes.clear();
         for (w, slots) in self.plan.published.iter().enumerate() {
-            if clear_wake(&mut self.wake, self.plan.publish_wake_base + w) {
+            if clear_wake(&mut self.wake, self.plan.wakes.published + w) {
                 let new = gather_word(&self.state, slots);
                 if std::mem::replace(&mut self.published[w], new) != new {
                     self.published_changes.push(w as u32);
@@ -494,7 +515,7 @@ impl Model {
 
     fn run_rams(&mut self) {
         for (r, ram) in self.plan.rams.iter().enumerate() {
-            let flag = self.plan.ram_wake_base + r;
+            let flag = self.plan.wakes.rams + r;
             // With the same ports and contents as last time, it would read the same data.
             if !clear_wake(&mut self.wake, flag) {
                 continue;

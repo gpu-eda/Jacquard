@@ -71,8 +71,13 @@ pub struct PartProfile {
 }
 
 impl PartProfile {
-    pub fn merge(&self) -> Merge {
-        merge_busy(&self.counts, self.step)
+    /// The gates of each chunk, after merging the busy ones.
+    pub fn merged(self) -> Vec<Vec<usize>> {
+        let groups = merge_busy(&self.counts, self.step).groups;
+        let mut chunks = self.chunks.into_iter();
+        (groups.iter())
+            .map(|group| chunks.by_ref().take(group.len()).flatten().collect())
+            .collect()
     }
 }
 
@@ -150,12 +155,12 @@ impl Profile {
             });
             part.chunks.push(gates);
         }
-        if part.chunks.is_empty() {
-            // Flops need a chunk to compute them.
-            part.chunks.push(Vec::new());
-            part.counts.push(Count::default());
-        }
         part
+    }
+
+    /// The chunks to merge by what has run so far.
+    pub fn merge(&self) -> Merge {
+        merge_busy(&self.counts, self.step)
     }
 
     /// End a step. Returns the chunks to merge once that is worthwhile.
@@ -166,7 +171,7 @@ impl Profile {
         }
         // Looks get rarer, so their cost stays a small part of the run.
         self.next_look = self.gates_run + self.gates_run / 4;
-        let merge = merge_busy(&self.counts, self.step);
+        let merge = self.merge();
         (merge.saved > PAYBACK * self.num_gates).then_some(merge)
     }
 }
@@ -211,14 +216,14 @@ pub fn merge(plan: &mut Plan, program: &mut Program, groups: &[Range<usize>]) {
     assert_eq!(groups.last().map(|g| g.end), Some(old_chunks));
     assert!(groups.windows(2).all(|g| g[0].end == g[1].start));
 
-    let mut new_user = vec![NONE; plan.num_wakes];
+    let mut new_user = vec![NONE; plan.wakes.count];
     for (new, group) in groups.iter().enumerate() {
         new_user[group.clone()].fill(new as u32);
     }
-    let old_base = plan.ram_wake_base;
-    plan.set_wake_bases(groups.len());
+    let old_base = plan.wakes.rams;
+    plan.move_wakes(groups.len());
     for (i, new) in new_user[old_base..].iter_mut().enumerate() {
-        *new = (plan.ram_wake_base + i) as u32;
+        *new = (plan.wakes.rams + i) as u32;
     }
     // Users are in ascending order, and stay so, which puts repeats side by side.
     let renumber = |users: &[u32]| {
