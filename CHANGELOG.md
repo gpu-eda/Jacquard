@@ -99,6 +99,8 @@ the public contracts in `docs/release-process.md` follow stricter rules).
   input's new value when it changes at the same time as a clock edge. If the recorded inputs came from
   flops, the design then sees them a cycle early: Rocket's outputs in `benchmarks/dataset` went wrong late
   in the run. The default is still the new value, now with a warning.
+- **`sim` shows the results of the last clock edge.** The output VCD stopped one edge early. `--max-clock-edges` still
+  ends a run as before. (#235)
 - **Rising and falling delays are told apart.** Each path used to take the slower edge of every gate,
   so long paths looked slower than they are. On the MCU SoC at 25 ns, Jacquard now fails the same 75
   flops as OpenSTA instead of about 1,280, and its boot reports 1,819 setup violations instead of
