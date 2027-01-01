@@ -77,6 +77,31 @@ jq -e '.violations != [] and .metadata.clock_overrides != []' "$OUT_DIR/cosim-sd
   { echo "ERROR: the report has no violations or no override, so it tests nothing"; exit 1; }
 echo "same paths and same timing report from --sdf as from a converted file"
 
+# --sdf finds the top module in the netlist, not from the file's name. It stops if the SDF is for
+# another design, and shows what OpenSTA said if that fails.
+chain=tests/timing_test/inv_chain_pnr
+cp "$chain/inv_chain.v" "$OUT_DIR/other_name.v"
+echo "no_such_command" > "$OUT_DIR/bad.sdc"
+convert() {
+  JACQUARD_OPENSTA_BIN="$STA" "$JACQUARD_BIN" dump-paths --clock-period 10000 "$@" \
+    > "$OUT_DIR/convert.log" 2>&1
+}
+expect() {
+  grep -q "$1" "$OUT_DIR/convert.log" ||
+    { tail -20 "$OUT_DIR/convert.log"; echo "ERROR: expected \"$1\""; exit 1; }
+}
+chain_sdf=(--sdf "$chain/inv_chain_test.sdf" --liberty "$chain/cells.lib")
+convert "$OUT_DIR/other_name.v" "${chain_sdf[@]}" || { tail -20 "$OUT_DIR/convert.log"; exit 1; }
+expect "the SDF gave 39 of the design's 43"
+! convert tests/clock_edge_slack/top.v --sdf "$chain/inv_chain_test.sdf" --liberty "$LIBERTY" ||
+  { echo "ERROR: an SDF of another design was accepted"; exit 1; }
+expect "the SDF gave no delay or check"
+expect "instance dff_in not found"
+! convert "$chain/inv_chain.v" "${chain_sdf[@]}" --sdc "$OUT_DIR/bad.sdc" ||
+  { echo "ERROR: a broken SDC was accepted"; exit 1; }
+expect "no_such_command"
+echo "--sdf finds the top module, and says what's wrong with its inputs"
+
 # Paths between the edges of one clock, and of clocks divided from it.
 EDGES="$PWD/tests/clock_edge_slack"
 unset SDF

@@ -342,6 +342,79 @@ fn chain_with_sdf_emits_interconnect_delay() {
     assert_eq!(edge(ic.fall_delay()), (45.0, 65.0));
 }
 
+/// Convert the two-gate chain with this SDF and SDC.
+fn convert_chain(sdf: &str, sdc: &str) -> std::process::Output {
+    let dir = TempDir::new().unwrap();
+    let file = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    Command::new(bin())
+        .arg("--liberty")
+        .arg(aigpdk_lib())
+        .arg("--verilog")
+        .arg(file("chain.v", CHAIN_VERILOG))
+        .arg("--sdf")
+        .arg(file("chain.sdf", sdf))
+        .arg("--sdc")
+        .arg(file("chain.sdc", sdc))
+        .args(["--top", "chain", "--output"])
+        .arg(dir.path().join("chain.jtir"))
+        .output()
+        .expect("run opensta-to-ir")
+}
+
+#[test]
+fn an_sdf_of_another_design_is_noticed() {
+    if find_opensta(None).is_none() {
+        eprintln!("skipping: OpenSTA not built; run scripts/build-opensta.sh");
+        return;
+    }
+    let stderr =
+        |output: &std::process::Output| String::from_utf8_lossy(&output.stderr).into_owned();
+
+    let right = convert_chain(CHAIN_SDF, "");
+    assert!(right.status.success(), "{}", stderr(&right));
+    assert!(!stderr(&right).contains("warning"), "{}", stderr(&right));
+
+    // None of it is for this design.
+    let other = convert_chain(&CHAIN_SDF.replace("u1/", "a/").replace("u2/", "b/"), "");
+    let why = stderr(&other);
+    assert!(!other.status.success(), "{why}");
+    assert!(
+        why.contains("the SDF gave no delay") && why.contains("pin a/Y not found"),
+        "{why}"
+    );
+
+    // One wire is, and another isn't.
+    let wire = CHAIN_SDF
+        .lines()
+        .find(|line| line.contains("(INTERCONNECT"))
+        .unwrap();
+    let both = format!("{wire}\n{}", wire.replace("u1/", "a/"));
+    let partly = convert_chain(&CHAIN_SDF.replace(wire, &both), "");
+    let why = stderr(&partly);
+    assert!(partly.status.success(), "{why}");
+    assert!(
+        why.contains("OpenSTA gave 1 warning") && why.contains("pin a/Y not found"),
+        "{why}"
+    );
+    assert!(why.contains("the SDF gave 1 of the design's"), "{why}");
+}
+
+#[test]
+fn a_failure_says_what_opensta_said() {
+    if find_opensta(None).is_none() {
+        eprintln!("skipping: OpenSTA not built; run scripts/build-opensta.sh");
+        return;
+    }
+    let output = convert_chain(CHAIN_SDF, "no_such_command\n");
+    let why = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{why}");
+    assert!(why.contains("no_such_command"), "{why}");
+}
+
 #[test]
 fn dff_with_sdc_clock_emits_clock_arrival() {
     let Some(_sta) = find_opensta(None) else {

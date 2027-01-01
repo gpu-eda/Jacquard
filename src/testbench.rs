@@ -465,7 +465,8 @@ impl TestbenchConfig {
 
     /// Use `period_ps` as the main clock's period, instead of the SDC's `overrides_ps` if
     /// that's given. A `clocks` list has its own periods, so one of them has to be the same,
-    /// or the first clock mustn't have one.
+    /// or the first clock mustn't have one. If it's another clock's, the main one keeps its own,
+    /// or still has none.
     pub fn set_clock_period(
         &mut self,
         period_ps: u64,
@@ -481,6 +482,9 @@ impl TestbenchConfig {
             let clock = &mut clocks[index];
             clock.period_ps = Some(period_ps);
             clock.overrides_sdc = overrides_sdc.or(clock.overrides_sdc);
+            if first_input != Some(index) {
+                return Ok(());
+            }
         }
         self.overrides_sdc = overrides_sdc;
         self.clock_period_ps = Some(period_ps);
@@ -1154,6 +1158,35 @@ mod tests {
         assert_eq!(
             (clocks[0].overrides_sdc, clocks[1].overrides_sdc),
             (sdc, None)
+        );
+    }
+
+    /// `--clock-period` can name a clock that isn't the main one, which times the reset and UARTs.
+    #[test]
+    fn another_clocks_period_leaves_the_main_one_alone() {
+        let periods = |json: &str| {
+            let mut config = config(json);
+            config.set_clock_period(7, Some(6)).unwrap();
+            let clocks = config.effective_clocks();
+            let sdc = Some(OverridesSdc::Period { period_ps: 6 });
+            assert_eq!(
+                (clocks[0].overrides_sdc, clocks[1].overrides_sdc),
+                (None, sdc)
+            );
+            assert_eq!(config.given_clock_period_ps(), clocks[0].period_ps);
+            (clocks[0].period_ps, clocks[1].period_ps)
+        };
+        let second = r#"{"gpio": 2, "period_ps": 7}"#;
+        // Nothing gives the first one's, so the SDC has to.
+        assert_eq!(
+            periods(&format!(r#", "clocks": [{{"gpio": 0}}, {second}]"#)),
+            (None, Some(7))
+        );
+        assert_eq!(
+            periods(&format!(
+                r#", "clocks": [{{"gpio": 0, "period_ps": 9}}, {second}]"#
+            )),
+            (Some(9), Some(7))
         );
     }
 

@@ -180,6 +180,27 @@ pub struct DumpHeader {
     pub generator_tool: String,
     pub generator_opensta: String,
     pub input_files: Vec<String>,
+    /// What the SDF gave, if there was one.
+    pub sdf_annotated: Option<Annotated>,
+}
+
+/// How many of a design's delays and checks came from its SDF. The rest come from the Liberty
+/// files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Annotated {
+    pub annotated: usize,
+    pub total: usize,
+}
+
+impl std::fmt::Display for Annotated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { annotated, total } = self;
+        write!(
+            f,
+            "the SDF gave {annotated} of the design's {total} delays and checks. Any others come \
+             from the Liberty files"
+        )
+    }
 }
 
 /// A successfully parsed dump document.
@@ -282,6 +303,13 @@ fn parse_header_line(
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
+        }
+        "sdf-annotated" => {
+            let counts: Option<Vec<usize>> = value.split(' ').map(|n| n.parse().ok()).collect();
+            let Some(&[annotated, total]) = counts.as_deref() else {
+                return Err(err(lineno, format!("bad sdf-annotated: {value:?}")));
+            };
+            header.sdf_annotated = Some(Annotated { annotated, total });
         }
         // Unrecognised header keys are tolerated — the format reserves the
         // right to add metadata. Strict consumers can re-read the header.

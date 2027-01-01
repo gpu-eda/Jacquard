@@ -192,6 +192,7 @@ fn ir_with_clocks(sdc: &[InSdc]) -> crate::sim::timing_ir_loader::TimingIrFile {
             generator_tool: String::new(),
             generator_opensta: String::new(),
             input_files: Vec::new(),
+            sdf_annotated: None,
         },
         records: sdc.iter().map(clock).collect(),
     };

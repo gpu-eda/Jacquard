@@ -272,6 +272,15 @@ fn run_opensta(args: &Args, top: &str, inputs: &Inputs) -> Result<DumpDocument, 
         top,
         generator_version: env!("CARGO_PKG_VERSION"),
     };
-    opensta_to_ir::opensta::run(&located.binary, &invocation, args.keep_tmp, args.verbose)
-        .map_err(|e| (EXIT_OPENSTA_FAILED, e.to_string()))
+    let converted =
+        opensta_to_ir::opensta::run(&located.binary, &invocation, args.keep_tmp, args.verbose)
+            .map_err(|e| (EXIT_OPENSTA_FAILED, e.to_string()))?;
+    // --verbose has shown them all.
+    if !converted.warnings.is_empty() && !args.verbose {
+        eprintln!("warning: {}", converted.warnings);
+    }
+    if let Some(annotated) = converted.doc.header.sdf_annotated {
+        eprintln!("opensta-to-ir: {annotated}");
+    }
+    Ok(converted.doc)
 }

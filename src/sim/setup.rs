@@ -735,7 +735,7 @@ fn settle_timing(
     }
     let file = match (&options.timing_ir, &options.sdf) {
         (Some(path), _) => Some(read_timing_ir(path)?),
-        (None, Some(path)) => Some(convert_sdf(args, path)?),
+        (None, Some(path)) => Some(convert_sdf(args, &netlistdb.name, path)?),
         (None, None) => None,
     };
     let sdc = (file.as_ref()).and_then(|file| SdcClocks::from_ir(aig, netlistdb, &file.view()));
@@ -757,8 +757,15 @@ fn settle_timing(
                 "--corner needs a source of delays: {SOURCES_OF_DELAYS}"
             ));
         }
-        if let Some(config) = &testbench {
-            clocking::require_periods(config)?;
+        match &testbench {
+            Some(config) => clocking::require_periods(config)?,
+            // Without a config, it only checks timing.
+            None if options.clock_period_ps.is_some() => {
+                return Err(format!(
+                    "--clock-period needs a source of delays: {SOURCES_OF_DELAYS}"
+                ))
+            }
+            None => {}
         }
         return Ok(RunTiming {
             delays: None,
@@ -794,6 +801,14 @@ fn settle_timing(
         library_corner,
         options.liberty.as_deref(),
     )?;
+    if let Some(path) = ignored_liberty(options, &library) {
+        clilog::warn!(
+            "--liberty {} isn't used, because {} has a cell-model descriptor, which comes first. \
+             To use another library, give a descriptor made from it with --cell-descriptor",
+            path.display(),
+            library.name
+        );
+    }
     let corner = in_file.map_or(0, |(index, _)| index);
     Ok(RunTiming {
         delays: Some(Delays {
@@ -805,6 +820,12 @@ fn settle_timing(
         testbench,
         overrides: settled.overrides,
     })
+}
+
+/// The `--liberty` file, if the run takes nothing from it. Converting an SDF does.
+fn ignored_liberty<'a>(options: &'a TimingOptions, library: &TimingLibrary) -> Option<&'a Path> {
+    let unused = library.from_descriptor && options.sdf.is_none();
+    options.liberty.as_deref().filter(|_| unused)
 }
 
 fn or_exit<T>(result: Result<T, String>) -> T {
@@ -826,10 +847,10 @@ fn read_timing_ir(path: &Path) -> Result<TimingIrFile, String> {
 ///
 /// Requires Liberty + Verilog (OpenSTA links the design from these). Per WS-RH.1, missing
 /// or out-of-date OpenSTA — and missing Liberty when `--sdf` was
-/// requested — are hard errors, not silent fall-throughs.
-fn convert_sdf(args: &DesignArgs, sdf_path: &Path) -> Result<TimingIrFile, String> {
+/// requested — are hard errors, not silent fall-throughs. So is an SDF that gives none of the
+/// delays of `top`, the design's top module.
+fn convert_sdf(args: &DesignArgs, top: &str, sdf_path: &Path) -> Result<TimingIrFile, String> {
     let options = &args.timing;
-    let verilog_path = &args.netlist_verilog;
     let liberty_path = options.liberty.as_deref().ok_or(
         "--sdf requires --liberty <PATH>. OpenSTA needs the Liberty library to link the \
          design. Alternatively, pre-convert the SDF with `opensta-to-ir` and pass the \
@@ -866,16 +887,9 @@ fn convert_sdf(args: &DesignArgs, sdf_path: &Path) -> Result<TimingIrFile, Strin
         );
     }
 
-    let top = args.top_module.as_deref().unwrap_or_else(|| {
-        verilog_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("top")
-    });
-
     let corner = options.corner.as_deref().unwrap_or(DEFAULT_CORNER);
     let corners = [CornerSpec::named(corner, vec![liberty_path.to_path_buf()])];
-    let verilog_paths = [verilog_path.clone()];
+    let verilog_paths = [args.netlist_verilog.clone()];
     let invocation = opensta_to_ir::opensta::Invocation {
         corners: &corners,
         verilog: &verilog_paths,
@@ -891,9 +905,16 @@ fn convert_sdf(args: &DesignArgs, sdf_path: &Path) -> Result<TimingIrFile, Strin
         sdf_path.display(),
         located.version
     );
-    let doc = opensta_to_ir::opensta::run(&located.binary, &invocation, false, false)
+    let converted = opensta_to_ir::opensta::run(&located.binary, &invocation, false, false)
         .map_err(|e| format!("converting {}: {e}", sdf_path.display()))?;
-    let (ir_buf, _stats) = opensta_to_ir::builder::build_ir(&doc, env!("CARGO_PKG_VERSION"), None);
+    if !converted.warnings.is_empty() {
+        clilog::warn!("{}", converted.warnings);
+    }
+    if let Some(annotated) = converted.doc.header.sdf_annotated {
+        clilog::info!("{}: {annotated}", sdf_path.display());
+    }
+    let (ir_buf, _stats) =
+        opensta_to_ir::builder::build_ir(&converted.doc, env!("CARGO_PKG_VERSION"), None);
     Ok(TimingIrFile::from_bytes(ir_buf).expect("opensta-to-ir makes valid files"))
 }
 
@@ -1321,6 +1342,30 @@ mod timing_options_tests {
         assert!(run.delays.is_none());
     }
 
+    /// Decision 0019 D5: a library's descriptor comes before `--liberty`.
+    #[test]
+    fn an_unused_liberty_file_is_noticed() {
+        let liberty = PathBuf::from("aigpdk/aigpdk.lib");
+        let ignored = |netlist: &str, sdf: bool| {
+            let options = TimingOptions {
+                liberty: Some(liberty.clone()),
+                clock_period_ps: Some(8000),
+                ..Default::default()
+            };
+            let run = settled(netlist, None, options.clone()).unwrap();
+            let options = TimingOptions {
+                sdf: sdf.then(|| "design.sdf".into()),
+                ..options
+            };
+            ignored_liberty(&options, &run.delays.unwrap().library).is_some()
+        };
+        let sky130 = "tests/timing_test/inv_chain_pnr/inv_chain.v";
+        assert!(ignored(sky130, false));
+        assert!(!ignored(sky130, true));
+        let aigpdk = "tests/multi_mem_cosim/multi_mem_dut_synth.gv";
+        assert!(!ignored(aigpdk, false));
+    }
+
     #[test]
     fn options_without_anything_to_act_on_are_errors() {
         let netlist = "tests/multi_mem_cosim/multi_mem_dut_synth.gv";
@@ -1355,7 +1400,18 @@ mod timing_options_tests {
                 ..Default::default()
             },
         );
-        assert!(why.contains("needs a source of delays"), "{why}");
+        assert!(why.contains("--corner needs a source of delays"), "{why}");
+        let why = refusal(
+            netlist,
+            TimingOptions {
+                clock_period_ps: Some(8000),
+                ..Default::default()
+            },
+        );
+        assert!(
+            why.contains("--clock-period needs a source of delays"),
+            "{why}"
+        );
         let why = refusal(
             netlist,
             TimingOptions {
