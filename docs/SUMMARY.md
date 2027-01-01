@@ -80,6 +80,7 @@
   - [0037 — Clocks come from the design and its SDC](architecture/decisions/0037-clocks-from-the-design-and-sdc.md)
   - [0038 — One meaning for each timing option](architecture/decisions/0038-one-meaning-for-each-timing-option.md)
   - [0039 — Published benchmarks come from a weekly run](architecture/decisions/0039-published-benchmarks-come-from-a-weekly-run.md)
+  - [0040 — A given Liberty file comes before the built-in cell data](architecture/decisions/0040-a-given-liberty-file-comes-first.md)
   - [Archive]()
     - [0003 — OpenTimer as in-process reference STA (Superseded)](architecture/decisions/archive/0003-opentimer-primary-sta.md)
   - [Spikes]()
