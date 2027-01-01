@@ -35,6 +35,7 @@ persistent plans here.
 | [Timing reports in cosim](cosim-timing-reports.md) | Built; both phases measured |
 | [Clocks from the design and its SDC](clocks-from-sdc.md) | Active — Phase 2 |
 | [One set of timing options](timing-options.md) | Active — Phase 4 next |
+| [RTL in several files](several-rtl-files.md) | Proposed |
 | [Weekly benchmarks on every architecture](weekly-benchmarks.md) | Approved |
 | [Rise and fall timing, then a value check](rise-fall-timing.md) | Active — Phase 1 built, Phase 2 next |
 | [Python engine as a bundled binary wheel](python-engine-binary-wheel.md) | Deferred — packaging decision is [#161](https://github.com/gpu-eda/Jacquard/issues/161) |
